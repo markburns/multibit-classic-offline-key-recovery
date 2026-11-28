@@ -1,0 +1,176 @@
+# MultiBit `.key` password recovery
+
+A friendly, step-by-step helper for recovering the password to **your own**
+MultiBit Classic bitcoin wallet. You run one command, it asks you a few
+questions, and it does the rest with the free tool [hashcat](https://hashcat.net/hashcat/).
+
+It is built to be **easy to trust**: it works offline, it shows you every
+command before it runs, and it never sends your wallet, key, or password
+anywhere.
+
+---
+
+## Is this safe to run?
+
+Short answer: yes, and you don't have to take that on faith.
+
+- **It works offline.** The only time it touches the internet is if *you* choose
+  to let it download the public `rockyou` password list — and even then it
+  checks that file against a known fingerprint before using it (see
+  [Trust](#how-to-trust-this)).
+- **Nothing is sent anywhere.** No wallet data, no key, no password. No
+  analytics, no "phone home".
+- **It shows every command before running it** and asks you first. No surprises.
+- **It only writes files inside the folder you run it from.**
+- **It's one short Python file** using only Python's standard library — nothing
+  to `pip install`, nothing hidden in dependencies. You can read the whole thing.
+
+> Only ever do this for a wallet **you own**. Keep your computer offline and work
+> on a **copy** of your `.key` file.
+
+---
+
+## What you need
+
+1. A Mac, Linux, or Windows computer.
+2. Your MultiBit Classic `.key` file. It's inside your backup at
+   `…-data/key-backup/yourwallet-*.key`. **Make a copy to work on.**
+3. About 20 minutes, and any parts of the password you can remember (even a
+   little helps a lot).
+
+---
+
+## Quick start
+
+**1. Install hashcat** (the tool that does the work):
+
+| System | Command |
+|--------|---------|
+| Mac | `brew install hashcat` (first get [Homebrew](https://brew.sh)) |
+| Linux | `sudo apt install hashcat` |
+| Windows | download the zip from [hashcat.net](https://hashcat.net/hashcat/) and unzip it |
+
+**2. Download this folder** (green "Code" button → Download ZIP, then unzip).
+
+**3. Run the helper:**
+
+```
+python3 recover.py
+```
+
+That's it. It takes over from there.
+
+---
+
+## What it does, in plain words
+
+It walks through four steps and explains each one as it goes:
+
+1. **Reads your `.key` file** and turns it into a short "hash" that hashcat can
+   test guesses against. (This is just a salt and a scrambled chunk — not your
+   password, not your private key.)
+2. **Gets the `rockyou` list** — 14 million real passwords that leaked in 2009,
+   the standard starting point. It can download and verify it, or use a copy you
+   already have.
+3. **Asks what you remember** — type any chunks of the password (a word, a pet's
+   name, a number). It automatically makes variations: capital letters, `o→0`
+   swaps, and common endings like `!`, `123`, a year.
+4. **Tries to recover it**, going from most to least likely:
+   - every password in the list, as-is
+   - the list plus common tweaks (capitals, a number or `!` on the end, letter→number swaps)
+   - **each chunk you remember + a word from the list** ← this is the one that
+     usually cracks "a bit I remember + some common word" passwords
+   - each chunk + a few digits (like a year on the end)
+   - each chunk + one or two symbols
+
+Before each attempt it prints the exact command and asks **"Run it?"**. If one
+works, it stops and shows you the password. If not, it moves on.
+
+---
+
+## If it finds your password
+
+The helper prints it and saves it to `found.pot`. **Move your coins right away.**
+Open MultiBit (or import the key), then send the balance to a **fresh wallet you
+control**. Treat the recovered password as compromised from now on — it's been
+typed into tools and written to disk.
+
+## If it doesn't (yet)
+
+That's normal — it often takes a few rounds.
+
+- Run it again and add more fragments in step 3.
+- Open `frags.txt` in a text editor and add exact spellings you recall.
+- Every attempt is recorded in `runlog.txt`, so you can see what you've already
+  tried and never repeat it.
+- See [Running attacks by hand](#running-attacks-by-hand) for more shapes.
+
+---
+
+## The files it makes
+
+Everything stays in the folder you run it from:
+
+| File | What it is |
+|------|------------|
+| `hash.txt` | the one-line target pulled from your `.key` |
+| `frags.txt` | the fragment variations it built from what you typed |
+| `found.pot` | where a cracked password is saved |
+| `runlog.txt` | a log of every attack you've run and its result |
+| `rockyou.txt` | the password list (if you downloaded it) |
+
+These are listed in `.gitignore` so you never accidentally share them.
+
+---
+
+## Running attacks by hand
+
+Once you've run `recover.py` once, you have `hash.txt`, `frags.txt`, and
+`rockyou.txt`. You can run hashcat directly for shapes the wizard doesn't cover.
+The mode is always `-m 22500` (MultiBit Classic `.key`).
+
+```
+# a chunk you remember, then a word from the list
+hashcat -m 22500 hash.txt -a 1 frags.txt rockyou.txt
+
+# a chunk you remember, then up to 4 digits
+hashcat -m 22500 hash.txt -a 6 frags.txt "?d?d?d?d"
+
+# digits in FRONT of a chunk
+hashcat -m 22500 hash.txt -a 7 "?d?d" frags.txt
+```
+
+Mask symbols: `?d` a digit, `?l` lowercase, `?u` uppercase, `?s` a symbol,
+`?a` anything. On Mac/Linux, keep masks in single quotes. See
+`examples/patterns.txt` for more shapes.
+
+---
+
+## How to trust this
+
+- **Read the code.** `recover.py` is one file, under 400 lines, plain Python.
+- **No dependencies.** Standard library only. Nothing is installed or downloaded
+  except the one wordlist you approve.
+- **The rockyou download is verified.** The tool fetches it from
+  [SecLists](https://github.com/danielmiessler/SecLists) (the security industry's
+  standard wordlist repo) and checks its SHA-256 against the value pinned in
+  [`CHECKSUMS.txt`](CHECKSUMS.txt). If the file doesn't match byte-for-byte, it's
+  deleted and refused. You can verify the same way yourself:
+
+  ```
+  shasum -a 256 rockyou.txt      # Mac
+  sha256sum rockyou.txt          # Linux
+  ```
+  Expected: `6dfa76aa0e02303994fd1062d0ac983f0b69ece5474d85a5bba36362e19c1076`
+
+- **Run the tests:** `python3 -m unittest -v`
+
+---
+
+## Credits
+
+- [hashcat](https://hashcat.net/hashcat/) does the actual cracking (mode 22500,
+  "MultiBit Classic .key (MD5)").
+- [SecLists](https://github.com/danielmiessler/SecLists) hosts the `rockyou` list.
+
+MIT licensed. Provided as-is, for recovering wallets you own.

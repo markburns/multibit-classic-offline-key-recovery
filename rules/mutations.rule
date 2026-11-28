@@ -1,0 +1,43 @@
+# mutations.rule - common password tweaks, applied to each word in the list.
+# One rule per line. A line starting with '#' is a comment. ':' means
+# "try the word unchanged". hashcat applies EVERY line to EVERY word, so this
+# list is kept deliberately small and readable.
+# Rule reference: https://hashcat.net/wiki/doku.php?id=rule_based_attack
+
+# --- the word as-is, and simple case changes ---
+:
+c
+u
+t
+
+# --- a single digit on the end ---
+$0
+$1
+$2
+$3
+$7
+$9
+
+# --- a couple of digits on the end ---
+$1$2$3
+$0$0
+$1$1
+
+# --- a symbol on the end ---
+$!
+$@
+$#
+$.
+$_
+
+# --- capitalise the first letter AND add a common ending ---
+c$!
+c$1
+c$1$2$3
+
+# --- letter -> lookalike number/symbol swaps ---
+so0
+sa@
+se3
+si1
+sl1

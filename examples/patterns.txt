@@ -1,0 +1,13 @@
+# Pattern shapes for fragment + mask attacks.
+# FRAG marks where your fragments plug in. Put it at the START or the END.
+# Mask tokens:  ?d = a digit   ?l = lowercase   ?u = uppercase   ?s = a symbol
+#
+# (These are examples. The guided tool uses a sensible built-in set; this file
+#  is here if you want to run patterns by hand - see the README.)
+
+FRAG?d?d?d?d      # fragment, then 4 digits (a year or PIN)
+FRAG?s            # fragment, then one symbol
+FRAG?s?s          # fragment, then two symbols
+FRAG?s?d?d        # fragment, then a symbol and 2 digits
+?d?dFRAG          # 2 digits, then fragment
+?s?sFRAG          # 2 symbols, then fragment

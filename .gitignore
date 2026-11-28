@@ -1,0 +1,18 @@
+# Your own working files - never commit these.
+# They can contain your wallet data or your recovered password.
+# (Anchored to the repo root so the files in examples/ are still kept.)
+/hash.txt
+/found.pot
+/runlog.txt
+/last.out
+/frags.txt
+/bases.txt
+/patterns.txt
+/rockyou.txt
+/rockyou.txt.tar.gz
+
+# A wallet key must never be committed, wherever it sits.
+*.key
+
+__pycache__/
+*.pyc

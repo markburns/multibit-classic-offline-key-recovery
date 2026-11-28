@@ -1,0 +1,12 @@
+# SHA-256 fingerprints this tool checks the rockyou download against.
+#
+# rockyou.txt is extracted from the SecLists project:
+#   https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Leaked-Databases/rockyou.txt.tar.gz
+#
+# You can verify a copy yourself:
+#   Mac:    shasum -a 256 rockyou.txt
+#   Linux:  sha256sum rockyou.txt
+# and compare against the value below. The tool refuses any file that doesn't match.
+
+6dfa76aa0e02303994fd1062d0ac983f0b69ece5474d85a5bba36362e19c1076  rockyou.txt
+47c070a029bcdb4cbd0e02c69fed136ef46dce4048ddbadf177daa5e885b8172  rockyou.txt.tar.gz

@@ -11,6 +11,7 @@
 /patterns.txt
 /rockyou.txt
 /rockyou.txt.tar.gz
+/shape-baked.txt
 
 # A wallet key must never be committed, wherever it sits.
 *.key

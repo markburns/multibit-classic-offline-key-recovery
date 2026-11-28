@@ -27,10 +27,12 @@ on a COPY of your .key file.
 """
 
 import base64
+import itertools
 import json
 import os
 import re
 import shutil
+import string
 import subprocess
 import sys
 import tarfile
@@ -463,6 +465,173 @@ def _say_estimate(count, speed):
     say(line + ".")
 
 
+def _args_seen(args):
+    """True if this exact attack was already recorded in runlog.txt."""
+    p = Path("runlog.txt")
+    if not p.exists():
+        return False
+    needle = " ".join(args)
+    return any(needle in line for line in p.read_text().splitlines())
+
+
+# ----------------------------------------------------------------------------
+# describing a password's shape, and compiling it to a hashcat attack
+#
+# A "shape" is the password read left to right as a list of segments. Each
+# segment is one of:
+#     ("word",)                 a word/chunk you remember (comes from a list)
+#     ("lit", "2013")           exact text you're sure of
+#     ("set", cls, nmin, nmax)  nmin..nmax characters of one kind
+# where cls is one of d (digits) l (lowercase) u (uppercase) L (letters, either
+# case) s (symbols) a (any character).
+#
+# Naming the kind of each part is what keeps the search small: "3 digits" tests
+# 1,000 guesses where "3 of anything" tests 857,375. compile_shape turns a shape
+# into the cheapest hashcat attack(s) that cover exactly it and nothing extra.
+# ----------------------------------------------------------------------------
+
+SET_TOKEN = {"d": "?d", "l": "?l", "u": "?u", "s": "?s", "a": "?a", "L": "?1"}
+SET_SIZE = {"d": 10, "l": 26, "u": 26, "s": 33, "a": 95, "L": 52}
+SET_NAME = {"d": "digits", "l": "lowercase letters", "u": "uppercase letters",
+            "L": "letters", "s": "symbols", "a": "any characters"}
+_SYMBOLS = " !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+SET_CHARS = {
+    "d": string.digits,
+    "l": string.ascii_lowercase,
+    "u": string.ascii_uppercase,
+    "L": string.ascii_lowercase + string.ascii_uppercase,
+    "s": _SYMBOLS,
+    "a": string.ascii_lowercase + string.ascii_uppercase + string.digits + _SYMBOLS,
+}
+
+AFFIX_CAP = 20_000        # most baked-in prefixes/suffixes we'll enumerate
+LINE_CAP = 2_000_000      # most lines we'll write into a generated wordlist
+
+
+def _escape_literal(text):
+    return text.replace("?", "??")       # '?' is special in a hashcat mask
+
+
+def describe_shape(segments):
+    parts = []
+    for seg in segments:
+        if seg[0] == "word":
+            parts.append("a word you remember")
+        elif seg[0] == "lit":
+            parts.append(f"'{seg[1]}'")
+        else:
+            _, cls, nmin, nmax = seg
+            rng = f"{nmin}" if nmin == nmax else f"{nmin}-{nmax}"
+            parts.append(f"{rng} {SET_NAME[cls]}")
+    return " then ".join(parts)
+
+
+def _length_choices(segments):
+    """Every combination of lengths for the variable-length segments."""
+    idxs, ranges = [], []
+    for i, seg in enumerate(segments):
+        if seg[0] == "set":
+            idxs.append(i)
+            ranges.append(range(seg[2], seg[3] + 1))
+    for combo in itertools.product(*ranges):
+        yield dict(zip(idxs, combo))
+
+
+def _mask_of(indexed_segments, lengths):
+    """Build one mask string and its keyspace from literal/set segments."""
+    out, size = [], 1
+    for i, seg in indexed_segments:
+        if seg[0] == "lit":
+            out.append(_escape_literal(seg[1]))
+        else:
+            n = lengths[i]
+            out.append(SET_TOKEN[seg[1]] * n)
+            size *= SET_SIZE[seg[1]] ** n
+    return "".join(out), size
+
+
+def _enumerate_side(indexed_segments, lengths):
+    """Every concrete string a run of literal/set segments can be."""
+    pools = []
+    for i, seg in indexed_segments:
+        if seg[0] == "lit":
+            pools.append([seg[1]])
+        else:
+            pools.append(["".join(c) for c in
+                          itertools.product(SET_CHARS[seg[1]], repeat=lengths[i])])
+    return ["".join(combo) for combo in itertools.product(*pools)]
+
+
+def compile_shape(segments, wordfile, n_words):
+    """Turn a shape into hashcat attack plans, or explain why it can't.
+
+    Returns (plans, None) on success, or (None, reason) when the shape can't be
+    searched efficiently. Each plan is a dict with a 'count' (how many guesses),
+    a 'desc', and either ready 'args' or a 'bake' instruction for a word that
+    has variable parts on both sides.
+    """
+    word_at = [i for i, s in enumerate(segments) if s[0] == "word"]
+    if len(word_at) > 2:
+        return None, ("That's more than two remembered words. Keep it to at most "
+                      "two, side by side, and I can search it in one go.")
+    if len(word_at) == 2 and (word_at != [0, 1] or len(segments) != 2):
+        return None, ("Two remembered words only works when the whole password is "
+                      "just those two words joined together.")
+
+    charset = ["-1", "?l?u"] if any(s[0] == "set" and s[1] == "L"
+                                    for s in segments) else []
+    plans = []
+    for lengths in _length_choices(segments):
+        desc = describe_shape(segments)
+        indexed = list(enumerate(segments))
+
+        if not word_at:
+            mask, size = _mask_of(indexed, lengths)
+            plans.append({"args": charset + ["-a", "3", mask],
+                          "count": size, "desc": desc})
+            continue
+
+        if len(word_at) == 2:
+            plans.append({"args": ["-a", "1", wordfile, wordfile],
+                          "count": n_words * n_words, "desc": desc})
+            break
+
+        wi = word_at[0]
+        before = [(i, s) for i, s in indexed if i < wi]
+        after = [(i, s) for i, s in indexed if i > wi]
+        bmask, bsize = _mask_of(before, lengths)
+        amask, asize = _mask_of(after, lengths)
+
+        if not before and not after:
+            plans.append({"args": ["-a", "0", wordfile],
+                          "count": n_words, "desc": desc})
+        elif not before:
+            plans.append({"args": charset + ["-a", "6", wordfile, amask],
+                          "count": n_words * asize, "desc": desc})
+        elif not after:
+            plans.append({"args": charset + ["-a", "7", bmask, wordfile],
+                          "count": n_words * bsize, "desc": desc})
+        else:
+            small, small_mask = ("suffix", after) if asize <= bsize else ("prefix", before)
+            affix_size = min(asize, bsize)
+            if affix_size > AFFIX_CAP or n_words * affix_size > LINE_CAP:
+                full = n_words * asize * bsize
+                return None, (
+                    "Your word has variable parts on BOTH sides, and both are "
+                    f"large - about {_human(full)} guesses in total. That's the "
+                    "expensive shape. Pin one side down (an exact value, or fewer "
+                    "characters / a narrower kind) and I can run it. Or search one "
+                    "side at a time.")
+            affixes = _enumerate_side(small_mask, lengths)
+            plans.append({
+                "bake": {"where": small, "affixes": affixes},
+                "othermask": (bmask if small == "suffix" else amask),
+                "mode": ("7" if small == "suffix" else "6"),
+                "charset": charset,
+                "count": n_words * asize * bsize, "desc": desc})
+    return plans, None
+
+
 def run_attack(hashcat, args, explain, count=None, speed=None, confirm=True):
     """Run one hashcat attack. Return the cracked password (str) or None.
 
@@ -479,11 +648,17 @@ def run_attack(hashcat, args, explain, count=None, speed=None, confirm=True):
            "--status", "--status-json", "--status-timer", "5"]
     say()
     say(explain)
+    seen = _args_seen(args)
+    if seen and not confirm:
+        say("  You already ran this exact search before (it's in runlog.txt). Skipping.")
+        return None
     if confirm and count:
         _say_estimate(count, speed)
+    if seen:
+        say("  Note: you've run this exact search before - it's in runlog.txt.")
     say("  I'm about to run this exact command:")
     say("    " + " ".join(cmd))
-    if confirm and not yesno("  Run it?"):
+    if confirm and not yesno("  Run it?", default_yes=not seen):
         say("  Skipped.")
         return None
     say()
@@ -649,33 +824,148 @@ def win(pw, key_path):
 # main flow
 # ----------------------------------------------------------------------------
 
-def escalate(hashcat, frags, n_frags, speed):
-    """Offer progressively harder 'chunk + free characters' attacks, each gated
-    by its own time estimate, so the person decides how deep to go."""
-    banner("Keep going?  (harder, slower attacks)")
-    say("The quick attacks didn't hit it. We can keep trying bigger shapes, but")
-    say("each one tests far more guesses than the last. I'll show the size and")
-    say("rough time, and you say whether each is worth it.")
+def _ask_segment():
+    """Ask the person for one segment of their password shape. Return it, or
+    None when they're done."""
+    say()
+    say("  Add the next part (left to right). What is it?")
+    say("    1) a word or chunk I remember")
+    say("    2) digits          (0-9)")
+    say("    3) lowercase letters")
+    say("    4) uppercase letters")
+    say("    5) letters, either case")
+    say("    6) symbols         (! ? @ # ...)")
+    say("    7) any character   (letters, digits or symbols)")
+    say("    8) exact text I'm sure of")
+    say("    Enter) that's the whole shape - done")
+    choice = ask("  choose 1-8 (or Enter to finish): ")
+    if not choice:
+        return None
+    if choice == "1":
+        return ("word",)
+    if choice == "8":
+        text = ask("    the exact text: ")
+        return ("lit", text) if text else _ask_segment()
+    classes = {"2": "d", "3": "l", "4": "u", "5": "L", "6": "s", "7": "a"}
+    cls = classes.get(choice)
+    if not cls:
+        say("    I didn't catch that.")
+        return _ask_segment()
+    count = ask(f"    how many {SET_NAME[cls]}?  (a number, or a range like 2-4): ")
+    try:
+        if "-" in count:
+            lo, hi = (int(x) for x in count.split("-", 1))
+        else:
+            lo = hi = int(count)
+        if lo < 1 or hi < lo:
+            raise ValueError
+    except ValueError:
+        say("    Give a whole number like 3, or a range like 2-4.")
+        return _ask_segment()
+    return ("set", cls, lo, hi)
 
-    rungs = [
-        ("?d?d?d?d?d?d", "a chunk + up to 6 digits"),
-        ("?l?l?l", "a chunk + 3 lowercase letters"),
-        ("?a?a?a", "a chunk + any 3 characters (letters, digits or symbols)"),
-        ("?a?a?a?a", "a chunk + any 4 characters"),
-        ("?a?a?a?a?a", "a chunk + any 5 characters"),
-        ("?a?a?a?a?a?a", "a chunk + any 6 characters"),
-        ("?a?a?a?a?a?a?a", "a chunk + any 7 characters"),
-    ]
-    for mask, desc in rungs:
-        count = n_frags * mask_keyspace(mask)
+
+def _run_plan(hashcat, plan, speed, frags_for_bake):
+    """Run one compiled attack plan (plain args, or a bake-into-wordlist job)."""
+    if "args" in plan:
+        return run_attack(hashcat, plan["args"], f"Shape: {plan['desc']}.",
+                          plan["count"], speed, confirm=False)
+
+    bake = plan["bake"]
+    base_words = Path(frags_for_bake).read_text().splitlines()
+    lines = [(a + w if bake["where"] == "prefix" else w + a)
+             for w in base_words for a in bake["affixes"]]
+    out = Path("shape-baked.txt")
+    out.write_text("\n".join(lines) + "\n")
+    if plan["mode"] == "6":
+        args = plan["charset"] + ["-a", "6", str(out), plan["othermask"]]
+    else:
+        args = plan["charset"] + ["-a", "7", plan["othermask"], str(out)]
+    return run_attack(hashcat, args, f"Shape: {plan['desc']}.",
+                      plan["count"], speed, confirm=False)
+
+
+def build_shape(hashcat, wordlist, frags, speed):
+    """Let the person describe their password's shape, then search exactly it."""
+    banner("Describe the shape of your password")
+    say("Lay it out left to right. For each part, say what KIND it is - digits,")
+    say("letters, a word you remember, exact text. The more exactly you name each")
+    say("part, the smaller and faster the search, and the less it repeats work.")
+    say()
+    say("Example: PIN then a word then a symbol  ->  '4 digits', 'a word', '1 symbol'.")
+
+    word_source = frags or wordlist
+    segments = []
+    while True:
+        seg = _ask_segment()
+        if seg is None:
+            break
+        segments.append(seg)
+        say(f"    so far: {describe_shape(segments)}")
+    if not segments:
+        say("  No shape given. Skipping.")
+        return None
+
+    if any(s[0] == "word" for s in segments):
+        if frags:
+            say(f"\n  For 'a word you remember' I'll use your chunks in frags.txt.")
+        else:
+            say(f"\n  For 'a word you remember' I'll use the password list.")
+    n_words = count_lines(word_source)
+
+    plans, reason = compile_shape(segments, word_source, n_words)
+    if plans is None:
         say()
-        say(f"  Next option: {desc}.")
+        say("  " + reason)
+        return None
+
+    total = sum(p["count"] for p in plans)
+    say()
+    say(f"  Your shape: {describe_shape(segments)}")
+    _say_estimate(total, speed)
+    if len(plans) > 1:
+        say(f"  (searched as {len(plans)} runs, one per length.)")
+    if not yesno("  Go ahead and search this shape?", default_yes=True):
+        return None
+
+    for plan in plans:
+        pw = _run_plan(hashcat, plan, speed, word_source)
+        if pw:
+            return pw
+    return None
+
+
+def escalate(hashcat, frags, n_frags, speed):
+    """Blind 'chunk + unknown tail' search for when the shape isn't known. Pick
+    ONE kind of character and climb the length, so no run repeats a shorter
+    one's guesses."""
+    banner("Keep going?  (chunk + an unknown ending)")
+    say("The quick attacks didn't hit it. If you don't know the exact shape, I")
+    say("can try each chunk you remember followed by an unknown ending.")
+    say()
+    say("What do you think the ending is, if anything?")
+    say("    1) digits only")
+    say("    2) lowercase letters only")
+    say("    3) could be anything (letters, digits, symbols) - slowest")
+    choice = ask("  choose 1-3 (or Enter to stop): ")
+    cls = {"1": "d", "2": "l", "3": "a"}.get(choice)
+    if not cls:
+        say("  Stopping here.")
+        return None
+
+    token, name = SET_TOKEN[cls], SET_NAME[cls]
+    for length in range(1, 8):
+        mask = token * length
+        count = n_frags * (SET_SIZE[cls] ** length)
+        say()
+        say(f"  Next: a chunk + {length} {name}.")
         _say_estimate(count, speed)
-        if not yesno("  Try this one?", default_yes=False):
-            say("  Stopping here. Run me again any time to pick up with more.")
+        if not yesno("  Try this one?", default_yes=(length <= 2)):
+            say("  Stopping here. Run me again any time to pick up where you left off.")
             return None
         pw = run_attack(hashcat, ["-a", "6", frags, mask],
-                        f"Deeper attack: {desc}.", count, speed, confirm=False)
+                        f"Deeper attack: a chunk + {length} {name}.",
+                        count, speed, confirm=False)
         if pw:
             return pw
     say()
@@ -752,6 +1042,12 @@ def main():
         cracked_pw = run_attack(hashcat, attack_args, explain, count, speed)
         if cracked_pw:
             break
+
+    if not cracked_pw:
+        say()
+        if yesno("Do you know the rough SHAPE of your password - for example a few\n"
+                 "digits, then a word, then a couple of letters?", default_yes=False):
+            cracked_pw = build_shape(hashcat, wordlist, frags, speed)
 
     if not cracked_pw and frags:
         cracked_pw = escalate(hashcat, frags, n_frags, speed)

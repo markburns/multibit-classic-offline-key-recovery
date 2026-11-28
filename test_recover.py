@@ -130,6 +130,85 @@ class PlatformLabelTests(unittest.TestCase):
             sys.platform = original
 
 
+WF = "words.txt"       # a stand-in wordlist path; compile_shape never reads it
+
+
+class DescribeShapeTests(unittest.TestCase):
+    def test_reads_left_to_right(self):
+        shape = [("set", "d", 4, 4), ("word",), ("set", "a", 1, 1)]
+        self.assertEqual(recover.describe_shape(shape),
+                         "4 digits then a word you remember then 1 any characters")
+
+    def test_shows_a_range(self):
+        self.assertEqual(recover.describe_shape([("set", "l", 2, 4)]),
+                         "2-4 lowercase letters")
+
+
+class CompileShapeTests(unittest.TestCase):
+    def _only(self, segments, n_words=300):
+        plans, reason = recover.compile_shape(segments, WF, n_words)
+        self.assertIsNone(reason, reason)
+        self.assertEqual(len(plans), 1)
+        return plans[0]
+
+    def test_digits_before_a_word_is_mask_then_word(self):
+        plan = self._only([("set", "d", 2, 2), ("word",)])
+        self.assertEqual(plan["args"], ["-a", "7", "?d?d", WF])
+        self.assertEqual(plan["count"], 300 * 100)
+
+    def test_word_then_any_two_is_word_then_mask(self):
+        plan = self._only([("word",), ("set", "a", 2, 2)])
+        self.assertEqual(plan["args"], ["-a", "6", WF, "?a?a"])
+        self.assertEqual(plan["count"], 300 * 95 * 95)
+
+    def test_pure_mask_with_a_literal(self):
+        plan = self._only([("lit", "2013"), ("set", "d", 2, 2)])
+        self.assertEqual(plan["args"], ["-a", "3", "2013?d?d"])
+        self.assertEqual(plan["count"], 100)
+
+    def test_a_lone_word_is_a_straight_wordlist_run(self):
+        plan = self._only([("word",)])
+        self.assertEqual(plan["args"], ["-a", "0", WF])
+
+    def test_two_adjacent_words_is_the_combinator(self):
+        plan = self._only([("word",), ("word",)])
+        self.assertEqual(plan["args"], ["-a", "1", WF, WF])
+        self.assertEqual(plan["count"], 300 * 300)
+
+    def test_letters_either_case_declares_a_custom_charset(self):
+        plan = self._only([("word",), ("set", "L", 2, 2)])
+        self.assertEqual(plan["args"], ["-1", "?l?u", "-a", "6", WF, "?1?1"])
+        self.assertEqual(plan["count"], 300 * 52 * 52)
+
+    def test_a_range_becomes_one_run_per_length(self):
+        plans, reason = recover.compile_shape([("word",), ("set", "d", 2, 4)], WF, 300)
+        self.assertIsNone(reason)
+        masks = [p["args"][-1] for p in plans]
+        self.assertEqual(masks, ["?d?d", "?d?d?d", "?d?d?d?d"])
+
+    def test_literal_on_both_sides_bakes_the_small_side(self):
+        plan = self._only([("lit", "a"), ("word",), ("lit", "b")])
+        self.assertIn("bake", plan)
+        self.assertEqual(plan["bake"]["affixes"], ["b"])
+        self.assertEqual(plan["bake"]["where"], "suffix")
+
+    def test_a_question_mark_literal_is_escaped(self):
+        plan = self._only([("lit", "a?b")])
+        self.assertEqual(plan["args"], ["-a", "3", "a??b"])
+
+    def test_huge_two_sided_search_is_refused_with_a_reason(self):
+        shape = [("set", "d", 4, 4), ("word",), ("set", "a", 3, 3)]
+        plans, reason = recover.compile_shape(shape, WF, 300)
+        self.assertIsNone(plans)
+        self.assertIn("both", reason.lower())
+
+    def test_three_words_is_refused(self):
+        plans, reason = recover.compile_shape(
+            [("word",), ("word",), ("word",)], WF, 300)
+        self.assertIsNone(plans)
+        self.assertIn("two", reason.lower())
+
+
 class Sha256Tests(unittest.TestCase):
     def test_matches_known_value(self):
         path = tempfile.mktemp()

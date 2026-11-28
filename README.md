@@ -96,12 +96,32 @@ It first measures how fast your computer guesses, then **shows the size and a
 rough time before each attempt** (e.g. "about 1.2B guesses, roughly 50 minutes")
 and asks **"Run it?"**. If one works, it stops and shows you the password.
 
-**Going deeper.** If the quick attempts miss, it offers an escalating ladder —
-a chunk + 3 free characters, then 4, 5, up to 7 (any letters, digits, or
-symbols) — showing the time cost of each so *you* decide how far to push. As a
-feel for it, on a recent laptop GPU "a chunk + any 5 characters" is minutes to
-an hour, while "+ any 7" can run for many months. A rented cloud GPU is roughly
-50× faster, which turns some of those months into days.
+**If you know the rough shape.** When the quick attempts miss, it asks whether
+you know the *shape* of your password and, if you do, lets you describe it left
+to right — part by part:
+
+> 4 digits, then a word I remember, then 1 symbol
+
+For each part you say what **kind** it is (digits, lowercase, letters either
+case, symbols, any character, or exact text you're sure of), with a count or a
+range like `2-4`. It then builds the cheapest hashcat attack that covers exactly
+that and runs it. This handles shapes the old flow couldn't: a number *before*
+your word, a word *in the middle*, two chunks joined, and so on.
+
+Naming the kind of each part is also what keeps it fast. "3 digits" tests 1,000
+guesses; "3 of anything" tests 857,375. The more exactly you pin a part down,
+the smaller the search — and the less it repeats work you've already done. Every
+search it runs is recorded, and if you ask for one you've run before it skips it
+rather than guess the same things twice.
+
+**If you don't know the shape.** It offers a blind "chunk + unknown ending"
+ladder instead: you pick *one* kind of ending (digits, lowercase, or
+anything) and it climbs the length — 1 character, then 2, then 3 — showing the
+time cost of each so *you* decide how far to push. Picking one kind and climbing
+length means no run re-tests a shorter one's guesses. As a feel for it, on a
+recent laptop GPU "a chunk + any 5 characters" is minutes to an hour, while
+"+ any 7" can run for many months. A rented cloud GPU is roughly 50× faster,
+which turns some of those months into days.
 
 ---
 

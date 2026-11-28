@@ -27,6 +27,7 @@ on a COPY of your .key file.
 """
 
 import base64
+import json
 import os
 import shutil
 import subprocess
@@ -319,16 +320,66 @@ def log(line):
         f.write(line + "\n")
 
 
+DETAIL_LOG = "hashcat-details.log"
+
+
+def _human(n):
+    """Compact number for humans: 66453504 -> '66.5M'."""
+    n = float(n)
+    for unit in ("", "K", "M", "B", "T"):
+        if n < 1000:
+            return f"{int(n)}{unit}" if unit == "" else f"{n:.1f}{unit}"
+        n /= 1000
+    return f"{n:.1f}P"
+
+
+def _eta(seconds):
+    s = int(seconds)
+    if s < 60:
+        return f"~{s}s left"
+    if s < 3600:
+        return f"~{s // 60}m left"
+    if s < 2 * 86400:
+        return f"~{s // 3600}h left"
+    return f"~{s // 86400}d left"
+
+
+def _progress_line(obj):
+    """Turn one hashcat JSON status block into a short, calm line."""
+    done, total = (obj.get("progress") or [0, 0])[:2]
+    pct = min(100.0, 100.0 * done / total) if total else 0.0
+    speed = sum(d.get("speed", 0) for d in obj.get("devices", []))
+    parts = [f"  working {pct:5.1f}%",
+             f"{_human(done)} / {_human(total)} guesses",
+             f"{_human(speed)}H/s"]
+    if speed > 0 and total and done <= total:
+        parts.append(_eta((total - done) / speed))
+    return "   |   ".join(parts)
+
+
+def _show_progress(text):
+    """Print the progress line, overwriting it in place on a real terminal."""
+    if sys.stdout.isatty():
+        sys.stdout.write("\r\033[K" + text)
+        sys.stdout.flush()
+    else:
+        print(text)
+
+
 def run_attack(hashcat, args, explain):
     """Run one hashcat attack. Return the cracked password (str) or None.
 
-    We pass --potfile-disable so hashcat never writes the password to a file.
-    Instead we read it from hashcat's own output and keep it in memory only -
-    nothing about the password touches the disk.
+    hashcat is chatty, which can look alarming. So we don't show its raw
+    output. We ask it for a machine-readable status (--status-json), turn that
+    into one calm progress line, and tuck the full technical output into
+    hashcat-details.log in case you ever want to look.
+
+    We also pass --potfile-disable so hashcat never writes the password to a
+    file. We read it from hashcat's output and keep it in memory only.
     """
     import datetime
-    cmd = [hashcat, "-m", MODE, "hash.txt", *args,
-           "--potfile-disable", "--status", "--status-timer", "30"]
+    cmd = [hashcat, "-m", MODE, "hash.txt", *args, "--potfile-disable",
+           "--status", "--status-json", "--status-timer", "5"]
     say()
     say(explain)
     say("  I'm about to run this exact command:")
@@ -337,25 +388,40 @@ def run_attack(hashcat, args, explain):
         say("  Skipped.")
         return None
     say()
-    say("  Running. hashcat prints its progress below (a status line every 30s).")
+    say("  Working on it. You'll see one progress line below; the full technical")
+    say(f"  output goes to {DETAIL_LOG} if you ever want to look.")
     say("  Press Ctrl-C to stop this attack - nothing is lost.")
     say()
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     log(f"[{stamp}] {' '.join(args)}")
 
+    _show_progress("  starting up...")
     password = None
+    detail = open(DETAIL_LOG, "a")
+    detail.write(f"\n===== {stamp}  hashcat {' '.join(args)} =====\n")
     proc = subprocess.Popen(
         cmd, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, errors="replace", bufsize=1,
     )
     try:
-        for line in proc.stdout:
-            sys.stdout.write(line)          # show hashcat's output live
-            sys.stdout.flush()
-            stripped = line.strip()
-            if stripped.startswith("$multibit$") and ":" in stripped:
-                password = stripped.split(":", 1)[1]   # kept in memory only
+        for raw in proc.stdout:
+            for piece in raw.replace("\r", "\n").split("\n"):
+                piece = piece.strip()
+                if not piece:
+                    continue
+                if piece.startswith("$multibit$") and ":" in piece:
+                    password = piece.split(":", 1)[1]   # memory only, never logged
+                    continue
+                if piece.startswith("{") and '"progress"' in piece:
+                    try:
+                        obj = json.loads(piece)
+                    except ValueError:
+                        detail.write(piece + "\n")
+                        continue
+                    _show_progress(_progress_line(obj))
+                    continue
+                detail.write(piece + "\n")
         proc.wait()
     except KeyboardInterrupt:
         proc.terminate()
@@ -363,19 +429,26 @@ def run_attack(hashcat, args, explain):
             proc.wait(timeout=5)
         except Exception:
             proc.kill()
-        say("\n  Stopped. Nothing was saved.")
+        if sys.stdout.isatty():
+            print()
+        say("  Stopped. Nothing was saved.")
         log("    stopped by you")
         return None
+    finally:
+        detail.close()
+
+    if sys.stdout.isatty():
+        print()          # finish the in-place progress line
 
     if password:
-        say("\n  *** CRACKED ***")
+        say("  *** CRACKED ***")
         log("    CRACKED (password shown on screen, not saved to disk)")
         return password
     if proc.returncode == 1:
         say("  No match from that one. On to the next.")
         log("    no match")
     else:
-        say(f"  hashcat stopped (code {proc.returncode}). See its messages above.")
+        say(f"  hashcat stopped (code {proc.returncode}). See {DETAIL_LOG}.")
         log(f"    stopped, code {proc.returncode}")
     return None
 

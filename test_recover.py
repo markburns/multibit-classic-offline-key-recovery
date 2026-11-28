@@ -67,6 +67,28 @@ class ExpandFragmentTests(unittest.TestCase):
         self.assertIn("abc", out)
 
 
+class ProgressFormatTests(unittest.TestCase):
+    def test_human_scales_thousands(self):
+        self.assertEqual(recover._human(4), "4")
+        self.assertEqual(recover._human(66453504), "66.5M")
+        self.assertEqual(recover._human(2_500_000_000), "2.5B")
+
+    def test_eta_picks_a_sensible_unit(self):
+        self.assertEqual(recover._eta(5), "~5s left")
+        self.assertEqual(recover._eta(120), "~2m left")
+        self.assertEqual(recover._eta(7200), "~2h left")
+
+    def test_progress_line_reports_percent_speed_and_eta(self):
+        obj = {"progress": [50, 100], "devices": [{"speed": 10}, {"speed": 10}]}
+        line = recover._progress_line(obj)
+        self.assertIn("50.0%", line)
+        self.assertIn("20H/s", line)        # speeds summed across devices
+        self.assertIn("~2s left", line)     # 50 left / 20 per second
+
+    def test_progress_line_survives_zero_total(self):
+        self.assertIn("0.0%", recover._progress_line({"progress": [0, 0]}))
+
+
 class Sha256Tests(unittest.TestCase):
     def test_matches_known_value(self):
         path = tempfile.mktemp()

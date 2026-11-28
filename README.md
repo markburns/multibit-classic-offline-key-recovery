@@ -131,6 +131,7 @@ Everything stays in the folder you run it from:
 | `hash.txt` | the one-line target pulled from your `.key` |
 | `frags.txt` | the fragment variations it built from what you typed |
 | `runlog.txt` | a log of every attack you've run and its result (never the password) |
+| `hashcat-details.log` | hashcat's full technical output, if you want to dig in (never the password) |
 | `rockyou.txt` | the password list (if you downloaded it) |
 
 The recovered password is **never** written to a file — it's shown on screen

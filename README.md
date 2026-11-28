@@ -88,11 +88,20 @@ It walks through four steps and explains each one as it goes:
    - the list plus common tweaks (capitals, a number or `!` on the end, letter→number swaps)
    - **each chunk you remember + a word from the list** ← this is the one that
      usually cracks "a bit I remember + some common word" passwords
+   - one chunk you remember + another chunk (passwords made of two bits)
    - each chunk + a few digits (like a year on the end)
    - each chunk + one or two symbols
 
-Before each attempt it prints the exact command and asks **"Run it?"**. If one
-works, it stops and shows you the password. If not, it moves on.
+It first measures how fast your computer guesses, then **shows the size and a
+rough time before each attempt** (e.g. "about 1.2B guesses, roughly 50 minutes")
+and asks **"Run it?"**. If one works, it stops and shows you the password.
+
+**Going deeper.** If the quick attempts miss, it offers an escalating ladder —
+a chunk + 3 free characters, then 4, 5, up to 7 (any letters, digits, or
+symbols) — showing the time cost of each so *you* decide how far to push. As a
+feel for it, on a recent laptop GPU "a chunk + any 5 characters" is minutes to
+an hour, while "+ any 7" can run for many months. A rented cloud GPU is roughly
+50× faster, which turns some of those months into days.
 
 ---
 

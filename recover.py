@@ -29,6 +29,7 @@ on a COPY of your .key file.
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -380,7 +381,89 @@ def _show_progress(text):
         print(text)
 
 
-def run_attack(hashcat, args, explain):
+CHARSET_SIZES = {"l": 26, "u": 26, "d": 10, "s": 33, "a": 95, "b": 256}
+
+
+def mask_keyspace(mask):
+    """How many strings a hashcat mask matches. '?d?d' -> 100, 'ab?d' -> 10."""
+    total = 1
+    i = 0
+    while i < len(mask):
+        if mask[i] == "?" and i + 1 < len(mask):
+            total *= CHARSET_SIZES.get(mask[i + 1], 1)
+            i += 2
+        else:
+            i += 1          # a literal character is fixed, multiplies by 1
+    return total
+
+
+def count_lines(path):
+    if not path or not Path(path).exists():
+        return 0
+    with open(path, "rb") as f:
+        return sum(1 for _ in f)
+
+
+def rule_count(path):
+    if not Path(path).exists():
+        return 1
+    n = sum(1 for line in Path(path).read_text().splitlines()
+            if line.strip() and not line.strip().startswith("#"))
+    return max(n, 1)
+
+
+def _parse_hs(line):
+    """'Speed.#01....: 396.5 MH/s (...)' -> 396500000.0 guesses per second."""
+    m = re.search(r"([\d.]+)\s*([kMGT]?)H/s", line)
+    if not m:
+        return 0.0
+    return float(m.group(1)) * {"": 1, "k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12}[m.group(2)]
+
+
+def measure_speed(hashcat):
+    """Guesses-per-second for this machine, measured once with hashcat -b."""
+    say("  First, checking how fast your computer can guess (about 10 seconds)...")
+    try:
+        out = subprocess.run(
+            [hashcat, "-b", "-m", MODE],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, errors="replace", timeout=180,
+        ).stdout
+    except Exception:
+        return None
+    total = sum(_parse_hs(line) for line in out.splitlines()
+                if "Speed.#" in line and "#*" not in line and "H/s" in line)
+    if total:
+        say(f"  Your computer tries about {_human(total)} guesses a second.")
+    return total or None
+
+
+def human_duration(seconds):
+    if seconds < 1:
+        return "under a second"
+    if seconds < 90:
+        return f"about {round(seconds)} seconds"
+    if seconds < 90 * 60:
+        return f"about {round(seconds / 60)} minutes"
+    if seconds < 36 * 3600:
+        return f"about {round(seconds / 3600)} hours"
+    if seconds < 60 * 86400:
+        return f"about {round(seconds / 86400)} days"
+    if seconds < 24 * 2_592_000:
+        return f"about {round(seconds / 2_592_000)} months"
+    return "many years (probably not worth it on this computer)"
+
+
+def _say_estimate(count, speed):
+    line = f"  Size: about {_human(count)} guesses"
+    if speed:
+        line += f", roughly {human_duration(count / speed)} on your computer"
+    else:
+        line += " (couldn't estimate the time)"
+    say(line + ".")
+
+
+def run_attack(hashcat, args, explain, count=None, speed=None, confirm=True):
     """Run one hashcat attack. Return the cracked password (str) or None.
 
     hashcat is chatty, which can look alarming. So we don't show its raw
@@ -396,9 +479,11 @@ def run_attack(hashcat, args, explain):
            "--status", "--status-json", "--status-timer", "5"]
     say()
     say(explain)
+    if confirm and count:
+        _say_estimate(count, speed)
     say("  I'm about to run this exact command:")
     say("    " + " ".join(cmd))
-    if not yesno("  Run it?"):
+    if confirm and not yesno("  Run it?"):
         say("  Skipped.")
         return None
     say()
@@ -564,6 +649,41 @@ def win(pw, key_path):
 # main flow
 # ----------------------------------------------------------------------------
 
+def escalate(hashcat, frags, n_frags, speed):
+    """Offer progressively harder 'chunk + free characters' attacks, each gated
+    by its own time estimate, so the person decides how deep to go."""
+    banner("Keep going?  (harder, slower attacks)")
+    say("The quick attacks didn't hit it. We can keep trying bigger shapes, but")
+    say("each one tests far more guesses than the last. I'll show the size and")
+    say("rough time, and you say whether each is worth it.")
+
+    rungs = [
+        ("?d?d?d?d?d?d", "a chunk + up to 6 digits"),
+        ("?l?l?l", "a chunk + 3 lowercase letters"),
+        ("?a?a?a", "a chunk + any 3 characters (letters, digits or symbols)"),
+        ("?a?a?a?a", "a chunk + any 4 characters"),
+        ("?a?a?a?a?a", "a chunk + any 5 characters"),
+        ("?a?a?a?a?a?a", "a chunk + any 6 characters"),
+        ("?a?a?a?a?a?a?a", "a chunk + any 7 characters"),
+    ]
+    for mask, desc in rungs:
+        count = n_frags * mask_keyspace(mask)
+        say()
+        say(f"  Next option: {desc}.")
+        _say_estimate(count, speed)
+        if not yesno("  Try this one?", default_yes=False):
+            say("  Stopping here. Run me again any time to pick up with more.")
+            return None
+        pw = run_attack(hashcat, ["-a", "6", frags, mask],
+                        f"Deeper attack: {desc}.", count, speed, confirm=False)
+        if pw:
+            return pw
+    say()
+    say("  That's as far as the built-in steps go. The README shows how to run")
+    say("  hashcat by hand for other shapes.")
+    return None
+
+
 def main():
     banner("MultiBit .key password recovery")
     say("This helps you recover the password to YOUR OWN MultiBit Classic")
@@ -589,34 +709,52 @@ def main():
     frags = do_fragments_step()
 
     banner("Step 4 of 4:  try to recover the password")
-    say("I'll go through attacks from most to least likely. After each one,")
-    say("if it works we stop. If not, we move on. You can quit any time.")
+    say("I'll go through attacks from most to least likely, showing the size and")
+    say("rough time before each. If one works we stop. You can quit any time.")
+    say()
+    speed = measure_speed(hashcat)
+
+    n_words = count_lines(wordlist)
+    n_frags = count_lines(frags) if frags else 0
+    n_rules = rule_count(RULES)
 
     # ordered attacks, simplest / most-likely first. needs_frags = skip if the
-    # person gave no fragments.
+    # person gave no fragments. Last item of each row is the candidate count.
     attacks = [
         (["-a", "0", wordlist], False,
-         "Attack 1: every password in the list, as-is."),
+         "Attack 1: every password in the list, as-is.",
+         n_words),
         (["-a", "0", wordlist, "-r", str(RULES)], False,
          "Attack 2: every password in the list, plus common tweaks\n"
-         "  (capitals, a number or '!' on the end, letter-to-number swaps)."),
+         "  (capitals, a number or '!' on the end, letter-to-number swaps).",
+         n_words * n_rules),
         (["-a", "1", frags, wordlist], True,
          "Attack 3: each chunk you remember, followed by a word from the list\n"
-         "  (recovers 'a-bit-I-remember' + 'some-word' passwords)."),
+         "  (recovers 'a-bit-I-remember' + 'some-word' passwords).",
+         n_frags * n_words),
+        (["-a", "1", frags, frags], True,
+         "Attack 4: one chunk you remember, followed by another chunk\n"
+         "  (for a password made of two bits you remember).",
+         n_frags * n_frags),
         (["-a", "6", frags, "?d?d?d?d"], True,
-         "Attack 4: each chunk you remember, followed by up to 4 digits\n"
-         "  (like a year or PIN on the end)."),
+         "Attack 5: each chunk you remember, followed by up to 4 digits\n"
+         "  (like a year or PIN on the end).",
+         n_frags * mask_keyspace("?d?d?d?d")),
         (["-a", "6", frags, "?s?s"], True,
-         "Attack 5: each chunk you remember, followed by one or two symbols."),
+         "Attack 6: each chunk you remember, followed by one or two symbols.",
+         n_frags * mask_keyspace("?s?s")),
     ]
 
     cracked_pw = None
-    for attack_args, needs_frags, explain in attacks:
+    for attack_args, needs_frags, explain, count in attacks:
         if needs_frags and not frags:
             continue
-        cracked_pw = run_attack(hashcat, attack_args, explain)
+        cracked_pw = run_attack(hashcat, attack_args, explain, count, speed)
         if cracked_pw:
             break
+
+    if not cracked_pw and frags:
+        cracked_pw = escalate(hashcat, frags, n_frags, speed)
 
     if cracked_pw:
         win(cracked_pw, key_path)

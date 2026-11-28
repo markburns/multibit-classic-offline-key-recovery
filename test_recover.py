@@ -89,6 +89,33 @@ class ProgressFormatTests(unittest.TestCase):
         self.assertIn("0.0%", recover._progress_line({"progress": [0, 0]}))
 
 
+class MaskKeyspaceTests(unittest.TestCase):
+    def test_digit_and_mixed_masks(self):
+        self.assertEqual(recover.mask_keyspace("?d?d?d?d"), 10000)
+        self.assertEqual(recover.mask_keyspace("?s?s"), 33 * 33)
+        self.assertEqual(recover.mask_keyspace("?a?a?a"), 95 ** 3)
+
+    def test_literal_characters_are_fixed(self):
+        self.assertEqual(recover.mask_keyspace("ab?d"), 10)
+        self.assertEqual(recover.mask_keyspace("abc"), 1)
+
+
+class SpeedParseTests(unittest.TestCase):
+    def test_parses_units(self):
+        self.assertEqual(recover._parse_hs("Speed.#01...: 396.5 MH/s (84ms)"), 396_500_000)
+        self.assertEqual(recover._parse_hs("Speed.#01...: 2.0 GH/s"), 2_000_000_000)
+        self.assertEqual(recover._parse_hs("no speed here"), 0.0)
+
+
+class DurationTests(unittest.TestCase):
+    def test_scales_to_a_sensible_unit(self):
+        self.assertIn("seconds", recover.human_duration(10))
+        self.assertIn("minutes", recover.human_duration(600))
+        self.assertIn("hours", recover.human_duration(7200))
+        self.assertIn("days", recover.human_duration(5 * 86400))
+        self.assertIn("years", recover.human_duration(10 ** 12))
+
+
 class PlatformLabelTests(unittest.TestCase):
     def test_maps_known_platforms(self):
         import sys

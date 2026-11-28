@@ -10,6 +10,8 @@ WHAT THIS IS
 
 WHAT IT WON'T DO (no surprises)
     - It never sends your wallet, key, or password anywhere.
+    - It does NOT save your recovered password to disk. It shows it on screen
+      only (hashcat runs with --potfile-disable).
     - It works offline. The ONLY time it uses the internet is if you choose to
       let it download the public "rockyou" password list, and even then it
       checks that file against a known fingerprint before using it.
@@ -174,7 +176,7 @@ def do_hash_step():
         say(f"    {h}")
         say("  That's just a salt and a scrambled chunk - not your password,")
         say("  not your key. It's what hashcat needs to test guesses against.")
-        return
+        return key_path
 
 
 # ----------------------------------------------------------------------------
@@ -312,73 +314,162 @@ def do_fragments_step():
 # running an attack: show it, confirm it, run it, log it
 # ----------------------------------------------------------------------------
 
-def found_password():
-    pot = Path("found.pot")
-    if not pot.exists() or pot.stat().st_size == 0:
-        return None
-    pws = []
-    for line in pot.read_text(errors="replace").splitlines():
-        if ":" in line:
-            pws.append(line.split(":", 1)[1])
-    return " | ".join(pws) if pws else None
-
-
 def log(line):
     with open("runlog.txt", "a") as f:
         f.write(line + "\n")
 
 
 def run_attack(hashcat, args, explain):
+    """Run one hashcat attack. Return the cracked password (str) or None.
+
+    We pass --potfile-disable so hashcat never writes the password to a file.
+    Instead we read it from hashcat's own output and keep it in memory only -
+    nothing about the password touches the disk.
+    """
     import datetime
-    cmd = [hashcat, "-m", MODE, "hash.txt", *args, "--potfile-path", "found.pot"]
+    cmd = [hashcat, "-m", MODE, "hash.txt", *args,
+           "--potfile-disable", "--status", "--status-timer", "30"]
     say()
     say(explain)
     say("  I'm about to run this exact command:")
     say("    " + " ".join(cmd))
     if not yesno("  Run it?"):
         say("  Skipped.")
-        return False
+        return None
     say()
-    say("  Running. hashcat shows its own live progress below.")
-    say("  Press 's' for a status update, or Ctrl-C to stop this attack.")
+    say("  Running. hashcat prints its progress below (a status line every 30s).")
+    say("  Press Ctrl-C to stop this attack - nothing is lost.")
     say()
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     log(f"[{stamp}] {' '.join(args)}")
-    # In a real terminal, let hashcat use the keyboard so its s/p/q keys work.
-    # When run non-interactively (piped input), give it none so it can't block.
-    child_stdin = None if sys.stdin.isatty() else subprocess.DEVNULL
+
+    password = None
+    proc = subprocess.Popen(
+        cmd, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, errors="replace", bufsize=1,
+    )
     try:
-        result = subprocess.run(cmd, stdin=child_stdin)
+        for line in proc.stdout:
+            sys.stdout.write(line)          # show hashcat's output live
+            sys.stdout.flush()
+            stripped = line.strip()
+            if stripped.startswith("$multibit$") and ":" in stripped:
+                password = stripped.split(":", 1)[1]   # kept in memory only
+        proc.wait()
     except KeyboardInterrupt:
-        say()
-        say("  Stopped. Nothing was lost - your log and any finds are saved.")
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        say("\n  Stopped. Nothing was saved.")
         log("    stopped by you")
-        return False
-    pw = found_password()
-    if result.returncode == 0 or pw:
-        say()
-        say("  *** CRACKED ***")
-        log(f"    CRACKED -> {pw}")
-        return True
-    if result.returncode == 1:
+        return None
+
+    if password:
+        say("\n  *** CRACKED ***")
+        log("    CRACKED (password shown on screen, not saved to disk)")
+        return password
+    if proc.returncode == 1:
         say("  No match from that one. On to the next.")
         log("    no match")
     else:
-        say(f"  hashcat stopped (code {result.returncode}). See its messages above.")
-        log(f"    stopped, code {result.returncode}")
-    return False
+        say(f"  hashcat stopped (code {proc.returncode}). See its messages above.")
+        log(f"    stopped, code {proc.returncode}")
+    return None
 
 
-def win(pw):
+def sweep_guide():
+    say("  ----------------------------------------------------------------")
+    say("  MOVING YOUR COINS (how to actually get them out)")
+    say()
+    say("  The password unlocks the wallet. To spend the coins you turn the")
+    say("  wallet's private key into a transaction. Safest route:")
+    say()
+    say("  1. PREPARE A NEW WALLET to receive the coins - do this FIRST:")
+    say("       - Install Electrum from https://electrum.org")
+    say("       - Make a new Standard wallet. WRITE THE SEED WORDS ON PAPER")
+    say("         and keep them offline. This is your new safe wallet.")
+    say("       (Sparrow - https://sparrowwallet.com - is a nice long-term home,")
+    say("        but Electrum is the tool that can sweep an old single key.)")
+    say()
+    say("  2. GET YOUR PRIVATE KEY from the .key file (I can show it next).")
+    say("       It's a 'WIF' key starting with L, K, or 5.")
+    say()
+    say("  3. SWEEP it in Electrum:")
+    say("       - Wallet menu -> Private keys -> Sweep")
+    say("       - Paste the WIF key; Electrum builds a transaction to your wallet")
+    say("       - Choose a fee, then Finalize -> Sign -> Broadcast")
+    say("       - CHECK the destination is YOUR new wallet before broadcasting.")
+    say()
+    say("  4. Wait for it to confirm, then stop using the old wallet and this")
+    say("     password for good.")
+
+
+def decrypt_to_wif(key_path, pw):
+    """Decrypt the .key to its private-key text, on screen only. Return text or None.
+
+    openssl (if present) does the AES step. The password is passed through an
+    environment variable, not the command line, and nothing is written to disk.
+    """
+    if not shutil.which("openssl"):
+        return None
+    try:
+        raw = Path(key_path).read_bytes()
+        blob = base64.b64decode(b"".join(raw.split()))
+    except Exception:
+        return None
+    env = dict(os.environ, MB_PASS=pw)
+    try:
+        out = subprocess.run(
+            ["openssl", "enc", "-d", "-aes-256-cbc", "-md", "md5", "-pass", "env:MB_PASS"],
+            input=blob, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        return None
+    text = out.stdout.decode("utf-8", "replace")
+    return text if text.strip() else None
+
+
+def maybe_reveal_wif(key_path, pw):
+    say()
+    say("  ----------------------------------------------------------------")
+    if not yesno("  Show your private key here now (on screen only) for the sweep?",
+                 default_yes=False):
+        say("  Okay. You can get it later from your .key file plus this password.")
+        return
+    if not key_path:
+        key_path = os.path.expanduser(
+            ask("  Path to your .key file: ").strip().strip('"').strip("'"))
+    text = decrypt_to_wif(key_path, pw)
+    if not text:
+        say("  Couldn't decrypt it here (openssl not available, or wrong file).")
+        say("  Alternative: open the .key in MultiBit Classic with your password")
+        say("  and use 'Export Private Keys', then sweep that key in Electrum.")
+        return
+    say()
+    say("  Your private key(s) - WIF format, starting L/K/5.")
+    say("  ON SCREEN ONLY, not saved. Paste into Electrum's Sweep box:")
+    say()
+    for line in text.splitlines():
+        line = line.strip()
+        if line:
+            say("    " + line.split()[0])
+    say()
+    say("  When you're done sweeping, clear your screen (type:  clear ).")
+
+
+def win(pw, key_path):
     banner("FOUND IT")
     say(f"  Your password is:   {pw}")
     say()
-    say("  It's also saved in found.pot in this folder.")
+    say("  Shown here ONLY. It was NOT written to any file.")
+    say("  Write it down on paper now.")
     say()
-    say("  IMPORTANT: if this wallet still holds coins, move them to a NEW")
-    say("  wallet now. Treat this password as compromised - it's been typed")
-    say("  into tools and saved to disk. Open MultiBit (or import the key),")
-    say("  then send the balance to a fresh wallet you control.")
+    sweep_guide()
+    maybe_reveal_wif(key_path, pw)
 
 
 # ----------------------------------------------------------------------------
@@ -397,13 +488,14 @@ def main():
 
     hashcat = find_hashcat()
 
+    key_path = None
     if Path("hash.txt").exists():
         say()
         say(f"  There's already a hash.txt here: {Path('hash.txt').read_text().strip()}")
         if not yesno("  Reuse it?"):
-            do_hash_step()
+            key_path = do_hash_step()
     else:
-        do_hash_step()
+        key_path = do_hash_step()
 
     wordlist = do_rockyou_step()
     frags = do_fragments_step()
@@ -412,37 +504,34 @@ def main():
     say("I'll go through attacks from most to least likely. After each one,")
     say("if it works we stop. If not, we move on. You can quit any time.")
 
-    # ordered attacks, simplest/most-likely first
-    cracked = run_attack(
-        hashcat, ["-a", "0", wordlist],
-        "Attack 1: every password in the list, as-is.")
+    # ordered attacks, simplest / most-likely first. needs_frags = skip if the
+    # person gave no fragments.
+    attacks = [
+        (["-a", "0", wordlist], False,
+         "Attack 1: every password in the list, as-is."),
+        (["-a", "0", wordlist, "-r", str(RULES)], False,
+         "Attack 2: every password in the list, plus common tweaks\n"
+         "  (capitals, a number or '!' on the end, letter-to-number swaps)."),
+        (["-a", "1", frags, wordlist], True,
+         "Attack 3: each chunk you remember, followed by a word from the list\n"
+         "  (recovers 'a-bit-I-remember' + 'some-word' passwords)."),
+        (["-a", "6", frags, "?d?d?d?d"], True,
+         "Attack 4: each chunk you remember, followed by up to 4 digits\n"
+         "  (like a year or PIN on the end)."),
+        (["-a", "6", frags, "?s?s"], True,
+         "Attack 5: each chunk you remember, followed by one or two symbols."),
+    ]
 
-    if not cracked:
-        cracked = run_attack(
-            hashcat, ["-a", "0", wordlist, "-r", str(RULES)],
-            "Attack 2: every password in the list, plus common tweaks\n"
-            "  (capital letters, a number or '!' on the end, letter-to-number swaps).")
+    cracked_pw = None
+    for attack_args, needs_frags, explain in attacks:
+        if needs_frags and not frags:
+            continue
+        cracked_pw = run_attack(hashcat, attack_args, explain)
+        if cracked_pw:
+            break
 
-    if not cracked and frags:
-        cracked = run_attack(
-            hashcat, ["-a", "1", frags, wordlist],
-            "Attack 3: each chunk you remember, followed by a word from the list\n"
-            "  (this is the one that recovers 'my-fragment' + 'some-word' passwords).")
-
-    if not cracked and frags:
-        cracked = run_attack(
-            hashcat, ["-a", "6", frags, "?d?d?d?d"],
-            "Attack 4: each chunk you remember, followed by up to 4 digits\n"
-            "  (like a year or PIN on the end).")
-
-    if not cracked and frags:
-        cracked = run_attack(
-            hashcat, ["-a", "6", frags, "?s?s"],
-            "Attack 5: each chunk you remember, followed by one or two symbols.")
-
-    pw = found_password()
-    if pw:
-        win(pw)
+    if cracked_pw:
+        win(cracked_pw, key_path)
     else:
         banner("No luck this round")
         say("Nothing matched yet. That's normal - it often takes a few tries.")

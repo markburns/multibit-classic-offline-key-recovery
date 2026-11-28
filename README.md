@@ -90,10 +90,25 @@ works, it stops and shows you the password. If not, it moves on.
 
 ## If it finds your password
 
-The helper prints it and saves it to `found.pot`. **Move your coins right away.**
-Open MultiBit (or import the key), then send the balance to a **fresh wallet you
-control**. Treat the recovered password as compromised from now on — it's been
-typed into tools and written to disk.
+The helper shows it on screen and **does not save it to any file**. Write it
+down on paper, then move your coins.
+
+### Moving your coins (the sweep)
+
+1. **Prepare a new wallet first.** Install [Electrum](https://electrum.org),
+   create a new Standard wallet, and **write its seed words on paper** (keep them
+   offline). This is where your coins will go. ([Sparrow](https://sparrowwallet.com)
+   is a great long-term home, but Electrum is the tool that can sweep a single
+   old key — Sparrow won't sweep a plain WIF.)
+2. **Get your private key.** The helper offers to show it on screen — WIF format,
+   starting `L`, `K`, or `5` — decrypted from your `.key` with the password you
+   just found. It's shown only, never saved.
+3. **Sweep it in Electrum:** `Wallet → Private keys → Sweep`, paste the key, pick
+   a fee, then `Finalize → Sign → Broadcast`. Check the destination is your new
+   wallet before you broadcast.
+4. **Wait for a confirmation**, then retire the old wallet and this password.
+
+Treat the password as compromised from here on — it's been typed into tools.
 
 ## If it doesn't (yet)
 
@@ -115,11 +130,12 @@ Everything stays in the folder you run it from:
 |------|------------|
 | `hash.txt` | the one-line target pulled from your `.key` |
 | `frags.txt` | the fragment variations it built from what you typed |
-| `found.pot` | where a cracked password is saved |
-| `runlog.txt` | a log of every attack you've run and its result |
+| `runlog.txt` | a log of every attack you've run and its result (never the password) |
 | `rockyou.txt` | the password list (if you downloaded it) |
 
-These are listed in `.gitignore` so you never accidentally share them.
+The recovered password is **never** written to a file — it's shown on screen
+only. These working files are listed in `.gitignore` so you never accidentally
+share them.
 
 ---
 

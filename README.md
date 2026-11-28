@@ -42,6 +42,9 @@ Short answer: yes, and you don't have to take that on faith.
 
 ## Quick start
 
+You need two free tools: **hashcat** (does the cracking) and **Python 3** (runs
+this helper). Install hashcat first; the launcher in step 3 sorts out Python.
+
 **1. Install hashcat** (the tool that does the work):
 
 | System | Command |
@@ -54,9 +57,14 @@ Short answer: yes, and you don't have to take that on faith.
 
 **3. Run the helper:**
 
-```
-python3 recover.py
-```
+| System | How to start it |
+|--------|-----------------|
+| Mac / Linux | open Terminal in this folder, then run `sh run.sh` |
+| Windows | double-click `run.bat` |
+
+The launcher finds Python 3 for you. If Python isn't installed yet, it prints the
+one command to get it — install it, then start the launcher again. (Prefer to do
+it by hand? `python3 recover.py` does exactly the same thing.)
 
 That's it. It takes over from there.
 

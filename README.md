@@ -98,8 +98,8 @@ down on paper, then move your coins.
 1. **Prepare a new wallet first.** Install [Electrum](https://electrum.org),
    create a new Standard wallet, and **write its seed words on paper** (keep them
    offline). This is where your coins will go. ([Sparrow](https://sparrowwallet.com)
-   is a great long-term home, but Electrum is the tool that can sweep a single
-   old key — Sparrow won't sweep a plain WIF.)
+   can sweep a single key too, so either works; these steps use Electrum because
+   its sweep is one simple menu.)
 2. **Get your private key.** The helper offers to show it on screen — WIF format,
    starting `L`, `K`, or `5` — decrypted from your `.key` with the password you
    just found. It's shown only, never saved.

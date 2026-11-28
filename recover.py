@@ -338,11 +338,22 @@ def run_attack(hashcat, args, explain):
     if not yesno("  Run it?"):
         say("  Skipped.")
         return False
+    say()
+    say("  Running. hashcat shows its own live progress below.")
+    say("  Press 's' for a status update, or Ctrl-C to stop this attack.")
+    say()
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     log(f"[{stamp}] {' '.join(args)}")
-    say()
-    # hashcat prints its own live progress; we give it no keyboard input.
-    result = subprocess.run(cmd, stdin=subprocess.DEVNULL)
+    # In a real terminal, let hashcat use the keyboard so its s/p/q keys work.
+    # When run non-interactively (piped input), give it none so it can't block.
+    child_stdin = None if sys.stdin.isatty() else subprocess.DEVNULL
+    try:
+        result = subprocess.run(cmd, stdin=child_stdin)
+    except KeyboardInterrupt:
+        say()
+        say("  Stopped. Nothing was lost - your log and any finds are saved.")
+        log("    stopped by you")
+        return False
     pw = found_password()
     if result.returncode == 0 or pw:
         say()

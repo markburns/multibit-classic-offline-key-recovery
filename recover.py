@@ -97,26 +97,40 @@ def read_pinned_checksum():
 # step 1: find hashcat
 # ----------------------------------------------------------------------------
 
+def platform_label():
+    if sys.platform == "darwin":
+        return "macOS"
+    if sys.platform.startswith("linux"):
+        return "Linux"
+    if sys.platform.startswith("win"):
+        return "Windows"
+    return "your system"
+
+
 def find_hashcat():
     exe = shutil.which("hashcat")
     if exe:
         return exe
 
     banner("hashcat is not installed yet")
-    say("hashcat is the free tool that does the actual work. Install it:")
+    say("hashcat is the free tool that does the actual work.")
+    say(f"You're on {platform_label()}. Here's how to install it:")
     say()
     if sys.platform == "darwin":
-        say("  Mac:    brew install hashcat")
-        say("          (first install Homebrew from https://brew.sh )")
+        say("  1. If you don't have Homebrew yet, install it from https://brew.sh")
+        say("  2. Then run:   brew install hashcat")
     elif sys.platform.startswith("linux"):
-        say("  Linux:  sudo apt install hashcat")
-        say("          (or your distro's package manager)")
+        say("  Run the one that matches your system:")
+        say("     sudo apt install hashcat      (Debian / Ubuntu / Mint)")
+        say("     sudo dnf install hashcat      (Fedora)")
+        say("     sudo pacman -S hashcat        (Arch)")
     else:
-        say("  Windows: download the zip from https://hashcat.net/hashcat/")
-        say("           unzip it somewhere you'll remember.")
+        say("  1. Download the zip from https://hashcat.net/hashcat/")
+        say("  2. Unzip it somewhere you'll remember (your Desktop is fine).")
+        say("  3. Run me again - I'll ask you for that folder.")
     say()
-    say("If you already have it (for example on Windows, unzipped to a folder),")
-    say("tell me where it is. Otherwise just press Enter to stop and install it.")
+    say("If you already have it, tell me where it is. Otherwise press Enter to")
+    say("stop, install it with the steps above, and run me again.")
     path = ask("Path to the hashcat program (or Enter to stop): ")
     if not path:
         sys.exit(0)

@@ -89,6 +89,20 @@ class ProgressFormatTests(unittest.TestCase):
         self.assertIn("0.0%", recover._progress_line({"progress": [0, 0]}))
 
 
+class PlatformLabelTests(unittest.TestCase):
+    def test_maps_known_platforms(self):
+        import sys
+        cases = {"darwin": "macOS", "linux": "Linux", "linux2": "Linux",
+                 "win32": "Windows", "freebsd": "your system"}
+        original = sys.platform
+        try:
+            for value, label in cases.items():
+                sys.platform = value
+                self.assertEqual(recover.platform_label(), label)
+        finally:
+            sys.platform = original
+
+
 class Sha256Tests(unittest.TestCase):
     def test_matches_known_value(self):
         path = tempfile.mktemp()

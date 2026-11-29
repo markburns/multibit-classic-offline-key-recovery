@@ -83,7 +83,8 @@ It walks through four steps and explains each one as it goes:
 3. **Asks what you remember** — type any chunks of the password (a word, a pet's
    name, a number). It automatically makes variations: capital letters, `o→0`
    swaps, and common endings like `!`, `123`, a year.
-4. **Tries to recover it**, going from most to least likely:
+4. **Tries to recover it** as batches of password guesses, from most to least
+   likely:
    - every password in the list, as-is
    - the list plus common tweaks (capitals, a number or `!` on the end, letter→number swaps)
    - **each chunk you remember + a word from the list** ← this is the one that
@@ -92,9 +93,13 @@ It walks through four steps and explains each one as it goes:
    - each chunk + a few digits (like a year on the end)
    - each chunk + one or two symbols
 
-It first measures how fast your computer guesses, then **shows the size and a
-rough time before each attempt** (e.g. "about 1.2B guesses, roughly 50 minutes")
-and asks **"Run it?"**. If one works, it stops and shows you the password.
+Before each batch it **shows how big it is** (e.g. "about 1.2B password
+guesses") and asks **"Run it?"**. The real speed and time-left show up on a live
+line a few seconds after a batch starts — watch it and press Ctrl-C if it's
+longer than you want. Once a batch has run, the next estimate uses *that
+machine's real measured speed*, not a lab benchmark — so the times you see match
+what actually happens on your computer. If one works, it stops and shows you the
+password.
 
 **If you know the rough shape.** When the quick attempts miss, it asks whether
 you know the *shape* of your password and, if you do, lets you describe it left
@@ -104,21 +109,21 @@ to right — part by part:
 
 For each part you say what **kind** it is (digits, lowercase, letters either
 case, symbols, any character, or exact text you're sure of), with a count or a
-range like `2-4`. It then builds the cheapest hashcat attack that covers exactly
-that and runs it. This handles shapes the old flow couldn't: a number *before*
-your word, a word *in the middle*, two chunks joined, and so on.
+range like `2-4`. It then builds the smallest batch of guesses that covers
+exactly that and runs it. This handles shapes the old flow couldn't: a number
+*before* your word, a word *in the middle*, two chunks joined, and so on.
 
 Naming the kind of each part is also what keeps it fast. "3 digits" tests 1,000
 guesses; "3 of anything" tests 857,375. The more exactly you pin a part down,
-the smaller the search — and the less it repeats work you've already done. Every
-search it runs is recorded, and if you ask for one you've run before it skips it
+the smaller the batch — and the less it repeats work you've already done. Every
+batch it runs is recorded, and if you ask for one you've run before it skips it
 rather than guess the same things twice.
 
 **If you don't know the shape.** It offers a blind "chunk + unknown ending"
 ladder instead: you pick *one* kind of ending (digits, lowercase, or
 anything) and it climbs the length — 1 character, then 2, then 3 — showing the
-time cost of each so *you* decide how far to push. Picking one kind and climbing
-length means no run re-tests a shorter one's guesses. As a feel for it, on a
+size of each so *you* decide how far to push. Picking one kind and climbing
+length means no batch re-tests a shorter one's guesses. As a feel for it, on a
 recent laptop GPU "a chunk + any 5 characters" is minutes to an hour, while
 "+ any 7" can run for many months. A rented cloud GPU is roughly 50× faster,
 which turns some of those months into days.
@@ -153,9 +158,9 @@ That's normal — it often takes a few rounds.
 
 - Run it again and add more fragments in step 3.
 - Open `frags.txt` in a text editor and add exact spellings you recall.
-- Every attempt is recorded in `runlog.txt`, so you can see what you've already
-  tried and never repeat it.
-- See [Running attacks by hand](#running-attacks-by-hand) for more shapes.
+- Every batch of guesses is recorded in `runlog.txt`, so you can see what you've
+  already tried and never repeat it.
+- See [Running hashcat by hand](#running-hashcat-by-hand) for more shapes.
 
 ---
 
@@ -167,8 +172,9 @@ Everything stays in the folder you run it from:
 |------|------------|
 | `hash.txt` | the one-line target pulled from your `.key` |
 | `frags.txt` | the fragment variations it built from what you typed |
-| `runlog.txt` | a log of every attack you've run and its result (never the password) |
+| `runlog.txt` | a log of every batch of guesses you've run and its result (never the password) |
 | `hashcat-details.log` | hashcat's full technical output, if you want to dig in (never the password) |
+| `shape-baked.txt` | a temporary word list, only when a shape has a word in the middle |
 | `rockyou.txt` | the password list (if you downloaded it) |
 
 The recovered password is **never** written to a file — it's shown on screen
@@ -177,7 +183,7 @@ share them.
 
 ---
 
-## Running attacks by hand
+## Running hashcat by hand
 
 Once you've run `recover.py` once, you have `hash.txt`, `frags.txt`, and
 `rockyou.txt`. You can run hashcat directly for shapes the wizard doesn't cover.

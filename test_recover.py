@@ -100,13 +100,6 @@ class MaskKeyspaceTests(unittest.TestCase):
         self.assertEqual(recover.mask_keyspace("abc"), 1)
 
 
-class SpeedParseTests(unittest.TestCase):
-    def test_parses_units(self):
-        self.assertEqual(recover._parse_hs("Speed.#01...: 396.5 MH/s (84ms)"), 396_500_000)
-        self.assertEqual(recover._parse_hs("Speed.#01...: 2.0 GH/s"), 2_000_000_000)
-        self.assertEqual(recover._parse_hs("no speed here"), 0.0)
-
-
 class DurationTests(unittest.TestCase):
     def test_scales_to_a_sensible_unit(self):
         self.assertIn("seconds", recover.human_duration(10))

@@ -414,30 +414,19 @@ def rule_count(path):
     return max(n, 1)
 
 
-def _parse_hs(line):
-    """'Speed.#01....: 396.5 MH/s (...)' -> 396500000.0 guesses per second."""
-    m = re.search(r"([\d.]+)\s*([kMGT]?)H/s", line)
-    if not m:
-        return 0.0
-    return float(m.group(1)) * {"": 1, "k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12}[m.group(2)]
+# The real guesses-per-second this machine reached on the LAST batch we ran,
+# read from hashcat's live status. We estimate the next batch from this, not
+# from hashcat's synthetic benchmark: the benchmark runs flat out on an ideal
+# workload and can be a hundred times faster than a real list- or chunk-based
+# batch, so estimating from it promised seconds for batches that took minutes.
+_LAST_SPEED = None
 
 
-def measure_speed(hashcat):
-    """Guesses-per-second for this machine, measured once with hashcat -b."""
-    say("  First, checking how fast your computer can guess (about 10 seconds)...")
-    try:
-        out = subprocess.run(
-            [hashcat, "-b", "-m", MODE],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, errors="replace", timeout=180,
-        ).stdout
-    except Exception:
-        return None
-    total = sum(_parse_hs(line) for line in out.splitlines()
-                if "Speed.#" in line and "#*" not in line and "H/s" in line)
-    if total:
-        say(f"  Your computer tries about {_human(total)} guesses a second.")
-    return total or None
+def _record_speed(hs):
+    """Remember the fastest real speed we've seen, for the next estimate."""
+    global _LAST_SPEED
+    if hs and (_LAST_SPEED is None or hs > _LAST_SPEED):
+        _LAST_SPEED = hs
 
 
 def human_duration(seconds):
@@ -456,13 +445,15 @@ def human_duration(seconds):
     return "many years (probably not worth it on this computer)"
 
 
-def _say_estimate(count, speed):
-    line = f"  Size: about {_human(count)} guesses"
-    if speed:
-        line += f", roughly {human_duration(count / speed)} on your computer"
+def _say_estimate(count):
+    say(f"  This batch is about {_human(count)} password guesses.")
+    if _LAST_SPEED:
+        say(f"  At your last batch's real speed, that's roughly "
+            f"{human_duration(count / _LAST_SPEED)}.")
     else:
-        line += " (couldn't estimate the time)"
-    say(line + ".")
+        say("  The real speed and time-left appear on the live line a few seconds")
+        say("  after it starts - watch it, and press Ctrl-C if it's longer than")
+        say("  you want to wait.")
 
 
 def _args_seen(args):
@@ -632,8 +623,8 @@ def compile_shape(segments, wordfile, n_words):
     return plans, None
 
 
-def run_attack(hashcat, args, explain, count=None, speed=None, confirm=True):
-    """Run one hashcat attack. Return the cracked password (str) or None.
+def run_attack(hashcat, args, explain, count=None, confirm=True):
+    """Run one batch of password guesses. Return the cracked password or None.
 
     hashcat is chatty, which can look alarming. So we don't show its raw
     output. We ask it for a machine-readable status (--status-json), turn that
@@ -650,12 +641,12 @@ def run_attack(hashcat, args, explain, count=None, speed=None, confirm=True):
     say(explain)
     seen = _args_seen(args)
     if seen and not confirm:
-        say("  You already ran this exact search before (it's in runlog.txt). Skipping.")
+        say("  You already ran this exact batch of guesses before (it's in runlog.txt). Skipping.")
         return None
     if confirm and count:
-        _say_estimate(count, speed)
+        _say_estimate(count)
     if seen:
-        say("  Note: you've run this exact search before - it's in runlog.txt.")
+        say("  Note: you've run this exact batch of guesses before - it's in runlog.txt.")
     say("  I'm about to run this exact command:")
     say("    " + " ".join(cmd))
     if confirm and not yesno("  Run it?", default_yes=not seen):
@@ -664,7 +655,7 @@ def run_attack(hashcat, args, explain, count=None, speed=None, confirm=True):
     say()
     say("  Working on it. You'll see one progress line below; the full technical")
     say(f"  output goes to {DETAIL_LOG} if you ever want to look.")
-    say("  Press Ctrl-C to stop this attack - nothing is lost.")
+    say("  Press Ctrl-C to stop this batch - nothing is lost.")
     say()
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     log(f"[{stamp}] {' '.join(args)}")
@@ -693,6 +684,7 @@ def run_attack(hashcat, args, explain, count=None, speed=None, confirm=True):
                     except ValueError:
                         detail.write(piece + "\n")
                         continue
+                    _record_speed(sum(d.get("speed", 0) for d in obj.get("devices", [])))
                     _show_progress(_progress_line(obj))
                     continue
                 detail.write(piece + "\n")
@@ -865,11 +857,11 @@ def _ask_segment():
     return ("set", cls, lo, hi)
 
 
-def _run_plan(hashcat, plan, speed, frags_for_bake):
-    """Run one compiled attack plan (plain args, or a bake-into-wordlist job)."""
+def _run_plan(hashcat, plan, frags_for_bake):
+    """Run one compiled plan (plain args, or a bake-into-wordlist job)."""
     if "args" in plan:
         return run_attack(hashcat, plan["args"], f"Shape: {plan['desc']}.",
-                          plan["count"], speed, confirm=False)
+                          plan["count"], confirm=False)
 
     bake = plan["bake"]
     base_words = Path(frags_for_bake).read_text().splitlines()
@@ -882,10 +874,10 @@ def _run_plan(hashcat, plan, speed, frags_for_bake):
     else:
         args = plan["charset"] + ["-a", "7", plan["othermask"], str(out)]
     return run_attack(hashcat, args, f"Shape: {plan['desc']}.",
-                      plan["count"], speed, confirm=False)
+                      plan["count"], confirm=False)
 
 
-def build_shape(hashcat, wordlist, frags, speed):
+def build_shape(hashcat, wordlist, frags):
     """Let the person describe their password's shape, then search exactly it."""
     banner("Describe the shape of your password")
     say("Lay it out left to right. For each part, say what KIND it is - digits,")
@@ -922,25 +914,25 @@ def build_shape(hashcat, wordlist, frags, speed):
     total = sum(p["count"] for p in plans)
     say()
     say(f"  Your shape: {describe_shape(segments)}")
-    _say_estimate(total, speed)
+    _say_estimate(total)
     if len(plans) > 1:
-        say(f"  (searched as {len(plans)} runs, one per length.)")
+        say(f"  (run as {len(plans)} batches, one per length.)")
     if not yesno("  Go ahead and search this shape?", default_yes=True):
         return None
 
     for plan in plans:
-        pw = _run_plan(hashcat, plan, speed, word_source)
+        pw = _run_plan(hashcat, plan, word_source)
         if pw:
             return pw
     return None
 
 
-def escalate(hashcat, frags, n_frags, speed):
+def escalate(hashcat, frags, n_frags):
     """Blind 'chunk + unknown tail' search for when the shape isn't known. Pick
-    ONE kind of character and climb the length, so no run repeats a shorter
+    ONE kind of character and climb the length, so no batch repeats a shorter
     one's guesses."""
     banner("Keep going?  (chunk + an unknown ending)")
-    say("The quick attacks didn't hit it. If you don't know the exact shape, I")
+    say("The quick batches didn't hit it. If you don't know the exact shape, I")
     say("can try each chunk you remember followed by an unknown ending.")
     say()
     say("What do you think the ending is, if anything?")
@@ -959,13 +951,13 @@ def escalate(hashcat, frags, n_frags, speed):
         count = n_frags * (SET_SIZE[cls] ** length)
         say()
         say(f"  Next: a chunk + {length} {name}.")
-        _say_estimate(count, speed)
-        if not yesno("  Try this one?", default_yes=(length <= 2)):
+        _say_estimate(count)
+        if not yesno("  Try this batch?", default_yes=(length <= 2)):
             say("  Stopping here. Run me again any time to pick up where you left off.")
             return None
         pw = run_attack(hashcat, ["-a", "6", frags, mask],
-                        f"Deeper attack: a chunk + {length} {name}.",
-                        count, speed, confirm=False)
+                        f"Bigger batch: a chunk + {length} {name}.",
+                        count, confirm=False)
         if pw:
             return pw
     say()
@@ -999,47 +991,46 @@ def main():
     frags = do_fragments_step()
 
     banner("Step 4 of 4:  try to recover the password")
-    say("I'll go through attacks from most to least likely, showing the size and")
-    say("rough time before each. If one works we stop. You can quit any time.")
-    say()
-    speed = measure_speed(hashcat)
+    say("I'll go through batches of password guesses from most to least likely,")
+    say("showing how big each batch is before it runs. If one works we stop. You")
+    say("can quit any time.")
 
     n_words = count_lines(wordlist)
     n_frags = count_lines(frags) if frags else 0
     n_rules = rule_count(RULES)
 
-    # ordered attacks, simplest / most-likely first. needs_frags = skip if the
-    # person gave no fragments. Last item of each row is the candidate count.
-    attacks = [
+    # ordered batches, simplest / most-likely first. needs_frags = skip if the
+    # person gave no fragments. Last item of each row is the guess count.
+    batches = [
         (["-a", "0", wordlist], False,
-         "Attack 1: every password in the list, as-is.",
+         "Batch 1: every password in the list, as-is.",
          n_words),
         (["-a", "0", wordlist, "-r", str(RULES)], False,
-         "Attack 2: every password in the list, plus common tweaks\n"
+         "Batch 2: every password in the list, plus common tweaks\n"
          "  (capitals, a number or '!' on the end, letter-to-number swaps).",
          n_words * n_rules),
         (["-a", "1", frags, wordlist], True,
-         "Attack 3: each chunk you remember, followed by a word from the list\n"
+         "Batch 3: each chunk you remember, followed by a word from the list\n"
          "  (recovers 'a-bit-I-remember' + 'some-word' passwords).",
          n_frags * n_words),
         (["-a", "1", frags, frags], True,
-         "Attack 4: one chunk you remember, followed by another chunk\n"
+         "Batch 4: one chunk you remember, followed by another chunk\n"
          "  (for a password made of two bits you remember).",
          n_frags * n_frags),
         (["-a", "6", frags, "?d?d?d?d"], True,
-         "Attack 5: each chunk you remember, followed by up to 4 digits\n"
+         "Batch 5: each chunk you remember, followed by up to 4 digits\n"
          "  (like a year or PIN on the end).",
          n_frags * mask_keyspace("?d?d?d?d")),
         (["-a", "6", frags, "?s?s"], True,
-         "Attack 6: each chunk you remember, followed by one or two symbols.",
+         "Batch 6: each chunk you remember, followed by one or two symbols.",
          n_frags * mask_keyspace("?s?s")),
     ]
 
     cracked_pw = None
-    for attack_args, needs_frags, explain, count in attacks:
+    for batch_args, needs_frags, explain, count in batches:
         if needs_frags and not frags:
             continue
-        cracked_pw = run_attack(hashcat, attack_args, explain, count, speed)
+        cracked_pw = run_attack(hashcat, batch_args, explain, count)
         if cracked_pw:
             break
 
@@ -1047,10 +1038,10 @@ def main():
         say()
         if yesno("Do you know the rough SHAPE of your password - for example a few\n"
                  "digits, then a word, then a couple of letters?", default_yes=False):
-            cracked_pw = build_shape(hashcat, wordlist, frags, speed)
+            cracked_pw = build_shape(hashcat, wordlist, frags)
 
     if not cracked_pw and frags:
-        cracked_pw = escalate(hashcat, frags, n_frags, speed)
+        cracked_pw = escalate(hashcat, frags, n_frags)
 
     if cracked_pw:
         win(cracked_pw, key_path)
@@ -1062,7 +1053,7 @@ def main():
         say("  - Edit frags.txt by hand and add exact spellings you recall.")
         say("  - Your attempts are recorded in runlog.txt so you don't repeat them.")
         say()
-        say("See the README for more attack shapes you can run by hand.")
+        say("See the README for more guess shapes you can run by hand.")
 
 
 if __name__ == "__main__":

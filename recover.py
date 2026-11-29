@@ -110,6 +110,36 @@ def platform_label():
     return "your system"
 
 
+def _wants_ignore_opencl(info_text):
+    """Given 'hashcat -I' output, True if there's a native backend (Metal/CUDA/
+    HIP) AND a duplicate OpenCL one. On Apple Silicon the OpenCL device is just a
+    slow duplicate of the Metal device, and autotuning it adds ~37s to EVERY
+    batch's startup. Skip it - but only when a native backend exists, or on an
+    OpenCL-only machine we'd be left with no device at all."""
+    native = re.search(r"^(Metal|CUDA|HIP) Info:", info_text, re.MULTILINE)
+    return bool(native) and "OpenCL Info:" in info_text
+
+
+_BACKEND_FLAGS = None
+
+
+def backend_flags(hashcat):
+    """Extra hashcat flags to speed up startup on this machine (computed once)."""
+    global _BACKEND_FLAGS
+    if _BACKEND_FLAGS is not None:
+        return _BACKEND_FLAGS
+    _BACKEND_FLAGS = []
+    try:
+        info = subprocess.run([hashcat, "-I"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, errors="replace", timeout=60).stdout
+    except Exception:
+        return _BACKEND_FLAGS
+    if _wants_ignore_opencl(info):
+        _BACKEND_FLAGS = ["--backend-ignore-opencl"]
+    return _BACKEND_FLAGS
+
+
 def find_hashcat():
     exe = shutil.which("hashcat")
     if exe:
@@ -690,7 +720,8 @@ def run_attack(hashcat, args, explain, count=None, confirm=True):
     """
     import datetime
     cmd = [hashcat, "-m", MODE, "hash.txt", *args, "--potfile-disable",
-           "--status", "--status-json", "--status-timer", "2"]
+           *backend_flags(hashcat),
+           "--status", "--status-json", "--status-timer", "1"]
     say()
     say(explain)
     seen = _args_seen(args)
@@ -714,7 +745,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True):
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     log(f"[{stamp}] RUN {_signature(args)}")
 
-    _show_progress("  starting up...")
+    _show_progress("  setting up on your graphics card (~10s the first time)...")
     password = None
     detail = open(DETAIL_LOG, "a")
     detail.write(f"\n===== {stamp}  hashcat {' '.join(args)} =====\n")
@@ -1062,6 +1093,9 @@ def main():
     say("I'll go through batches of password guesses from most to least likely,")
     say("showing how big each batch is before it runs. If one works we stop. You")
     say("can quit any time.")
+    say()
+    say("Note: hashcat spends about 10 seconds setting up on your graphics card at")
+    say("the start of each batch. That's normal - the guessing itself is fast.")
 
     n_words = count_lines(wordlist)
     n_frags = count_lines(frags) if frags else 0

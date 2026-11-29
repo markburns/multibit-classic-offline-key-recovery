@@ -210,6 +210,19 @@ class CompileShapeTests(unittest.TestCase):
         self.assertIn("two", reason.lower())
 
 
+class BackendDetectTests(unittest.TestCase):
+    METAL_AND_OPENCL = "Metal Info:\n  Device #01\nOpenCL Info:\n  Device #02\n"
+    CUDA_AND_OPENCL = "CUDA Info:\n  Device #01\nOpenCL Info:\n  Device #02\n"
+    OPENCL_ONLY = "OpenCL Info:\n  Platform #1\n  Device #01\n"
+
+    def test_skip_opencl_when_a_native_backend_also_exists(self):
+        self.assertTrue(recover._wants_ignore_opencl(self.METAL_AND_OPENCL))
+        self.assertTrue(recover._wants_ignore_opencl(self.CUDA_AND_OPENCL))
+
+    def test_keep_opencl_when_it_is_the_only_backend(self):
+        self.assertFalse(recover._wants_ignore_opencl(self.OPENCL_ONLY))
+
+
 class PrependRuleTests(unittest.TestCase):
     def test_rule_prepends_in_the_right_order(self):
         # ^t^a^c inserts c, then a, then t at the front -> "cat" + candidate

@@ -2,6 +2,7 @@
 
 import base64
 import os
+import shutil
 import tempfile
 import unittest
 
@@ -200,6 +201,35 @@ class CompileShapeTests(unittest.TestCase):
             [("word",), ("word",), ("word",)], WF, 300)
         self.assertIsNone(plans)
         self.assertIn("two", reason.lower())
+
+
+class SeenBatchTests(unittest.TestCase):
+    def test_signature_changes_when_fragment_contents_change(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        f = os.path.join(d, "frags.txt")
+        with open(f, "w") as fh:
+            fh.write("alpha\nbeta\n")
+        sig_a = recover._signature(["-a", "1", f, f])
+        with open(f, "w") as fh:
+            fh.write("gamma\n")
+        sig_b = recover._signature(["-a", "1", f, f])
+        self.assertNotEqual(sig_a, sig_b)
+
+    def test_a_run_stops_being_seen_once_fragments_change(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        with open("frags.txt", "w") as fh:
+            fh.write("alpha\n")
+        args = ["-a", "1", "frags.txt", "frags.txt"]
+        recover.log(f"[2026-01-01 00:00] RUN {recover._signature(args)}")
+        self.assertTrue(recover._args_seen(args))
+        with open("frags.txt", "w") as fh:
+            fh.write("something else\n")
+        self.assertFalse(recover._args_seen(args))
 
 
 class Sha256Tests(unittest.TestCase):

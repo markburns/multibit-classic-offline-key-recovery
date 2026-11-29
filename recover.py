@@ -456,13 +456,43 @@ def _say_estimate(count):
         say("  you want to wait.")
 
 
+def _file_fingerprint(path):
+    """A short hash of a file's CONTENTS, so a batch counts as 'already run'
+    only when the actual guesses match - not just the file name. Change the
+    fragments in frags.txt and this changes, even though the path is the same."""
+    import hashlib
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+    except OSError:
+        return None
+    return h.hexdigest()[:12]
+
+
+def _signature(args):
+    """Identify a batch by its flags AND the contents of any list it reads."""
+    out = []
+    for a in args:
+        fp = _file_fingerprint(a) if Path(a).is_file() else None
+        out.append(f"{a}#{fp}" if fp else a)
+    return " ".join(out)
+
+
 def _args_seen(args):
-    """True if this exact attack was already recorded in runlog.txt."""
+    """True if a batch with these flags and these exact list contents was run
+    before (recorded in runlog.txt). Different fragments -> not seen."""
     p = Path("runlog.txt")
     if not p.exists():
         return False
-    needle = " ".join(args)
-    return any(needle in line for line in p.read_text().splitlines())
+    sig = _signature(args)
+    marker = " RUN "
+    for line in p.read_text().splitlines():
+        i = line.find(marker)
+        if i != -1 and line[i + len(marker):].strip() == sig:
+            return True
+    return False
 
 
 # ----------------------------------------------------------------------------
@@ -658,7 +688,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True):
     say("  Press Ctrl-C to stop this batch - nothing is lost.")
     say()
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    log(f"[{stamp}] {' '.join(args)}")
+    log(f"[{stamp}] RUN {_signature(args)}")
 
     _show_progress("  starting up...")
     password = None

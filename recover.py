@@ -468,6 +468,40 @@ def write_prepend_rules(words_path, out_path=FRAG_RULE_FILE):
     return len(rules)
 
 
+# hashcat's hybrid mode (-a 6, "chunk + mask") has the same problem as the
+# combinator: it only parallelizes over the chunk list, so a handful of chunks
+# starves the GPU - about 0.1 MH/s here, versus ~370 MH/s for a pure mask. So
+# when the chunk list is small we fold each chunk into its OWN pure mask,
+# '<chunk><mask>', and run them all as one -a 3 mask file. Same guesses, keeps
+# the GPU full. A big base (e.g. rockyou) already saturates, so it's left alone.
+MASK_FILE = "chunk-masks.hcmask"
+SMALL_BASE = 100_000
+
+
+def _mask_escape(text):
+    """Make literal text safe inside a hashcat mask: '?' -> '??', and escape
+    backslash and comma (comma separates custom charsets in a mask file)."""
+    return text.replace("\\", "\\\\").replace("?", "??").replace(",", "\\,")
+
+
+def _fast_wordmask(args):
+    """Rewrite a slow '-a 6 <small list> <mask>' to a fast '-a 3' mask file.
+    Any leading custom-charset flags (e.g. -1 ?l?u) are preserved. Anything
+    else is returned unchanged."""
+    if "-a" not in args:
+        return args
+    i = args.index("-a")
+    rest = args[i + 2:]
+    if args[i + 1] != "6" or len(rest) != 2:
+        return args
+    wordlist, mask = rest
+    if not Path(wordlist).is_file() or count_lines(wordlist) > SMALL_BASE:
+        return args
+    words = [w for w in Path(wordlist).read_text().splitlines() if w]
+    Path(MASK_FILE).write_text("\n".join(_mask_escape(w) + mask for w in words) + "\n")
+    return args[:i] + ["-a", "3", MASK_FILE]
+
+
 # The real guesses-per-second this machine reached on the LAST batch we ran,
 # read from hashcat's live status. We estimate the next batch from this, not
 # from hashcat's synthetic benchmark: the benchmark runs flat out on an ideal
@@ -719,6 +753,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True):
     file. We read it from hashcat's output and keep it in memory only.
     """
     import datetime
+    args = _fast_wordmask(args)      # turn a slow small-base -a 6 into a fast -a 3
     cmd = [hashcat, "-m", MODE, "hash.txt", *args, "--potfile-disable",
            *backend_flags(hashcat),
            "--status", "--status-json", "--status-timer", "1"]

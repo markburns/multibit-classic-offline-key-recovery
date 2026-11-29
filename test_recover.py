@@ -210,6 +210,58 @@ class CompileShapeTests(unittest.TestCase):
         self.assertIn("two", reason.lower())
 
 
+class MaskEscapeTests(unittest.TestCase):
+    def test_question_mark_is_doubled(self):
+        self.assertEqual(recover._mask_escape("a?b"), "a??b")
+
+    def test_comma_and_backslash_are_escaped(self):
+        self.assertEqual(recover._mask_escape("a,b"), "a\\,b")
+        self.assertEqual(recover._mask_escape("a\\b"), "a\\\\b")
+
+    def test_plain_text_is_unchanged(self):
+        self.assertEqual(recover._mask_escape("cat99!"), "cat99!")
+
+
+class FastWordmaskTests(unittest.TestCase):
+    def _dir(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        return d
+
+    def test_small_base_a6_becomes_an_a3_mask_file(self):
+        self._dir()
+        with open("frags.txt", "w") as f:
+            f.write("cat\ndog\n")
+        out = recover._fast_wordmask(["-a", "6", "frags.txt", "?a?a?a"])
+        self.assertEqual(out, ["-a", "3", recover.MASK_FILE])
+        self.assertEqual(open(recover.MASK_FILE).read().split(),
+                         ["cat?a?a?a", "dog?a?a?a"])
+
+    def test_custom_charset_prefix_is_preserved(self):
+        self._dir()
+        with open("frags.txt", "w") as f:
+            f.write("cat\n")
+        out = recover._fast_wordmask(["-1", "?l?u", "-a", "6", "frags.txt", "?1?1"])
+        self.assertEqual(out, ["-1", "?l?u", "-a", "3", recover.MASK_FILE])
+
+    def test_big_base_is_left_as_a6(self):
+        self._dir()
+        orig = recover.SMALL_BASE
+        recover.SMALL_BASE = 1
+        self.addCleanup(setattr, recover, "SMALL_BASE", orig)
+        with open("frags.txt", "w") as f:
+            f.write("cat\ndog\nfish\n")
+        args = ["-a", "6", "frags.txt", "?d?d"]
+        self.assertEqual(recover._fast_wordmask(args), args)
+
+    def test_non_a6_is_unchanged(self):
+        self.assertEqual(recover._fast_wordmask(["-a", "0", "rockyou.txt"]),
+                         ["-a", "0", "rockyou.txt"])
+
+
 class BackendDetectTests(unittest.TestCase):
     METAL_AND_OPENCL = "Metal Info:\n  Device #01\nOpenCL Info:\n  Device #02\n"
     CUDA_AND_OPENCL = "CUDA Info:\n  Device #01\nOpenCL Info:\n  Device #02\n"

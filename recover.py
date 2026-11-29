@@ -367,10 +367,13 @@ def _progress_line(obj):
     pct = min(100.0, 100.0 * done / total) if total else 0.0
     speed = sum(d.get("speed", 0) for d in obj.get("devices", []))
     parts = [f"  working {pct:5.1f}%",
-             f"{_human(done)} / {_human(total)} guesses",
-             f"{_human(speed)}H/s"]
-    if speed > 0 and total and done <= total:
-        parts.append(_eta((total - done) / speed))
+             f"{_human(done)} / {_human(total)} guesses"]
+    # For tiny batches the "speed" is startup overhead, not real throughput -
+    # showing it just misleads. Only report a rate once the batch is big enough.
+    if total >= 5_000_000:
+        parts.append(f"{_human(speed)}H/s")
+        if speed > 0 and done <= total:
+            parts.append(_eta((total - done) / speed))
     return "   |   ".join(parts)
 
 
@@ -687,7 +690,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True):
     """
     import datetime
     cmd = [hashcat, "-m", MODE, "hash.txt", *args, "--potfile-disable",
-           "--status", "--status-json", "--status-timer", "5"]
+           "--status", "--status-json", "--status-timer", "2"]
     say()
     say(explain)
     seen = _args_seen(args)
@@ -735,7 +738,10 @@ def run_attack(hashcat, args, explain, count=None, confirm=True):
                     except ValueError:
                         detail.write(piece + "\n")
                         continue
-                    _record_speed(sum(d.get("speed", 0) for d in obj.get("devices", [])))
+                    done = (obj.get("progress") or [0])[0]
+                    if done >= 5_000_000:      # ignore tiny batches: their rate is
+                        _record_speed(sum(d.get("speed", 0)   # fixed overhead, not
+                                          for d in obj.get("devices", [])))  # throughput
                     _show_progress(_progress_line(obj))
                     continue
                 detail.write(piece + "\n")

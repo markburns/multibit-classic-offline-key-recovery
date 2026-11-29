@@ -414,6 +414,27 @@ def rule_count(path):
     return max(n, 1)
 
 
+# hashcat's combinator mode (-a 1) is pathologically slow on Apple-Silicon
+# Metal - about 0.5 MH/s here, versus ~180 MH/s for a straight wordlist. So we
+# never use -a 1. "chunk + word" is instead run as the word list with a rule
+# that PREPENDS each chunk, which runs as a straight -a 0 pass and keeps the GPU
+# busy. Same guesses, ~300x faster.
+FRAG_RULE_FILE = "frags-prepend.rule"
+
+
+def _prepend_rule(word):
+    """A hashcat rule that prepends `word` to each candidate (insert each
+    character at the front, last first, so the order comes out right)."""
+    return "".join("^" + c for c in reversed(word))
+
+
+def write_prepend_rules(words_path, out_path=FRAG_RULE_FILE):
+    """Turn a list of chunks into a rule file that prepends each one."""
+    rules = [_prepend_rule(w) for w in Path(words_path).read_text().splitlines() if w]
+    Path(out_path).write_text("\n".join(rules) + "\n")
+    return len(rules)
+
+
 # The real guesses-per-second this machine reached on the LAST batch we ran,
 # read from hashcat's live status. We estimate the next batch from this, not
 # from hashcat's synthetic benchmark: the benchmark runs flat out on an ideal
@@ -613,7 +634,7 @@ def compile_shape(segments, wordfile, n_words):
             continue
 
         if len(word_at) == 2:
-            plans.append({"args": ["-a", "1", wordfile, wordfile],
+            plans.append({"combo": wordfile,
                           "count": n_words * n_words, "desc": desc})
             break
 
@@ -893,6 +914,17 @@ def _run_plan(hashcat, plan, frags_for_bake):
         return run_attack(hashcat, plan["args"], f"Shape: {plan['desc']}.",
                           plan["count"], confirm=False)
 
+    if "combo" in plan:        # two remembered words: prepend one to the other
+        wf = plan["combo"]
+        if count_lines(wf) > 100_000:
+            say("  That's two words drawn from a very large list - too many pairs")
+            say("  to run quickly. Narrow it to specific chunks you remember.")
+            return None
+        write_prepend_rules(wf)
+        args = ["-a", "0", wf, "-r", FRAG_RULE_FILE]
+        return run_attack(hashcat, args, f"Shape: {plan['desc']}.",
+                          plan["count"], confirm=False)
+
     bake = plan["bake"]
     base_words = Path(frags_for_bake).read_text().splitlines()
     lines = [(a + w if bake["where"] == "prefix" else w + a)
@@ -1028,6 +1060,8 @@ def main():
     n_words = count_lines(wordlist)
     n_frags = count_lines(frags) if frags else 0
     n_rules = rule_count(RULES)
+    if frags:
+        write_prepend_rules(frags)          # chunk-prepend rules for batches 3 & 4
 
     # ordered batches, simplest / most-likely first. needs_frags = skip if the
     # person gave no fragments. Last item of each row is the guess count.
@@ -1039,11 +1073,11 @@ def main():
          "Batch 2: every password in the list, plus common tweaks\n"
          "  (capitals, a number or '!' on the end, letter-to-number swaps).",
          n_words * n_rules),
-        (["-a", "1", frags, wordlist], True,
+        (["-a", "0", wordlist, "-r", FRAG_RULE_FILE], True,
          "Batch 3: each chunk you remember, followed by a word from the list\n"
          "  (recovers 'a-bit-I-remember' + 'some-word' passwords).",
          n_frags * n_words),
-        (["-a", "1", frags, frags], True,
+        (["-a", "0", frags, "-r", FRAG_RULE_FILE], True,
          "Batch 4: one chunk you remember, followed by another chunk\n"
          "  (for a password made of two bits you remember).",
          n_frags * n_frags),

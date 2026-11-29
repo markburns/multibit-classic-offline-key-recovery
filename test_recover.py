@@ -164,9 +164,9 @@ class CompileShapeTests(unittest.TestCase):
         plan = self._only([("word",)])
         self.assertEqual(plan["args"], ["-a", "0", WF])
 
-    def test_two_adjacent_words_is_the_combinator(self):
+    def test_two_adjacent_words_becomes_a_prepend_combo(self):
         plan = self._only([("word",), ("word",)])
-        self.assertEqual(plan["args"], ["-a", "1", WF, WF])
+        self.assertEqual(plan["combo"], WF)          # not the slow -a 1
         self.assertEqual(plan["count"], 300 * 300)
 
     def test_letters_either_case_declares_a_custom_charset(self):
@@ -201,6 +201,15 @@ class CompileShapeTests(unittest.TestCase):
             [("word",), ("word",), ("word",)], WF, 300)
         self.assertIsNone(plans)
         self.assertIn("two", reason.lower())
+
+
+class PrependRuleTests(unittest.TestCase):
+    def test_rule_prepends_in_the_right_order(self):
+        # ^t^a^c inserts c, then a, then t at the front -> "cat" + candidate
+        self.assertEqual(recover._prepend_rule("cat"), "^t^a^c")
+
+    def test_single_character(self):
+        self.assertEqual(recover._prepend_rule("x"), "^x")
 
 
 class SeenBatchTests(unittest.TestCase):

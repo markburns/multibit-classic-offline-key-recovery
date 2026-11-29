@@ -745,7 +745,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True):
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     log(f"[{stamp}] RUN {_signature(args)}")
 
-    _show_progress("  setting up on your graphics card (~10s the first time)...")
+    _show_progress("  setting up on your graphics card (a few seconds)...")
     password = None
     detail = open(DETAIL_LOG, "a")
     detail.write(f"\n===== {stamp}  hashcat {' '.join(args)} =====\n")
@@ -1094,8 +1094,8 @@ def main():
     say("showing how big each batch is before it runs. If one works we stop. You")
     say("can quit any time.")
     say()
-    say("Note: hashcat spends about 10 seconds setting up on your graphics card at")
-    say("the start of each batch. That's normal - the guessing itself is fast.")
+    say("Note: hashcat spends a few seconds setting up on your graphics card at")
+    say("the start of every batch. That's normal - the guessing itself is fast.")
 
     n_words = count_lines(wordlist)
     n_frags = count_lines(frags) if frags else 0

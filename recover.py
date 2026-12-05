@@ -566,15 +566,13 @@ def human_duration(seconds):
 
 
 def _say_estimate(count):
-    say(f"  This batch is about {_human(count)} password guesses.")
+    size = f"≈ {_human(count)} guesses"
     if _LAST_SPEED:
-        dur = human_duration(count / _LAST_SPEED)
-        line = f"  At your last batch's real speed, that's roughly {dur}."
-        say(paint(line, RED) if "not worth it" in dur else line)
+        dur = human_duration(count / _LAST_SPEED).replace("about ", "")
+        tail = paint(dur, RED) if "not worth it" in dur else f"est. {dur}"
     else:
-        say("  The real speed and time-left appear on the live line a few seconds")
-        say("  after it starts - watch it, and press Ctrl-C if it's longer than")
-        say("  you want to wait.")
+        tail = paint("speed shows a few seconds in", DIM)
+    say("  " + paint(size, DIM) + paint("  ·  ", DIM) + tail)
 
 
 def _file_fingerprint(path):
@@ -795,7 +793,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None):
            "--status", "--status-json", "--status-timer", "1"]
     say()
     if explain:
-        say(paint(explain, BOLD))
+        say(paint("▸ ", CYAN) + paint(explain, BOLD))
     if example:
         say(paint("    e.g. " + example, BLUE))
     seen = _args_seen(args)
@@ -805,7 +803,8 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None):
             return None
     elif confirm and count:
         _say_estimate(count)
-    say(paint("    $ " + " ".join(cmd), DIM))
+    shown = " ".join([os.path.basename(cmd[0]), *cmd[1:]])
+    say(paint("    $ " + shown, DIM))
     if confirm and not yesno("  Run it?", default_yes=not seen):
         say(paint("  skipped", DIM))
         return None
@@ -1117,7 +1116,7 @@ def escalate(hashcat, frags, n_frags):
         mask = token * length
         count = n_frags * (SET_SIZE[cls] ** length)
         say()
-        say(paint(f"  a chunk + {length} {name}", BOLD))
+        say(paint("▸ ", CYAN) + paint(f"a chunk + {length} {name}", BOLD))
         say(paint(f"    e.g. {c1}{SAMPLE_TAIL[cls][:length]}", BLUE))
         _say_estimate(count)
         if not yesno("  Try this batch?", default_yes=(length <= 2)):

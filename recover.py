@@ -472,17 +472,18 @@ def _prepend_rule(word):
     return "".join("^" + c for c in reversed(word))
 
 
-def _sample_chunks(frags):
-    """Two of the person's own chunks to build example passwords from, so the
-    examples look like their password. Falls back to placeholders."""
-    c1, c2 = "yourword", "abc"
+def _sample_chunks(frags, n=3):
+    """The person's own chunks (up to n) to build example passwords from, so
+    the examples look like their password. Read live from the gitignored
+    frags.txt - never hardcoded - and padded with placeholders if there
+    aren't enough."""
+    placeholders = ["yourword", "mychunk", "abc", "xyz"]
+    chunks = []
     if frags and Path(frags).is_file():
-        words = [w for w in Path(frags).read_text().splitlines() if w]
-        if words:
-            c1 = words[0]
-        if len(words) > 1:
-            c2 = words[1]
-    return c1, c2
+        chunks = [w for w in Path(frags).read_text().splitlines() if w][:n]
+    while len(chunks) < n:
+        chunks.append(placeholders[len(chunks)])
+    return chunks
 
 
 def write_prepend_rules(words_path, out_path=FRAG_RULE_FILE):
@@ -1132,6 +1133,16 @@ def main():
     say("and asks first. Nothing is sent anywhere.")
     say()
     say("Best done on a copy of your files, with the computer offline.")
+    say()
+    say(paint("Before you start: set up where the coins will go.", BOLD))
+    say("Once the password is found, you'll move the coins straight away. Have a")
+    say("safe destination ready now so you're not rushing later:")
+    say("  - A hardware wallet (Ledger, Trezor) is best, or a brand-new wallet")
+    say("    in Electrum or Sparrow on a clean device.")
+    say("  - " + paint("Write its recovery seed on paper and keep it offline.", BOLD, RED))
+    say("  - You only need its receive address later - not its seed or keys.")
+    say("You can set this up while the batches below run.")
+    say()
     if not yesno("Ready to start?"):
         sys.exit(0)
 
@@ -1165,7 +1176,7 @@ def main():
     if frags:
         write_prepend_rules(frags)          # chunk-prepend rules for batches 3 & 4
 
-    c1, c2 = _sample_chunks(frags)
+    c1, c2, c3 = _sample_chunks(frags)
 
     # ordered batches, simplest / most-likely first. needs_frags = skip if the
     # person gave no fragments. Each row: args, needs_frags, heading, count,
@@ -1183,19 +1194,19 @@ def main():
         (["-a", "0", wordlist, "-r", FRAG_RULE_FILE], True,
          "Batch 3: a chunk you remember, then a word from the list.",
          n_frags * n_words,
-         f"{c1}sunshine, {c1}dragon, {c1}london"),
+         f"{c1}sunshine, {c2}dragon, {c3}london"),
         (["-a", "0", frags, "-r", FRAG_RULE_FILE], True,
          "Batch 4: one chunk you remember, then another chunk.",
          n_frags * n_frags,
-         f"{c1}{c2}, {c2}{c1}"),
+         f"{c1}{c2}, {c2}{c3}, {c3}{c1}"),
         (["-a", "6", frags, "?d?d?d?d"], True,
          "Batch 5: a chunk you remember, then up to 4 digits (a year or PIN).",
          n_frags * mask_keyspace("?d?d?d?d"),
-         f"{c1}2013, {c1}07, {c1}1984"),
+         f"{c1}2013, {c2}07, {c3}1984"),
         (["-a", "6", frags, "?s?s"], True,
          "Batch 6: a chunk you remember, then one or two symbols.",
          n_frags * mask_keyspace("?s?s"),
-         f"{c1}!, {c1}!@, {c1}#"),
+         f"{c1}!, {c2}!@, {c3}#"),
     ]
 
     cracked_pw = None

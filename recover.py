@@ -55,7 +55,7 @@ ROCKYOU_SHA256 = "6dfa76aa0e02303994fd1062d0ac983f0b69ece5474d85a5bba36362e19c10
 # ----------------------------------------------------------------------------
 
 _USE_COLOR = sys.stdout.isatty() and "NO_COLOR" not in os.environ
-BOLD, DIM, RED, GREEN, YELLOW, CYAN = "1", "2", "31", "32", "33", "36"
+BOLD, DIM, RED, GREEN, YELLOW, BLUE, CYAN = "1", "2", "31", "32", "33", "34", "36"
 
 
 def paint(text, *codes):
@@ -472,6 +472,19 @@ def _prepend_rule(word):
     return "".join("^" + c for c in reversed(word))
 
 
+def _sample_chunks(frags):
+    """Two of the person's own chunks to build example passwords from, so the
+    examples look like their password. Falls back to placeholders."""
+    c1, c2 = "yourword", "abc"
+    if frags and Path(frags).is_file():
+        words = [w for w in Path(frags).read_text().splitlines() if w]
+        if words:
+            c1 = words[0]
+        if len(words) > 1:
+            c2 = words[1]
+    return c1, c2
+
+
 def write_prepend_rules(words_path, out_path=FRAG_RULE_FILE):
     """Turn a list of chunks into a rule file that prepends each one."""
     rules = [_prepend_rule(w) for w in Path(words_path).read_text().splitlines() if w]
@@ -547,8 +560,9 @@ def human_duration(seconds):
 def _say_estimate(count):
     say(f"  This batch is about {_human(count)} password guesses.")
     if _LAST_SPEED:
-        say(f"  At your last batch's real speed, that's roughly "
-            f"{human_duration(count / _LAST_SPEED)}.")
+        dur = human_duration(count / _LAST_SPEED)
+        line = f"  At your last batch's real speed, that's roughly {dur}."
+        say(paint(line, RED) if "not worth it" in dur else line)
     else:
         say("  The real speed and time-left appear on the live line a few seconds")
         say("  after it starts - watch it, and press Ctrl-C if it's longer than")
@@ -614,6 +628,9 @@ SET_TOKEN = {"d": "?d", "l": "?l", "u": "?u", "s": "?s", "a": "?a", "L": "?1"}
 SET_SIZE = {"d": 10, "l": 26, "u": 26, "s": 33, "a": 95, "L": 52}
 SET_NAME = {"d": "digits", "l": "lowercase letters", "u": "uppercase letters",
             "L": "letters", "s": "symbols", "a": "any characters"}
+# representative characters, one per class, for building example passwords
+SAMPLE_TAIL = {"d": "1984072", "l": "abcdefg", "u": "ABCDEFG",
+               "L": "aBcDeFg", "s": "!@#$%&?", "a": "x7#aQ2!"}
 _SYMBOLS = " !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 SET_CHARS = {
     "d": string.digits,
@@ -752,7 +769,7 @@ def compile_shape(segments, wordfile, n_words):
     return plans, None
 
 
-def run_attack(hashcat, args, explain, count=None, confirm=True):
+def run_attack(hashcat, args, explain, count=None, confirm=True, example=None):
     """Run one batch of password guesses. Return the cracked password or None.
 
     hashcat is chatty, which can look alarming. So we don't show its raw
@@ -771,6 +788,8 @@ def run_attack(hashcat, args, explain, count=None, confirm=True):
     say()
     if explain:
         say(paint(explain, BOLD))
+    if example:
+        say(paint("    e.g. " + example, BLUE))
     seen = _args_seen(args)
     if seen:
         say(paint("  ↻ already tried this exact batch (see runlog.txt)", YELLOW))
@@ -856,7 +875,7 @@ def sweep_guide():
     say()
     say("  1. PREPARE A NEW WALLET to receive the coins - do this FIRST:")
     say("       - Install Electrum from https://electrum.org")
-    say("       - Make a new Standard wallet. WRITE THE SEED WORDS ON PAPER")
+    say("       - Make a new Standard wallet. " + paint("WRITE THE SEED WORDS ON PAPER", BOLD, RED))
     say("         and keep them offline. This is your new safe wallet.")
     say("       (Both Electrum and Sparrow - https://sparrowwallet.com - can")
     say("        sweep a single key, so either works. These steps use Electrum")
@@ -869,7 +888,7 @@ def sweep_guide():
     say("       - Wallet menu -> Private keys -> Sweep")
     say("       - Paste the WIF key; Electrum builds a transaction to your wallet")
     say("       - Choose a fee, then Finalize -> Sign -> Broadcast")
-    say("       - CHECK the destination is YOUR new wallet before broadcasting.")
+    say("       - " + paint("CHECK the destination is YOUR new wallet before broadcasting.", BOLD, RED))
     say()
     say("  4. Wait for it to confirm, then stop using the old wallet and this")
     say("     password for good.")
@@ -919,22 +938,22 @@ def maybe_reveal_wif(key_path, pw):
         return
     say()
     say("  Your private key(s) - WIF format, starting L/K/5.")
-    say("  ON SCREEN ONLY, not saved. Paste into Electrum's Sweep box:")
+    say(paint("  ON SCREEN ONLY, not saved. Paste into Electrum's Sweep box:", RED))
     say()
     for line in text.splitlines():
         line = line.strip()
         if line:
-            say("    " + line.split()[0])
+            say("    " + paint(line.split()[0], BOLD, GREEN))
     say()
     say("  When you're done sweeping, clear your screen (type:  clear ).")
 
 
 def win(pw, key_path):
     banner("FOUND IT")
-    say(f"  Your password is:   {pw}")
+    say("  Your password is:   " + paint(pw, BOLD, GREEN))
     say()
-    say("  Shown here ONLY. It was NOT written to any file.")
-    say("  Write it down on paper now.")
+    say(paint("  Shown here ONLY. It was NOT written to any file.", RED))
+    say(paint("  Write it down on paper now.", BOLD, RED))
     say()
     sweep_guide()
     maybe_reveal_wif(key_path, pw)
@@ -1085,11 +1104,13 @@ def escalate(hashcat, frags, n_frags):
         return None
 
     token, name = SET_TOKEN[cls], SET_NAME[cls]
+    c1 = _sample_chunks(frags)[0]
     for length in range(1, 8):
         mask = token * length
         count = n_frags * (SET_SIZE[cls] ** length)
         say()
         say(paint(f"  a chunk + {length} {name}", BOLD))
+        say(paint(f"    e.g. {c1}{SAMPLE_TAIL[cls][:length]}", BLUE))
         _say_estimate(count)
         if not yesno("  Try this batch?", default_yes=(length <= 2)):
             say("  Stopping here. Run me again any time to pick up where you left off.")
@@ -1144,38 +1165,44 @@ def main():
     if frags:
         write_prepend_rules(frags)          # chunk-prepend rules for batches 3 & 4
 
+    c1, c2 = _sample_chunks(frags)
+
     # ordered batches, simplest / most-likely first. needs_frags = skip if the
-    # person gave no fragments. Last item of each row is the guess count.
+    # person gave no fragments. Each row: args, needs_frags, heading, count,
+    # and a couple of example passwords that batch would catch.
     batches = [
         (["-a", "0", wordlist], False,
          "Batch 1: every password in the list, as-is.",
-         n_words),
+         n_words,
+         "sunshine, liverpool, butterfly"),
         (["-a", "0", wordlist, "-r", str(RULES)], False,
-         "Batch 2: every password in the list, plus common tweaks\n"
-         "  (capitals, a number or '!' on the end, letter-to-number swaps).",
-         n_words * n_rules),
+         "Batch 2: every list word, plus common tweaks\n"
+         "  (capitals, a number or symbol on the end, letter-to-number swaps).",
+         n_words * n_rules,
+         "Sunshine, sunshine1, sunshine!, sunsh1ne"),
         (["-a", "0", wordlist, "-r", FRAG_RULE_FILE], True,
-         "Batch 3: each chunk you remember, followed by a word from the list\n"
-         "  (recovers 'a-bit-I-remember' + 'some-word' passwords).",
-         n_frags * n_words),
+         "Batch 3: a chunk you remember, then a word from the list.",
+         n_frags * n_words,
+         f"{c1}sunshine, {c1}dragon, {c1}london"),
         (["-a", "0", frags, "-r", FRAG_RULE_FILE], True,
-         "Batch 4: one chunk you remember, followed by another chunk\n"
-         "  (for a password made of two bits you remember).",
-         n_frags * n_frags),
+         "Batch 4: one chunk you remember, then another chunk.",
+         n_frags * n_frags,
+         f"{c1}{c2}, {c2}{c1}"),
         (["-a", "6", frags, "?d?d?d?d"], True,
-         "Batch 5: each chunk you remember, followed by up to 4 digits\n"
-         "  (like a year or PIN on the end).",
-         n_frags * mask_keyspace("?d?d?d?d")),
+         "Batch 5: a chunk you remember, then up to 4 digits (a year or PIN).",
+         n_frags * mask_keyspace("?d?d?d?d"),
+         f"{c1}2013, {c1}07, {c1}1984"),
         (["-a", "6", frags, "?s?s"], True,
-         "Batch 6: each chunk you remember, followed by one or two symbols.",
-         n_frags * mask_keyspace("?s?s")),
+         "Batch 6: a chunk you remember, then one or two symbols.",
+         n_frags * mask_keyspace("?s?s"),
+         f"{c1}!, {c1}!@, {c1}#"),
     ]
 
     cracked_pw = None
-    for batch_args, needs_frags, explain, count in batches:
+    for batch_args, needs_frags, explain, count, example in batches:
         if needs_frags and not frags:
             continue
-        cracked_pw = run_attack(hashcat, batch_args, explain, count)
+        cracked_pw = run_attack(hashcat, batch_args, explain, count, example=example)
         if cracked_pw:
             break
 

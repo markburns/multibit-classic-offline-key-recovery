@@ -365,6 +365,7 @@ def do_fragments_step():
 
     frags = expand_fragments(bases, suffixes)
     Path("frags.txt").write_text("\n".join(frags) + "\n")
+    Path(FRAG_BASES_FILE).write_text("\n".join(bases) + "\n")
     say(f"  Built frags.txt with {len(frags)} variations (case, o-to-0, endings).")
     return "frags.txt"
 
@@ -464,6 +465,10 @@ def rule_count(path):
 # that PREPENDS each chunk, which runs as a straight -a 0 pass and keeps the GPU
 # busy. Same guesses, ~300x faster.
 FRAG_RULE_FILE = "frags-prepend.rule"
+# the chunks exactly as the person typed them, kept for building examples;
+# frags.txt itself holds the sorted case/leet/suffix expansion, whose first
+# lines are ALL-CAPS variants - not what you want to show as an example
+FRAG_BASES_FILE = "frags-bases.txt"
 
 
 def _prepend_rule(word):
@@ -474,13 +479,15 @@ def _prepend_rule(word):
 
 def _sample_chunks(frags, n=3):
     """The person's own chunks (up to n) to build example passwords from, so
-    the examples look like their password. Read live from the gitignored
-    frags.txt - never hardcoded - and padded with placeholders if there
-    aren't enough."""
+    the examples look like their password. Prefer the chunks exactly as they
+    typed them (frags-bases.txt); fall back to the expanded frags.txt. Read
+    live - never hardcoded - and padded with placeholders if there aren't
+    enough."""
     placeholders = ["yourword", "mychunk", "abc", "xyz"]
+    src = FRAG_BASES_FILE if Path(FRAG_BASES_FILE).is_file() else frags
     chunks = []
-    if frags and Path(frags).is_file():
-        chunks = [w for w in Path(frags).read_text().splitlines() if w][:n]
+    if src and Path(src).is_file():
+        chunks = [w for w in Path(src).read_text().splitlines() if w][:n]
     while len(chunks) < n:
         chunks.append(placeholders[len(chunks)])
     return chunks

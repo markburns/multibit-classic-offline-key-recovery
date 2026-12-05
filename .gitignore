@@ -13,6 +13,7 @@
 /rockyou.txt.tar.gz
 /shape-baked.txt
 /frags-prepend.rule
+/frags-bases.txt
 /chunk-masks.hcmask
 
 # A wallet key must never be committed, wherever it sits.

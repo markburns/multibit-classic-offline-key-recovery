@@ -5,6 +5,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
 import recover
 
@@ -237,7 +238,7 @@ class FastWordmaskTests(unittest.TestCase):
             f.write("cat\ndog\n")
         out = recover._fast_wordmask(["-a", "6", "frags.txt", "?a?a?a"])
         self.assertEqual(out, ["-a", "3", recover.MASK_FILE])
-        self.assertEqual(open(recover.MASK_FILE).read().split(),
+        self.assertEqual(Path(recover.MASK_FILE).read_text().split(),
                          ["cat?a?a?a", "dog?a?a?a"])
 
     def test_custom_charset_prefix_is_preserved(self):

@@ -54,15 +54,26 @@ ROCKYOU_SHA256 = "6dfa76aa0e02303994fd1062d0ac983f0b69ece5474d85a5bba36362e19c10
 # tiny helpers for talking to the person
 # ----------------------------------------------------------------------------
 
+_USE_COLOR = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+BOLD, DIM, RED, GREEN, YELLOW, CYAN = "1", "2", "31", "32", "33", "36"
+
+
+def paint(text, *codes):
+    if not _USE_COLOR or not codes:
+        return text
+    return "\033[" + ";".join(codes) + "m" + text + "\033[0m"
+
+
 def say(msg=""):
     print(msg)
 
 
 def banner(title):
+    line = paint("=" * 64, DIM)
     print()
-    print("=" * 64)
-    print(title)
-    print("=" * 64)
+    print(line)
+    print(paint(title, BOLD, CYAN))
+    print(line)
 
 
 def ask(question):
@@ -758,25 +769,19 @@ def run_attack(hashcat, args, explain, count=None, confirm=True):
            *backend_flags(hashcat),
            "--status", "--status-json", "--status-timer", "1"]
     say()
-    say(explain)
+    if explain:
+        say(paint(explain, BOLD))
     seen = _args_seen(args)
-    if seen and not confirm:
-        say("  You already ran this exact batch of guesses before (it's in runlog.txt). Skipping.")
-        return None
-    if confirm and count:
-        _say_estimate(count)
     if seen:
-        say("  Note: you've run this exact batch of guesses before - it's in runlog.txt.")
-    say("  I'm about to run this exact command:")
-    say("    " + " ".join(cmd))
+        say(paint("  ↻ already tried this exact batch (see runlog.txt)", YELLOW))
+        if not confirm:
+            return None
+    elif confirm and count:
+        _say_estimate(count)
+    say(paint("    $ " + " ".join(cmd), DIM))
     if confirm and not yesno("  Run it?", default_yes=not seen):
-        say("  Skipped.")
+        say(paint("  skipped", DIM))
         return None
-    say()
-    say("  Working on it. You'll see one progress line below; the full technical")
-    say(f"  output goes to {DETAIL_LOG} if you ever want to look.")
-    say("  Press Ctrl-C to stop this batch - nothing is lost.")
-    say()
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     log(f"[{stamp}] RUN {_signature(args)}")
 
@@ -830,14 +835,14 @@ def run_attack(hashcat, args, explain, count=None, confirm=True):
         print()          # finish the in-place progress line
 
     if password:
-        say("  *** CRACKED ***")
+        say(paint("  ✓ CRACKED", BOLD, GREEN))
         log("    CRACKED (password shown on screen, not saved to disk)")
         return password
     if proc.returncode == 1:
-        say("  No match from that one. On to the next.")
+        say(paint("  no match - next", DIM))
         log("    no match")
     else:
-        say(f"  hashcat stopped (code {proc.returncode}). See {DETAIL_LOG}.")
+        say(paint(f"  hashcat stopped (code {proc.returncode}). See {DETAIL_LOG}.", YELLOW))
         log(f"    stopped, code {proc.returncode}")
     return None
 
@@ -1084,14 +1089,13 @@ def escalate(hashcat, frags, n_frags):
         mask = token * length
         count = n_frags * (SET_SIZE[cls] ** length)
         say()
-        say(f"  Next: a chunk + {length} {name}.")
+        say(paint(f"  a chunk + {length} {name}", BOLD))
         _say_estimate(count)
         if not yesno("  Try this batch?", default_yes=(length <= 2)):
             say("  Stopping here. Run me again any time to pick up where you left off.")
             return None
         pw = run_attack(hashcat, ["-a", "6", frags, mask],
-                        f"Bigger batch: a chunk + {length} {name}.",
-                        count, confirm=False)
+                        None, count, confirm=False)
         if pw:
             return pw
     say()
@@ -1129,8 +1133,10 @@ def main():
     say("showing how big each batch is before it runs. If one works we stop. You")
     say("can quit any time.")
     say()
-    say("Note: hashcat spends a few seconds setting up on your graphics card at")
-    say("the start of every batch. That's normal - the guessing itself is fast.")
+    say(paint("How to read each batch:", BOLD))
+    say(f"  {paint('$ ...', DIM)}  the exact command (full output lands in {DETAIL_LOG})")
+    say("  one live progress line while it runs - press Ctrl-C to stop it, nothing is lost")
+    say("  a few seconds of graphics-card setup per batch is normal; the guessing is fast")
 
     n_words = count_lines(wordlist)
     n_frags = count_lines(frags) if frags else 0

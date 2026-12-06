@@ -911,19 +911,28 @@ def sweep_intro():
 MALWARE_PHRASE = "I accept the risks posed by malware"
 
 
-def choose_destination():
-    """Make the person pick where the coins go, before the key is ever shown.
-    Return a short label for the destination, or None if they stop."""
+def choose_destination(at_start=False):
+    """Pick where the coins will go. At the start this is planning (you can set
+    it up while the search runs); at sweep time it's the final decision before
+    the key is shown. Return a short label, "later"/"off" (start only), or None
+    (stop)."""
     say()
     say(paint("  WHERE WILL THE COINS GO?", BOLD))
-    say("  Decide this before you touch the key. Type the number that fits:")
+    if at_start:
+        say("  Plan this now - you can set it up while the search runs below.")
+    else:
+        say("  Decide this before you touch the key.")
     say()
     say("    1) A hardware wallet                             - safest")
     say("    2) A wallet on a separate, offline computer")
     say("    3) My own exchange deposit address")
     say("    4) A new wallet (Electrum/Sparrow) on THIS computer")
     say("    5) Something else (type it)")
-    say("    6) I'm not ready yet - stop here")
+    if at_start:
+        say("    6) Decide later - set it up while this runs")
+        say("    7) Don't ask, and stop showing this at the start")
+    else:
+        say("    6) I'm not ready yet - stop here")
     say()
     say(paint("  Why this matters:", BOLD))
     say("  If this computer has any malware, a wallet you create HERE can be")
@@ -932,9 +941,10 @@ def choose_destination():
     say("  machine, keeps the receiving keys off this computer entirely, so a")
     say("  compromise here can't reach them.")
     say()
-    choice = ask("  choose 1-6: ").strip()
+    choice = ask(f"  choose 1-{7 if at_start else 6}: ").strip()
     if choice == "1":
         label = "a hardware wallet"
+        say(paint("  Write its recovery seed on paper, kept offline.", BOLD, RED))
     elif choice == "2":
         label = "a wallet on an offline computer"
     elif choice == "3":
@@ -946,14 +956,17 @@ def choose_destination():
         say("  To continue, type this line exactly:")
         say("    " + paint(MALWARE_PHRASE, BOLD))
         if ask("  > ").strip().lower() != MALWARE_PHRASE.lower():
-            say(paint("  That didn't match. Stopping before the key is shown - pick a", YELLOW))
-            say(paint("  safer destination when you're ready.", YELLOW))
-            return None
+            say(paint("  That didn't match - pick a safer destination.", YELLOW))
+            return "later" if at_start else None
         label = "a new wallet on THIS computer"
     elif choice == "5":
         label = ask("  Describe where (one line): ").strip()
         if not label:
-            return None
+            return "later" if at_start else None
+    elif at_start and choice == "7":
+        return "off"
+    elif at_start:
+        return "later"
     else:
         return None
     say(paint(f"  Destination: {label}.", GREEN))
@@ -1035,7 +1048,7 @@ def maybe_reveal_wif(key_path, pw):
     say("  When you're done sweeping, clear your screen (type:  clear ).")
 
 
-def win(pw, key_path):
+def win(pw, key_path, dest=None):
     banner("FOUND IT")
     say("  Your password is:   " + paint(pw, BOLD, GREEN))
     say()
@@ -1043,14 +1056,20 @@ def win(pw, key_path):
     say(paint("  Write it down on paper now.", BOLD, RED))
     say()
     sweep_intro()
-    choice = choose_destination()
-    if not choice:
+    if dest:
+        say()
+        say(f"  At the start you planned to send to: {paint(dest, GREEN)}.")
+        if not yesno("  Still the plan?", default_yes=True):
+            dest = None
+    if not dest:
+        dest = choose_destination()
+    if not dest:
         say()
         say("  No safe destination yet - stopping before the sweep. Your password")
         say("  is above; write it on paper. Come back and sweep once you have a")
         say("  hardware wallet, or a wallet on a clean offline computer, ready.")
         return
-    sweep_steps(choice)
+    sweep_steps(dest)
     maybe_reveal_wif(key_path, pw)
 
 
@@ -1220,28 +1239,27 @@ def escalate(hashcat, frags, n_frags):
     return None
 
 
-def _destination_reminder(prefs):
+def plan_destination(prefs):
+    """At the start, get the person thinking about where the coins will go.
+    Return the destination label they picked, or None if they'll decide later."""
     if prefs.get("hide_dest_reminder"):
         say()
         say(paint("  Reminder: have a safe destination (a hardware wallet, or a wallet", YELLOW))
         say(paint("  on a clean offline computer) ready before you sweep.", YELLOW))
         say()
-        return
-    say()
-    say(paint("Before you start: set up where the coins will go.", BOLD))
-    say("Once the password is found, you'll move the coins straight away. Have a")
-    say("safe destination ready now so you're not rushing later:")
-    say("  - A hardware wallet is best, or a brand-new wallet in a sweeping-capable")
-    say("    wallet app on a clean device.")
-    say("  - " + paint("Write its recovery seed on paper and keep it offline.", BOLD, RED))
-    say("  - You only need its receive address later - not its seed or keys.")
-    say("You can set this up while the batches below run.")
-    say()
-    if ask("  Press Enter to continue, or type 'off' to stop showing this: ").strip().lower() == "off":
+        return None
+    dest = choose_destination(at_start=True)
+    if dest == "off":
         prefs["hide_dest_reminder"] = True
         save_prefs(prefs)
-        say(paint("  Okay - just a one-line note next time.", YELLOW))
-    say()
+        say(paint("  Okay - I won't ask at the start again. You'll still choose when", YELLOW))
+        say(paint("  the password is found.", YELLOW))
+        return None
+    if dest == "later":
+        say("  No problem - I'll ask again once the password is found.")
+        return None
+    say("  Set it up while the search runs. We'll confirm it before sweeping.")
+    return dest
 
 
 def main():
@@ -1251,7 +1269,7 @@ def main():
     say("and asks first. Nothing is sent anywhere.")
     say()
     say("Best done on a copy of your files, with the computer offline.")
-    _destination_reminder(load_prefs())
+    dest = plan_destination(load_prefs())
     if not yesno("Ready to start?"):
         sys.exit(0)
 
@@ -1336,7 +1354,7 @@ def main():
         cracked_pw = escalate(hashcat, frags, n_frags)
 
     if cracked_pw:
-        win(cracked_pw, key_path)
+        win(cracked_pw, key_path, dest)
     else:
         banner("No luck this round")
         say("Nothing matched yet. That's normal - it often takes a few tries.")

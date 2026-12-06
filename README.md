@@ -137,17 +137,25 @@ down on paper, then move your coins.
 
 ### Moving your coins (the sweep)
 
-1. **Prepare a new wallet first.** Install [Electrum](https://electrum.org),
-   create a new Standard wallet, and **write its seed words on paper** (keep them
-   offline). This is where your coins will go. ([Sparrow](https://sparrowwallet.com)
-   can sweep a single key too, so either works; these steps use Electrum because
-   its sweep is one simple menu.)
+A sweep is one transaction that empties the old key into a wallet **you**
+control. The old key signs once, in memory, then it's done — what matters is
+where the coins land.
+
+1. **Send them to a hardware wallet — safest by far.** A Ledger or Trezor keeps
+   its keys on the device, so this computer never sees them; if the machine is
+   ever compromised, the coins stay safe (a fresh software wallet on this machine
+   would not). You only need its **receive address** to sweep into it — set it up
+   and **write its recovery seed on paper, kept offline**. No hardware wallet yet?
+   A brand-new [Electrum](https://electrum.org) or [Sparrow](https://sparrowwallet.com)
+   wallet works, but it's only as safe as this computer — treat it as temporary
+   and move to a hardware wallet when you can.
 2. **Get your private key.** The helper offers to show it on screen — WIF format,
    starting `L`, `K`, or `5` — decrypted from your `.key` with the password you
    just found. It's shown only, never saved.
-3. **Sweep it in Electrum:** `Wallet → Private keys → Sweep`, paste the key, pick
-   a fee, then `Finalize → Sign → Broadcast`. Check the destination is your new
-   wallet before you broadcast.
+3. **Sweep it in Electrum.** Open Electrum on your hardware wallet (or the new
+   one); its own receive address becomes the destination. `Wallet → Private keys →
+   Sweep`, paste the key, pick a fee, then `Finalize → Sign → Broadcast`. Check the
+   destination is your wallet before you broadcast.
 4. **Wait for a confirmation**, then retire the old wallet and this password.
 
 Treat the password as compromised from here on — it's been typed into tools.

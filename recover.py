@@ -514,9 +514,9 @@ def _sample_chunks(frags, n=3):
     chunks = []
     if src and Path(src).is_file():
         chunks = [w for w in Path(src).read_text().splitlines() if w][:n]
-    while len(chunks) < n:
-        chunks.append(placeholders[len(chunks)])
-    return chunks
+    if not chunks:
+        return placeholders[:n]
+    return [chunks[i % len(chunks)] for i in range(n)]
 
 
 def write_prepend_rules(words_path, out_path=FRAG_RULE_FILE):

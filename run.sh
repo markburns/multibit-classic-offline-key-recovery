@@ -36,4 +36,4 @@ if [ -z "$PY" ]; then
     exit 1
 fi
 
-exec "$PY" recover.py
+exec "$PY" recover.py "$@"

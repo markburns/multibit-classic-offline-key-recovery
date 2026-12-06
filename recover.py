@@ -54,7 +54,18 @@ ROCKYOU_SHA256 = "6dfa76aa0e02303994fd1062d0ac983f0b69ece5474d85a5bba36362e19c10
 # tiny helpers for talking to the person
 # ----------------------------------------------------------------------------
 
-_USE_COLOR = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+def _color_default():
+    """Colour on when writing to a terminal. NO_COLOR forces it off,
+    FORCE_COLOR (or --color) forces it on - handy when piping to `tee` or less,
+    where stdout isn't a terminal and colour would otherwise switch off."""
+    if "NO_COLOR" in os.environ or "--no-color" in sys.argv:
+        return False
+    if os.environ.get("FORCE_COLOR") or "--color" in sys.argv:
+        return True
+    return sys.stdout.isatty()
+
+
+_USE_COLOR = _color_default()
 BOLD, DIM, RED, GREEN, YELLOW, BLUE, CYAN = "1", "2", "31", "32", "33", "34", "36"
 
 

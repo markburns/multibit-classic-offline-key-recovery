@@ -917,11 +917,10 @@ def choose_destination(at_start=False):
     the key is shown. Return a short label, "later"/"off" (start only), or None
     (stop)."""
     say()
-    say(paint("  WHERE WILL THE COINS GO?", BOLD))
-    if at_start:
-        say("  Plan this now - you can set it up while the search runs below.")
-    else:
-        say("  Decide this before you touch the key.")
+    say(paint("  Where will the coins go?", BOLD)
+        + ("  Plan it now; set it up while the search runs." if at_start
+           else "  Decide before the key is shown."))
+    say(paint("  Safest is off this machine - a wallet here can be emptied by malware.", DIM))
     say()
     say("    1) A hardware wallet                             - safest")
     say("    2) A wallet on a separate, offline computer")
@@ -933,13 +932,6 @@ def choose_destination(at_start=False):
         say("    7) Don't ask, and stop showing this at the start")
     else:
         say("    6) I'm not ready yet - stop here")
-    say()
-    say(paint("  Why this matters:", BOLD))
-    say("  If this computer has any malware, a wallet you create HERE can be")
-    say("  drained the instant it holds coins - the thief watches the same screen")
-    say("  and clipboard you do. A hardware wallet, or a wallet on an offline")
-    say("  machine, keeps the receiving keys off this computer entirely, so a")
-    say("  compromise here can't reach them.")
     say()
     choice = ask(f"  choose 1-{7 if at_start else 6}: ").strip()
     if choice == "1":

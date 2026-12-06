@@ -380,6 +380,21 @@ def log(line):
 
 
 DETAIL_LOG = "hashcat-details.log"
+PREFS_FILE = "recover-prefs.json"
+
+
+def load_prefs():
+    try:
+        return json.loads(Path(PREFS_FILE).read_text())
+    except Exception:
+        return {}
+
+
+def save_prefs(prefs):
+    try:
+        Path(PREFS_FILE).write_text(json.dumps(prefs, indent=2) + "\n")
+    except Exception:
+        pass
 
 
 def _human(n):
@@ -873,32 +888,66 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None):
     return None
 
 
-def sweep_guide():
+def sweep_intro():
     say("  ----------------------------------------------------------------")
     say(paint("  MOVING YOUR COINS (how to actually get them out)", BOLD))
     say()
     say("  To move the coins you 'sweep' the old wallet's private key: one")
     say("  transaction that empties it into a wallet YOU control. The key signs")
     say("  once, in memory, then it's done - what matters is where the coins land.")
+
+
+DEST_LABELS = {"1": "a hardware wallet",
+               "2": "a wallet on a clean, offline computer",
+               "3": "a new wallet on THIS computer"}
+
+
+def choose_destination():
+    """Make the person pick where the coins go, before the key is ever shown.
+    Return the choice key ('1'/'2'/'3'), or None if they stop."""
     say()
-    say(paint("  Send them to a HARDWARE WALLET - safest by far:", BOLD))
-    say("    - A Ledger or Trezor keeps its keys on the device; this computer")
-    say("      never sees them. If this machine is ever compromised, the coins")
-    say("      stay safe. A fresh software wallet on this machine would not.")
-    say("    - You only need its RECEIVE ADDRESS to sweep into it. Set it up and")
-    say("      " + paint("write its recovery seed on paper, kept offline.", BOLD, RED))
-    say("    - No hardware wallet yet? A brand-new Electrum or Sparrow wallet")
-    say("      works, but it's only as safe as this computer - treat it as")
-    say("      temporary and move to a hardware wallet when you can.")
+    say(paint("  WHERE WILL THE COINS GO?", BOLD))
+    say("  Decide this before you touch the key. Type the number that fits:")
     say()
-    say("  Then sweep (Electrum - https://electrum.org - has the simplest menu):")
+    say("    1) A hardware wallet                           - safest")
+    say("    2) A wallet on a separate, clean offline computer")
+    say("    3) A new wallet on THIS computer              - least safe")
+    say("    4) I'm not ready yet - stop here")
+    say()
+    say(paint("  Why this matters:", BOLD))
+    say("  If this computer has any malware, a wallet you create HERE can be")
+    say("  drained the instant it holds coins - the thief watches the same screen")
+    say("  and clipboard you do. A hardware wallet, or a wallet on a clean offline")
+    say("  machine, keeps the receiving keys off this computer entirely, so a")
+    say("  compromise here can't reach them.")
+    say()
+    choice = ask("  choose 1-4: ").strip()
+    if choice not in DEST_LABELS:
+        return None
+    if choice == "3":
+        say(paint("  Least-safe choice. Sweep here only if you're confident this", RED))
+        say(paint("  computer is clean, and move to a hardware wallet soon.", RED))
+        if not yesno("  Use a local wallet anyway?", default_yes=False):
+            return None
+    say(paint(f"  Destination: {DEST_LABELS[choice]}.", GREEN))
+    return choice
+
+
+def sweep_steps(choice):
+    say()
+    say("  Sweep it (Electrum - https://electrum.org - has the simplest menu):")
     say("    1. GET YOUR PRIVATE KEY from the .key file (I can show it next) -")
     say("       a 'WIF' key starting with L, K, or 5.")
-    say("    2. Open Electrum on your hardware wallet (or the new one). Its own")
-    say("       receive address becomes the destination.")
+    say("    2. Open Electrum on the wallet you chose, so its own receive address")
+    say("       is the destination. (A separate offline wallet you can't open")
+    say("       here: sweep into a new wallet on this machine, then immediately")
+    say("       Send the full balance to that wallet's receive address.)")
     say("    3. Wallet menu -> Private keys -> Sweep. Paste the WIF key.")
     say("    4. Choose a fee, then Finalize -> Sign -> Broadcast.")
-    say("       " + paint("CHECK the destination is YOUR wallet before broadcasting.", BOLD, RED))
+    say()
+    say("  Before you broadcast, check the destination address matches the receive")
+    say("  address from your own wallet, character for character.")
+    say(paint("  If it differs, STOP - address-swapping malware may have changed it.", BOLD, RED))
     say()
     say("  Wait for it to confirm, then stop using the old wallet and this")
     say("  password for good.")
@@ -965,7 +1014,15 @@ def win(pw, key_path):
     say(paint("  Shown here ONLY. It was NOT written to any file.", RED))
     say(paint("  Write it down on paper now.", BOLD, RED))
     say()
-    sweep_guide()
+    sweep_intro()
+    choice = choose_destination()
+    if not choice:
+        say()
+        say("  No safe destination yet - stopping before the sweep. Your password")
+        say("  is above; write it on paper. Come back and sweep once you have a")
+        say("  hardware wallet, or a wallet on a clean offline computer, ready.")
+        return
+    sweep_steps(choice)
     maybe_reveal_wif(key_path, pw)
 
 
@@ -1135,6 +1192,30 @@ def escalate(hashcat, frags, n_frags):
     return None
 
 
+def _destination_reminder(prefs):
+    if prefs.get("hide_dest_reminder"):
+        say()
+        say(paint("  Reminder: have a safe destination (a hardware wallet, or a wallet", YELLOW))
+        say(paint("  on a clean offline computer) ready before you sweep.", YELLOW))
+        say()
+        return
+    say()
+    say(paint("Before you start: set up where the coins will go.", BOLD))
+    say("Once the password is found, you'll move the coins straight away. Have a")
+    say("safe destination ready now so you're not rushing later:")
+    say("  - A hardware wallet is best, or a brand-new wallet in a sweeping-capable")
+    say("    wallet app on a clean device.")
+    say("  - " + paint("Write its recovery seed on paper and keep it offline.", BOLD, RED))
+    say("  - You only need its receive address later - not its seed or keys.")
+    say("You can set this up while the batches below run.")
+    say()
+    if ask("  Press Enter to continue, or type 'off' to stop showing this: ").strip().lower() == "off":
+        prefs["hide_dest_reminder"] = True
+        save_prefs(prefs)
+        say(paint("  Okay - just a one-line note next time.", YELLOW))
+    say()
+
+
 def main():
     banner("MultiBit .key password recovery")
     say("This helps you recover the password to YOUR OWN MultiBit Classic")
@@ -1142,16 +1223,7 @@ def main():
     say("and asks first. Nothing is sent anywhere.")
     say()
     say("Best done on a copy of your files, with the computer offline.")
-    say()
-    say(paint("Before you start: set up where the coins will go.", BOLD))
-    say("Once the password is found, you'll move the coins straight away. Have a")
-    say("safe destination ready now so you're not rushing later:")
-    say("  - A hardware wallet (Ledger, Trezor) is best, or a brand-new wallet")
-    say("    in Electrum or Sparrow on a clean device.")
-    say("  - " + paint("Write its recovery seed on paper and keep it offline.", BOLD, RED))
-    say("  - You only need its receive address later - not its seed or keys.")
-    say("You can set this up while the batches below run.")
-    say()
+    _destination_reminder(load_prefs())
     if not yesno("Ready to start?"):
         sys.exit(0)
 

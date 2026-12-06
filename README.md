@@ -141,7 +141,7 @@ A sweep is one transaction that empties the old key into a wallet **you**
 control. The old key signs once, in memory, then it's done — what matters is
 where the coins land.
 
-1. **Send them to a hardware wallet — safest by far.** A Ledger or Trezor keeps
+1. **Send them to a hardware wallet — safest by far.** A hardware wallet keeps
    its keys on the device, so this computer never sees them; if the machine is
    ever compromised, the coins stay safe (a fresh software wallet on this machine
    would not). You only need its **receive address** to sweep into it — set it up

@@ -15,6 +15,7 @@
 /frags-prepend.rule
 /frags-bases.txt
 /chunk-masks.hcmask
+/recover-prefs.json
 
 # A wallet key must never be committed, wherever it sits.
 *.key

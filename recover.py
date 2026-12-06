@@ -897,40 +897,56 @@ def sweep_intro():
     say("  once, in memory, then it's done - what matters is where the coins land.")
 
 
-DEST_LABELS = {"1": "a hardware wallet",
-               "2": "a wallet on a clean, offline computer",
-               "3": "a new wallet on THIS computer"}
+MALWARE_PHRASE = "I accept the risks posed by malware"
 
 
 def choose_destination():
     """Make the person pick where the coins go, before the key is ever shown.
-    Return the choice key ('1'/'2'/'3'), or None if they stop."""
+    Return a short label for the destination, or None if they stop."""
     say()
     say(paint("  WHERE WILL THE COINS GO?", BOLD))
     say("  Decide this before you touch the key. Type the number that fits:")
     say()
-    say("    1) A hardware wallet                           - safest")
-    say("    2) A wallet on a separate, clean offline computer")
-    say("    3) A new wallet on THIS computer              - least safe")
-    say("    4) I'm not ready yet - stop here")
+    say("    1) A hardware wallet                             - safest")
+    say("    2) A wallet on a separate, offline computer")
+    say("    3) My own exchange deposit address")
+    say("    4) A new wallet (Electrum/Sparrow) on THIS computer")
+    say("    5) Something else (type it)")
+    say("    6) I'm not ready yet - stop here")
     say()
     say(paint("  Why this matters:", BOLD))
     say("  If this computer has any malware, a wallet you create HERE can be")
     say("  drained the instant it holds coins - the thief watches the same screen")
-    say("  and clipboard you do. A hardware wallet, or a wallet on a clean offline")
+    say("  and clipboard you do. A hardware wallet, or a wallet on an offline")
     say("  machine, keeps the receiving keys off this computer entirely, so a")
     say("  compromise here can't reach them.")
     say()
-    choice = ask("  choose 1-4: ").strip()
-    if choice not in DEST_LABELS:
-        return None
-    if choice == "3":
-        say(paint("  Least-safe choice. Sweep here only if you're confident this", RED))
-        say(paint("  computer is clean, and move to a hardware wallet soon.", RED))
-        if not yesno("  Use a local wallet anyway?", default_yes=False):
+    choice = ask("  choose 1-6: ").strip()
+    if choice == "1":
+        label = "a hardware wallet"
+    elif choice == "2":
+        label = "a wallet on an offline computer"
+    elif choice == "3":
+        say("  Make sure it's a BTC deposit address for an account you control.")
+        label = "your exchange deposit address"
+    elif choice == "4":
+        say(paint("  This is the least safe choice. If anything on this computer is", RED))
+        say(paint("  compromised, the coins can be stolen the moment they arrive.", RED))
+        say("  To continue, type this line exactly:")
+        say("    " + paint(MALWARE_PHRASE, BOLD))
+        if ask("  > ").strip().lower() != MALWARE_PHRASE.lower():
+            say(paint("  That didn't match. Stopping before the key is shown - pick a", YELLOW))
+            say(paint("  safer destination when you're ready.", YELLOW))
             return None
-    say(paint(f"  Destination: {DEST_LABELS[choice]}.", GREEN))
-    return choice
+        label = "a new wallet on THIS computer"
+    elif choice == "5":
+        label = ask("  Describe where (one line): ").strip()
+        if not label:
+            return None
+    else:
+        return None
+    say(paint(f"  Destination: {label}.", GREEN))
+    return label
 
 
 def sweep_steps(choice):
@@ -938,10 +954,11 @@ def sweep_steps(choice):
     say("  Sweep it (Electrum - https://electrum.org - has the simplest menu):")
     say("    1. GET YOUR PRIVATE KEY from the .key file (I can show it next) -")
     say("       a 'WIF' key starting with L, K, or 5.")
-    say("    2. Open Electrum on the wallet you chose, so its own receive address")
-    say("       is the destination. (A separate offline wallet you can't open")
-    say("       here: sweep into a new wallet on this machine, then immediately")
-    say("       Send the full balance to that wallet's receive address.)")
+    say("    2. If you can open your destination as a wallet here (a hardware or")
+    say("       new local wallet), do that - its own receive address becomes the")
+    say("       destination. Otherwise (exchange or offline-computer address):")
+    say("       sweep into a new wallet on this machine, then immediately Send the")
+    say("       full balance to that address.")
     say("    3. Wallet menu -> Private keys -> Sweep. Paste the WIF key.")
     say("    4. Choose a fee, then Finalize -> Sign -> Broadcast.")
     say()

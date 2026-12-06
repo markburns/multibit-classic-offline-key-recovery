@@ -85,14 +85,14 @@ class ProgressFormatTests(unittest.TestCase):
                "devices": [{"speed": 10_000_000}, {"speed": 10_000_000}]}
         line = recover._progress_line(obj)
         self.assertIn("50.0%", line)
-        self.assertIn("20.0MH/s", line)     # speeds summed across devices
+        self.assertIn("20.0M passwords/sec", line)   # speeds summed across devices
         self.assertIn("left", line)
 
     def test_progress_line_hides_rate_for_a_tiny_batch(self):
         # a tiny batch's "speed" is startup overhead, not throughput
         line = recover._progress_line({"progress": [50, 100], "devices": [{"speed": 10}]})
         self.assertIn("50.0%", line)
-        self.assertNotIn("H/s", line)
+        self.assertNotIn("passwords/sec", line)
 
     def test_progress_line_survives_zero_total(self):
         self.assertIn("0.0%", recover._progress_line({"progress": [0, 0]}))

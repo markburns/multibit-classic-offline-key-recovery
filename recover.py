@@ -439,7 +439,7 @@ def _progress_line(obj):
     # For tiny batches the "speed" is startup overhead, not real throughput -
     # showing it just misleads. Only report a rate once the batch is big enough.
     if total >= 5_000_000:
-        parts.append(f"{_human(speed)}H/s")
+        parts.append(f"{_human(speed)} passwords/sec")
         if speed > 0 and done <= total:
             parts.append(_eta((total - done) / speed))
     return "   |   ".join(parts)

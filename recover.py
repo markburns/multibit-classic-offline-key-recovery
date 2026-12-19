@@ -109,6 +109,13 @@ def pause(prompt="  Press Enter to continue. "):
     ask(prompt)
 
 
+def rule():
+    """A blue separator marking the start of something to read and answer, so
+    the next thing asked of you is easy to spot."""
+    say()
+    say(paint("  " + "=" * 60, BLUE))
+
+
 def read_pinned_checksum():
     """Read the rockyou fingerprint from CHECKSUMS.txt so there's one source of truth."""
     f = HERE / "CHECKSUMS.txt"
@@ -823,7 +830,10 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None):
     cmd = [hashcat, "-m", MODE, "hash.txt", *args, "--potfile-disable",
            *backend_flags(hashcat),
            "--status", "--status-json", "--status-timer", "1"]
-    say()
+    if confirm:
+        rule()
+    else:
+        say()
     if explain:
         say(paint("▸ ", CYAN) + paint(explain, BOLD))
     if example:
@@ -906,7 +916,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None):
 
 
 def sweep_intro():
-    say()
+    rule()
     say(paint("  Moving the coins.", BOLD) + " You 'sweep' the old private key: one")
     say("  transaction that empties it into the wallet you chose. The key signs")
     say("  once, in memory, then it's done.")
@@ -921,7 +931,7 @@ def choose_destination(at_start=False):
     it up while the search runs); at sweep time it's the final decision before
     the key is shown. Return a short label, "later"/"off" (start only), or None
     (stop)."""
-    say()
+    rule()
     say(paint("  Where will the coins go?", BOLD)
         + ("  Plan it now; set it up while the search runs." if at_start
            else "  Decide before the key is shown."))
@@ -971,27 +981,27 @@ def choose_destination(at_start=False):
 
 
 def sweep_steps(choice):
-    say()
+    rule()
     say("  Now sweep it in Electrum (https://electrum.org), one step at a time.")
     say()
     say("  1. Open your destination wallet in Electrum. (Exchange or offline")
     say("     address? Open a new wallet here, then forward the balance to it.)")
     pause("     Open? Press Enter. ")
-    say()
+    rule()
     say("  2. Wallet menu -> Private keys -> Sweep.")
     pause("     Found the Sweep box? Press Enter. ")
-    say()
+    rule()
     say("  3. Paste the private key, choose a fee, and create the transaction -")
     say(paint("     but do NOT broadcast it yet.", BOLD, RED))
     pause("     Transaction created? Press Enter. ")
-    say()
+    rule()
     say("  4. Check the destination matches your wallet's address, character for")
     say(paint("     character - address-swapping malware changes it.", BOLD, RED))
     pause("     Checked it, character for character? Press Enter. ")
 
 
 def stay_offline():
-    say()
+    rule()
     say(paint("  Broadcast it without putting this computer online.", BOLD))
     say("  The signed transaction is NOT secret: it only moves the coins to your")
     say("  address and holds no private key. So carry it out by QR or USB and")
@@ -1017,7 +1027,7 @@ def stay_offline():
         say("  However you do it: only the signed transaction leaves this machine,")
         say("  never the key, the password, or the .key file.")
         return
-    say()
+    rule()
     pause("  Broadcast sent? Press Enter. ")
 
 
@@ -1048,8 +1058,7 @@ def decrypt_to_wif(key_path, pw):
 
 
 def maybe_reveal_wif(key_path, pw):
-    say()
-    say("  ----------------------------------------------------------------")
+    rule()
     if not yesno("  Show your private key here now (on screen only) for the sweep?",
                  default_yes=False):
         say("  Okay. You can get it later from your .key file plus this password.")
@@ -1071,7 +1080,7 @@ def maybe_reveal_wif(key_path, pw):
         line = line.strip()
         if line:
             say("    " + paint(line.split()[0], BOLD, GREEN))
-    say()
+    rule()
     say("  Keep it on screen for the sweep below. Clear the screen (type:  clear )")
     say("  once the coins have moved.")
     pause("  Got the key? Press Enter for the sweep. ")
@@ -1079,7 +1088,7 @@ def maybe_reveal_wif(key_path, pw):
 
 def confirm_destination(dest):
     if dest:
-        say()
+        rule()
         say(f"  At the start you planned to send to: {paint(dest, GREEN)}.")
         if yesno("  Still the plan?", default_yes=True):
             return dest
@@ -1089,11 +1098,11 @@ def confirm_destination(dest):
 def win(pw, key_path, dest=None):
     banner("FOUND IT")
     say("  Your password is:   " + paint(pw, BOLD, GREEN))
-    say()
+    rule()
     say(paint("  Shown here only. It was NOT written to any file.", RED))
     pause(paint("  Write it on paper now, then press Enter.", BOLD, RED) + " ")
 
-    say()
+    rule()
     say(paint("  Before you move the coins, get this computer off the network.", BOLD))
     say(paint("  Switch Wi-Fi off, and unplug any network cable.", BOLD, RED))
     pause("  Offline? Press Enter. ")
@@ -1121,7 +1130,7 @@ def win(pw, key_path, dest=None):
 def _ask_segment():
     """Ask the person for one segment of their password shape. Return it, or
     None when they're done."""
-    say()
+    rule()
     say("  Add the next part (left to right). What is it?")
     say("    1) a word or chunk I remember")
     say("    2) digits          (0-9)")
@@ -1225,7 +1234,7 @@ def build_shape(hashcat, wordlist, frags):
         return None
 
     total = sum(p["count"] for p in plans)
-    say()
+    rule()
     say(f"  Your shape: {describe_shape(segments)}")
     _say_estimate(total)
     if len(plans) > 1:
@@ -1247,7 +1256,7 @@ def escalate(hashcat, frags, n_frags):
     banner("Keep going?  (chunk + an unknown ending)")
     say("The quick batches didn't hit it. If you don't know the exact shape, I")
     say("can try each chunk you remember followed by an unknown ending.")
-    say()
+    rule()
     say("What do you think the ending is, if anything?")
     say("    1) digits only")
     say("    2) lowercase letters only")
@@ -1263,7 +1272,7 @@ def escalate(hashcat, frags, n_frags):
     for length in range(1, 8):
         mask = token * length
         count = n_frags * (SET_SIZE[cls] ** length)
-        say()
+        rule()
         say(paint("▸ ", CYAN) + paint(f"a chunk + {length} {name}", BOLD))
         say(paint(f"    e.g. {c1}{SAMPLE_TAIL[cls][:length]}", BLUE))
         _say_estimate(count)
@@ -1304,7 +1313,7 @@ def plan_destination(prefs):
 
 
 def go_offline_now():
-    say()
+    rule()
     say(paint("  The password list is ready. Nothing from here needs the internet", BOLD))
     say(paint("  until you send the coins at the very end.", BOLD))
     say(paint("  Switch Wi-Fi off now, and unplug any network cable.", BOLD, RED))
@@ -1316,22 +1325,22 @@ def main():
     say("This helps you recover the password to YOUR OWN MultiBit Classic")
     say("wallet. It shows every command before running it and asks first.")
     say("Nothing is sent anywhere.")
-    say()
-    say()
+    rule()
     say(paint("  First: work on a COPY of your .key file, never the original.", BOLD))
     pause("  Working on a copy? Press Enter. ")
     say()
     say("  The guessing needs no internet. If you need the password list I'll fetch")
     say("  it first, then tell you to disconnect before any guessing starts.")
     dest = plan_destination(load_prefs())
-    if not yesno("Ready to start?"):
+    rule()
+    if not yesno("  Ready to start?"):
         sys.exit(0)
 
     hashcat = find_hashcat()
 
     key_path = None
     if Path("hash.txt").exists():
-        say()
+        rule()
         say(f"  There's already a hash.txt here: {Path('hash.txt').read_text().strip()}")
         if not yesno("  Reuse it?"):
             key_path = do_hash_step()

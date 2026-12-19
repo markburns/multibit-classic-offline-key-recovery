@@ -1303,6 +1303,14 @@ def plan_destination(prefs):
     return dest
 
 
+def go_offline_now():
+    say()
+    say(paint("  The password list is ready. Nothing from here needs the internet", BOLD))
+    say(paint("  until you send the coins at the very end.", BOLD))
+    say(paint("  Switch Wi-Fi off now, and unplug any network cable.", BOLD, RED))
+    pause("  Offline? Press Enter. ")
+
+
 def main():
     banner("MultiBit .key password recovery")
     say("This helps you recover the password to YOUR OWN MultiBit Classic")
@@ -1313,12 +1321,8 @@ def main():
     say(paint("  First: work on a COPY of your .key file, never the original.", BOLD))
     pause("  Working on a copy? Press Enter. ")
     say()
-    say(paint("  Second: go offline while this runs - the search needs no internet.", BOLD))
-    say(paint("  Switch Wi-Fi off and unplug any network cable now.", BOLD, RED)
-        + " (Still need the")
-    say("  password list? Fetch it first, then go offline.) You reconnect only at")
-    say("  the very end, to send the coins.")
-    pause("  Offline now, or about to fetch the list? Press Enter. ")
+    say("  The guessing needs no internet. If you need the password list I'll fetch")
+    say("  it first, then tell you to disconnect before any guessing starts.")
     dest = plan_destination(load_prefs())
     if not yesno("Ready to start?"):
         sys.exit(0)
@@ -1335,13 +1339,13 @@ def main():
         key_path = do_hash_step()
 
     wordlist = do_rockyou_step()
+    go_offline_now()
     frags = do_fragments_step()
 
     banner("Step 4 of 4:  try to recover the password")
     say("I'll go through batches of password guesses from most to least likely,")
     say("showing how big each batch is before it runs. If one works we stop. You")
     say("can quit any time.")
-    say(paint("  The search uses no internet - a good moment to switch Wi-Fi off.", DIM))
     say()
     say(paint("How to read each batch:", BOLD))
     say(f"  {paint('$ ...', DIM)}  the exact command (full output lands in {DETAIL_LOG})")

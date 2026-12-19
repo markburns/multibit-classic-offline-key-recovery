@@ -972,11 +972,32 @@ def sweep_steps(choice):
     say("    2. Open your destination wallet. (Exchange/offline address? Open a new")
     say("       wallet here, then forward the balance to it.)")
     say("    3. Wallet -> Private keys -> Sweep. Paste the key and pick a fee.")
-    say(paint("  Keep this machine offline: sign here, then broadcast the signed", DIM))
-    say(paint("  transaction from a phone by QR (Electrum app) - README has the steps.", DIM))
     say("  Check the destination matches your wallet's address, character for")
     say(paint("  character - address-swapping malware changes it.", BOLD, RED))
     say("  Once it confirms, retire the old wallet and this password.")
+    stay_offline()
+
+
+def stay_offline():
+    say()
+    say(paint("  Staying offline the whole way:", BOLD))
+    say("  You never have to put this computer online to spend the coins. In")
+    say("  Electrum, sign the sweep here (don't press Broadcast), then save the")
+    say("  signed transaction - QR code, or the file. That signed transaction is")
+    say(paint("  NOT secret:", BOLD) + " it only moves the coins to the address you already chose")
+    say("  and carries no private key - so it's safe to carry out on a phone or")
+    say("  stick and broadcast from there. Routes:")
+    say()
+    say(paint("    Android  ", BOLD) + "- the Electrum phone app scans the signed-transaction QR")
+    say("               and broadcasts it. Cleanest phone-only path.")
+    say(paint("    iPhone   ", BOLD) + "- no Electrum, and PSBT apps can't read Electrum's sweep.")
+    say("               Instead AirDrop yourself the signed-transaction hex and")
+    say("               paste it into mempool.space's broadcast box in Safari.")
+    say(paint("    Any      ", BOLD) + "- copy the signed transaction onto a USB stick, open it on")
+    say("               an online machine, and broadcast there, or paste its hex")
+    say("               at mempool.space / blockstream.info.")
+    say(paint("  Only the finished, signed transaction ever leaves this machine - never", DIM))
+    say(paint("  the .key, the password, or the private key.", DIM))
 
 
 def decrypt_to_wif(key_path, pw):

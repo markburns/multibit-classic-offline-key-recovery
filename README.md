@@ -70,6 +70,32 @@ That's it. It takes over from there.
 
 ---
 
+## Running on an offline computer
+
+Your `.key` and the password it protects are the whole prize, so the safest way
+to do this is on a computer that never touches the internet. The password search
+needs no network at all. Here's the air-gapped version:
+
+1. **On your normal computer,** install hashcat, download this folder, and let
+   the helper fetch `rockyou.txt` once (run it up to Step 2, then quit) — or grab
+   [rockyou.txt](https://github.com/brannondorsey/naive-hashcat/releases/download/data/rockyou.txt)
+   by hand and drop it in the folder.
+2. **Copy the whole folder** (helper, `rockyou.txt`, and your copied `.key`) to a
+   USB stick. Also copy the hashcat installer for the offline machine.
+3. **On an offline computer** — one with Wi-Fi off and the cable unplugged —
+   install hashcat and run the helper from the stick. It generates the hash and
+   does the whole search there. Nothing leaves that machine.
+4. **Write the recovered password on paper.** Don't type it back into the online
+   computer. Carry only the paper.
+5. **Reconnect only to sweep.** Do that from your hardware wallet or a wallet on
+   the clean machine, following the steps below.
+
+No second computer? At least switch Wi-Fi off while the search runs and while the
+key or password is on screen. Turn it back on only to fetch the word list up
+front and to send the coins at the end.
+
+---
+
 ## What it does, in plain words
 
 It walks through four steps and explains each one as it goes:
@@ -146,9 +172,9 @@ where the coins land.
    ever compromised, the coins stay safe (a fresh software wallet on this machine
    would not). You only need its **receive address** to sweep into it — set it up
    and **write its recovery seed on paper, kept offline**. No hardware wallet yet?
-   A brand-new [Electrum](https://electrum.org) or [Sparrow](https://sparrowwallet.com)
-   wallet works, but it's only as safe as this computer — treat it as temporary
-   and move to a hardware wallet when you can.
+   A brand-new [Electrum](https://electrum.org) wallet works, but it's only as
+   safe as this computer — treat it as temporary and move to a hardware wallet
+   when you can.
 2. **Get your private key.** The helper offers to show it on screen — WIF format,
    starting `L`, `K`, or `5` — decrypted from your `.key` with the password you
    just found. It's shown only, never saved.

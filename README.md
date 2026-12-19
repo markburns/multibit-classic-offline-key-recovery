@@ -87,12 +87,45 @@ needs no network at all. Here's the air-gapped version:
    does the whole search there. Nothing leaves that machine.
 4. **Write the recovered password on paper.** Don't type it back into the online
    computer. Carry only the paper.
-5. **Reconnect only to sweep.** Do that from your hardware wallet or a wallet on
-   the clean machine, following the steps below.
+5. **Sweep on the offline machine, broadcast from a phone.** This keeps the
+   computer offline for good — see below.
 
 No second computer? At least switch Wi-Fi off while the search runs and while the
 key or password is on screen. Turn it back on only to fetch the word list up
 front and to send the coins at the end.
+
+### Broadcasting without putting the computer online
+
+A signed transaction is **not secret** — it can only move the coins to the
+destination you already picked, and it carries no private key. So you sign it on
+the offline machine and carry just the signed transaction out. The computer never
+connects.
+
+1. **Sign offline.** Sweep in Electrum on the offline machine
+   (`Wallet → Private keys → Sweep`). It builds and signs the transaction but
+   can't broadcast — that's expected. In the transaction window, show it as a
+   **QR code** (the QR button), or save it to the USB stick.
+2. **Broadcast from a phone.** Install the **[Electrum Android app](https://electrum.org/#download)**
+   on your phone (get it only from electrum.org or the official F-Droid/Play
+   listing, and check the signature — fake Electrum apps exist). In the app,
+   `Tools → Load transaction → Scan QR code`, point it at the screen, then
+   Broadcast. The phone is the only thing that goes online.
+3. **Check before you send.** The destination shown in the app must match your
+   wallet's receive address, character for character.
+
+No Android phone? Two fallbacks, both keeping the key offline:
+
+- **USB file.** Save the signed transaction to the stick, open it on any online
+  computer (Electrum: `Tools → Load Transaction → From file`, then Broadcast).
+- **Block explorer.** Paste the signed transaction's raw hex into the broadcast
+  box at [mempool.space](https://mempool.space) or [blockstream.info](https://blockstream.info).
+  No wallet needed.
+
+(iOS has no official Electrum app. Use the USB or block-explorer fallback.)
+
+A QR holds one small transaction fine. A sweep from an address with many tiny
+payments makes a larger transaction that may not fit one QR — use the USB file
+then, which has no size limit and is still not secret.
 
 ---
 

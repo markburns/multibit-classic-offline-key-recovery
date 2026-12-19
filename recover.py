@@ -103,6 +103,12 @@ def yesno(question, default_yes=True):
     return answer.startswith("y")
 
 
+def pause(prompt="  Press Enter to continue. "):
+    """Stop and wait for the person, so each piece of guidance is read and
+    acknowledged before the next one appears."""
+    ask(prompt)
+
+
 def read_pinned_checksum():
     """Read the rockyou fingerprint from CHECKSUMS.txt so there's one source of truth."""
     f = HERE / "CHECKSUMS.txt"
@@ -900,12 +906,11 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None):
 
 
 def sweep_intro():
-    say("  ----------------------------------------------------------------")
-    say(paint("  MOVING YOUR COINS (how to actually get them out)", BOLD))
     say()
-    say("  To move the coins you 'sweep' the old wallet's private key: one")
-    say("  transaction that empties it into a wallet YOU control. The key signs")
-    say("  once, in memory, then it's done - what matters is where the coins land.")
+    say(paint("  Moving the coins.", BOLD) + " You 'sweep' the old private key: one")
+    say("  transaction that empties it into the wallet you chose. The key signs")
+    say("  once, in memory, then it's done.")
+    pause("  Ready? Press Enter. ")
 
 
 MALWARE_PHRASE = "I accept the risks posed by malware"
@@ -967,37 +972,53 @@ def choose_destination(at_start=False):
 
 def sweep_steps(choice):
     say()
-    say("  Sweep it in Electrum (https://electrum.org):")
-    say("    1. I'll show the private key next - a 'WIF' key starting L, K or 5.")
-    say("    2. Open your destination wallet. (Exchange/offline address? Open a new")
-    say("       wallet here, then forward the balance to it.)")
-    say("    3. Wallet -> Private keys -> Sweep. Paste the key and pick a fee.")
-    say("  Check the destination matches your wallet's address, character for")
-    say(paint("  character - address-swapping malware changes it.", BOLD, RED))
-    say("  Once it confirms, retire the old wallet and this password.")
-    stay_offline()
+    say("  Now sweep it in Electrum (https://electrum.org), one step at a time.")
+    say()
+    say("  1. Open your destination wallet in Electrum. (Exchange or offline")
+    say("     address? Open a new wallet here, then forward the balance to it.)")
+    pause("     Open? Press Enter. ")
+    say()
+    say("  2. Wallet menu -> Private keys -> Sweep.")
+    pause("     Found the Sweep box? Press Enter. ")
+    say()
+    say("  3. Paste the private key, choose a fee, and create the transaction -")
+    say(paint("     but do NOT broadcast it yet.", BOLD, RED))
+    pause("     Transaction created? Press Enter. ")
+    say()
+    say("  4. Check the destination matches your wallet's address, character for")
+    say(paint("     character - address-swapping malware changes it.", BOLD, RED))
+    pause("     Checked it, character for character? Press Enter. ")
 
 
 def stay_offline():
     say()
-    say(paint("  Staying offline the whole way:", BOLD))
-    say("  You never have to put this computer online to spend the coins. In")
-    say("  Electrum, sign the sweep here (don't press Broadcast), then save the")
-    say("  signed transaction - QR code, or the file. That signed transaction is")
-    say(paint("  NOT secret:", BOLD) + " it only moves the coins to the address you already chose")
-    say("  and carries no private key - so it's safe to carry out on a phone or")
-    say("  stick and broadcast from there. Routes:")
+    say(paint("  Broadcast it without putting this computer online.", BOLD))
+    say("  The signed transaction is NOT secret: it only moves the coins to your")
+    say("  address and holds no private key. So carry it out by QR or USB and")
+    say("  send it from somewhere else.")
     say()
-    say(paint("    Android  ", BOLD) + "- the Electrum phone app scans the signed-transaction QR")
-    say("               and broadcasts it. Cleanest phone-only path.")
-    say(paint("    iPhone   ", BOLD) + "- no Electrum, and PSBT apps can't read Electrum's sweep.")
-    say("               Instead AirDrop yourself the signed-transaction hex and")
-    say("               paste it into mempool.space's broadcast box in Safari.")
-    say(paint("    Any      ", BOLD) + "- copy the signed transaction onto a USB stick, open it on")
-    say("               an online machine, and broadcast there, or paste its hex")
-    say("               at mempool.space / blockstream.info.")
-    say(paint("  Only the finished, signed transaction ever leaves this machine - never", DIM))
-    say(paint("  the .key, the password, or the private key.", DIM))
+    say("  How will you broadcast it?")
+    say("    1) Android phone")
+    say("    2) iPhone")
+    say("    3) USB stick to another computer")
+    choice = ask("  choose 1-3 (or Enter to sort it out later): ").strip()
+    say()
+    if choice == "1":
+        say("  In Electrum, save the signed transaction as a QR code. The Electrum")
+        say("  phone app scans it and broadcasts. Cleanest route.")
+    elif choice == "2":
+        say("  Save the signed transaction, AirDrop yourself its hex, and paste it")
+        say("  into mempool.space in Safari. (iOS has no Electrum, and PSBT apps")
+        say("  can't read Electrum's sweep, so the hex is the way.)")
+    elif choice == "3":
+        say("  Save the transaction to the stick, open it on an online machine, and")
+        say("  broadcast - in Electrum, or paste its hex at mempool.space.")
+    else:
+        say("  However you do it: only the signed transaction leaves this machine,")
+        say("  never the key, the password, or the .key file.")
+        return
+    say()
+    pause("  Broadcast sent? Press Enter. ")
 
 
 def decrypt_to_wif(key_path, pw):
@@ -1051,32 +1072,46 @@ def maybe_reveal_wif(key_path, pw):
         if line:
             say("    " + paint(line.split()[0], BOLD, GREEN))
     say()
-    say("  When you're done sweeping, clear your screen (type:  clear ).")
+    say("  Keep it on screen for the sweep below. Clear the screen (type:  clear )")
+    say("  once the coins have moved.")
+    pause("  Got the key? Press Enter for the sweep. ")
+
+
+def confirm_destination(dest):
+    if dest:
+        say()
+        say(f"  At the start you planned to send to: {paint(dest, GREEN)}.")
+        if yesno("  Still the plan?", default_yes=True):
+            return dest
+    return choose_destination()
 
 
 def win(pw, key_path, dest=None):
     banner("FOUND IT")
     say("  Your password is:   " + paint(pw, BOLD, GREEN))
     say()
-    say(paint("  Shown here ONLY. It was NOT written to any file.", RED))
-    say(paint("  Write it down on paper now.", BOLD, RED))
+    say(paint("  Shown here only. It was NOT written to any file.", RED))
+    pause(paint("  Write it on paper now, then press Enter.", BOLD, RED) + " ")
+
     say()
-    sweep_intro()
-    if dest:
-        say()
-        say(f"  At the start you planned to send to: {paint(dest, GREEN)}.")
-        if not yesno("  Still the plan?", default_yes=True):
-            dest = None
-    if not dest:
-        dest = choose_destination()
+    say(paint("  Before you move the coins, get this computer off the network.", BOLD))
+    say(paint("  Switch Wi-Fi off, and unplug any network cable.", BOLD, RED))
+    pause("  Offline? Press Enter. ")
+
+    dest = confirm_destination(dest)
     if not dest:
         say()
-        say("  No safe destination yet - stopping before the sweep. Your password")
-        say("  is above; write it on paper. Come back and sweep once you have a")
+        say("  No safe destination yet, so I'll stop before the sweep. Your password")
+        say("  is above - keep it on paper. Run me again to sweep once you have a")
         say("  hardware wallet, or a wallet on a clean offline computer, ready.")
         return
-    sweep_steps(dest)
+
+    sweep_intro()
     maybe_reveal_wif(key_path, pw)
+    sweep_steps(dest)
+    stay_offline()
+    say()
+    say("  Once the transaction confirms, retire the old wallet and this password.")
 
 
 # ----------------------------------------------------------------------------
@@ -1274,10 +1309,16 @@ def main():
     say("wallet. It shows every command before running it and asks first.")
     say("Nothing is sent anywhere.")
     say()
-    say("Work on a copy of your .key file. Safest of all: run this on a computer")
-    say(paint("  that's never online, or switch Wi-Fi off now", BOLD) + " - the search needs no")
-    say("internet. You'd reconnect only to fetch the password list up front, and")
-    say("to send the coins at the end. (README: \"Running on an offline computer\".)")
+    say()
+    say(paint("  First: work on a COPY of your .key file, never the original.", BOLD))
+    pause("  Working on a copy? Press Enter. ")
+    say()
+    say(paint("  Second: go offline while this runs - the search needs no internet.", BOLD))
+    say(paint("  Switch Wi-Fi off and unplug any network cable now.", BOLD, RED)
+        + " (Still need the")
+    say("  password list? Fetch it first, then go offline.) You reconnect only at")
+    say("  the very end, to send the coins.")
+    pause("  Offline now, or about to fetch the list? Press Enter. ")
     dest = plan_destination(load_prefs())
     if not yesno("Ready to start?"):
         sys.exit(0)

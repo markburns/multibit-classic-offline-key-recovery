@@ -27,6 +27,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import string
 import subprocess
@@ -84,8 +85,31 @@ __all__ = [
     "_fast_wordmask", "record_speed", "last_speed", "human_duration",
     "_file_fingerprint", "_signature", "_args_seen", "_escape_literal",
     "describe_shape", "_length_choices", "_mask_of", "_enumerate_side",
-    "compile_shape", "decrypt_to_wif", "build_cmd",
+    "compile_shape", "decrypt_to_wif", "build_cmd", "clean_path",
 ]
+
+
+def clean_path(raw):
+    """Turn whatever the person typed, pasted, or dragged in into a usable path.
+
+    Terminals hand paths over in several shapes: bare, wrapped in quotes (what
+    Windows' "Copy as path" and a paste of a spaced path give), or - on
+    macOS/Linux when you drag a file in - with spaces and other characters
+    escaped by backslashes. Unpick all of those, then expand a leading ~.
+    """
+    raw = raw.strip()
+    if not raw:
+        return ""
+    if os.name == "nt":
+        raw = raw.strip('"').strip("'")          # keep backslashes: they're path separators
+    else:
+        try:
+            parts = shlex.split(raw)              # unescapes "\ " and strips quotes
+            if len(parts) == 1:
+                raw = parts[0]
+        except ValueError:
+            raw = raw.strip('"').strip("'")
+    return os.path.expanduser(raw)
 
 
 def read_pinned_checksum(filename="rockyou.txt", fallback=ROCKYOU_SHA256):

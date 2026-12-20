@@ -103,6 +103,20 @@ def _show_progress(line):
         print(line)
 
 
+def path_hint():
+    """A short, platform-specific tip on the easiest way to enter a file path."""
+    if sys.platform == "darwin":
+        say(paint("  Tip:", BOLD) + " drag the file from Finder into this window to drop its")
+        say("  path in, then press Enter. Or paste it (Cmd-V).")
+    elif sys.platform.startswith("win"):
+        say(paint("  Tip:", BOLD) + " in File Explorer, Shift+right-click the file and choose")
+        say("  'Copy as path', then paste it here (right-click, or Ctrl-V). Dragging")
+        say("  the file into the window works in Windows Terminal too.")
+    else:
+        say(paint("  Tip:", BOLD) + " in most terminals you can drag the file in to paste its")
+        say("  path, or paste it with Ctrl+Shift+V.")
+
+
 def _say_estimate(count):
     size = f"≈ {_human(count)} guesses"
     if last_speed():
@@ -164,11 +178,12 @@ def do_hash_step():
     banner("Step 1 of 4:  read your wallet .key file")
     say(text("step1-key"))
     say()
+    path_hint()
+    say()
     while True:
-        key_path = ask("Path to your .key file: ")
+        key_path = clean_path(ask("Path to your .key file: "))
         if not key_path:
             continue
-        key_path = os.path.expanduser(key_path.strip().strip('"').strip("'"))
         if not Path(key_path).exists():
             say(f"  I can't find a file there: {key_path}")
             continue
@@ -200,9 +215,8 @@ def do_rockyou_step():
 
     say(text("step2-rockyou"))
     say()
-    existing = ask("Path to your rockyou.txt (or press Enter to download): ")
+    existing = clean_path(ask("Path to your rockyou.txt (or press Enter to download): "))
     if existing:
-        existing = os.path.expanduser(existing.strip().strip('"').strip("'"))
         if Path(existing).exists():
             return existing
         say("  I couldn't find that file; I'll offer to download instead.")
@@ -516,8 +530,8 @@ def maybe_reveal_wif(key_path, pw):
         say("  Okay. You can get it later from your .key file plus this password.")
         return
     if not key_path:
-        key_path = os.path.expanduser(
-            ask("  Path to your .key file: ").strip().strip('"').strip("'"))
+        path_hint()
+        key_path = clean_path(ask("  Path to your .key file: "))
     text_out = decrypt_to_wif(key_path, pw)
     if not text_out:
         say("  Couldn't decrypt it here (openssl not available, or wrong file).")

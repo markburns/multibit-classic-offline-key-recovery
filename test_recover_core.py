@@ -327,5 +327,33 @@ class Sha256Tests(unittest.TestCase):
         )
 
 
+class CleanPathTests(unittest.TestCase):
+    def test_plain_path_is_unchanged(self):
+        self.assertEqual(recover.clean_path("/a/b/wallet.key"), "/a/b/wallet.key")
+
+    def test_surrounding_whitespace_is_trimmed(self):
+        self.assertEqual(recover.clean_path("  /a/b.key  "), "/a/b.key")
+
+    def test_double_quotes_are_stripped(self):
+        # what Windows "Copy as path" and a paste of a spaced path look like
+        self.assertEqual(recover.clean_path('"/a/b c.key"'), "/a/b c.key")
+
+    def test_single_quotes_are_stripped(self):
+        self.assertEqual(recover.clean_path("'/a/b.key'"), "/a/b.key")
+
+    def test_leading_tilde_is_expanded(self):
+        got = recover.clean_path("~/wallet.key")
+        self.assertFalse(got.startswith("~"))
+        self.assertTrue(got.endswith("wallet.key"))
+
+    def test_empty_stays_empty(self):
+        self.assertEqual(recover.clean_path("   "), "")
+
+    @unittest.skipIf(os.name == "nt", "backslash is a path separator on Windows")
+    def test_dragged_path_with_escaped_spaces_is_unescaped(self):
+        # macOS/Linux terminals escape spaces with a backslash on drag-and-drop
+        self.assertEqual(recover.clean_path(r"/a/My\ Wallet/w.key"), "/a/My Wallet/w.key")
+
+
 if __name__ == "__main__":
     unittest.main()

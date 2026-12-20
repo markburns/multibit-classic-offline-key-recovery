@@ -786,7 +786,148 @@ def go_offline_now():
     pause("  Offline? Press Enter. ")
 
 
+# ----------------------------------------------------------------------------
+# going further: run any hashcat attack (still logged), and a starter kit
+# ----------------------------------------------------------------------------
+
+# One shared set of annotated example attacks, used for the kit files and the
+# README cheatsheet. Each is the hashcat args AFTER the common prefix
+# (-m 22500 hash.txt --potfile-disable ...).
+ATTACK_EXAMPLES = [
+    ("every list word, plus common tweaks",
+     ["-a", "0", "rockyou.txt", "-r", "rules/mutations.rule"]),
+    ("a chunk you remember, then a word from the list",
+     ["-a", "0", "rockyou.txt", "-r", "frags-prepend.rule"]),
+    ("your chunks, then up to 4 digits (a year or PIN)",
+     ["-a", "6", "frags.txt", "?d?d?d?d"]),
+    ("a couple of digits, then your chunk",
+     ["-a", "7", "?d?d", "frags.txt"]),
+    ("your chunks, then one or two symbols",
+     ["-a", "6", "frags.txt", "?s?s"]),
+    ("a different wordlist you downloaded (edit the name)",
+     ["-a", "0", "other-list.txt", "-r", "rules/mutations.rule"]),
+    ("pure brute force: 8 lowercase letters - SLOW, narrow it first",
+     ["-a", "3", "?l?l?l?l?l?l?l?l"]),
+]
+
+COMMON_FLAGS = "-m 22500 hash.txt --potfile-disable --status --status-timer 5"
+
+
+def _fmt_args(args, quote):
+    """Join hashcat args for a script, quoting masks on POSIX (where ? globs)."""
+    out = []
+    for a in args:
+        out.append("'" + a + "'" if quote and ("?" in a or " " in a) else a)
+    return " ".join(out)
+
+
+def write_attack_kit():
+    """Write editable my-attacks.sh/.bat with annotated example commands built
+    from this wallet's own files. Returns the names written."""
+    sh = [
+        "#!/bin/sh",
+        "# Your personal hashcat attack kit for this wallet. Edit it freely.",
+        "# Each block is one attack; uncomment its command line to run it.",
+        "#",
+        "# Prefer it logged to runlog.txt (and skipped if already tried)? Run the",
+        "# same attack through the helper instead, e.g.:",
+        "#     python3 recover.py --run -- -a 6 frags.txt '?d?d?d?d'",
+        "#",
+        "# Files here: hash.txt (your wallet), frags.txt (your chunks, expanded),",
+        "# rockyou.txt (the list, if you downloaded it).",
+        "",
+        "HC=hashcat",
+        "",
+    ]
+    for comment, args in ATTACK_EXAMPLES:
+        sh.append(f"# {comment}")
+        sh.append(f"# $HC {COMMON_FLAGS} {_fmt_args(args, quote=True)}")
+        sh.append("")
+    Path("my-attacks.sh").write_text("\n".join(sh) + "\n")
+
+    bat = [
+        "@echo off",
+        "rem Your personal hashcat attack kit for this wallet. Edit it freely.",
+        "rem Each block is one attack; delete the 'rem' to run its command.",
+        "rem Prefer it logged? Run it through:  py -3 recover.py --run -- <args>",
+        "rem Files here: hash.txt, frags.txt, rockyou.txt",
+        "",
+    ]
+    for comment, args in ATTACK_EXAMPLES:
+        bat.append(f"rem {comment}")
+        bat.append(f"rem hashcat {COMMON_FLAGS} {_fmt_args(args, quote=False)}")
+        bat.append("")
+    Path("my-attacks.bat").write_text("\n".join(bat) + "\n")
+    return ["my-attacks.sh", "my-attacks.bat"]
+
+
+def graduate(hashcat, frags):
+    """Show the person how to drive hashcat themselves, and write a starter kit.
+    The point is to hand over the controls, not to add another fixed flow."""
+    rule()
+    say(paint("  Driving hashcat yourself", BOLD))
+    say("  The guided batches are just the common cases. hashcat can do far more,")
+    say("  and you know things about your password it doesn't. Three ways to go on,")
+    say("  from easiest to most free:")
+    say()
+    say(paint("  1. Run any attack, keep the log.", BOLD))
+    say("     " + paint("python3 recover.py --run -- -a 6 frags.txt '?d?d?d?d'", CYAN))
+    say("     Whatever you put after -- goes straight to hashcat. The helper adds")
+    say("     the safe flags, records it in runlog.txt, and skips ones you've run.")
+    say()
+    say(paint("  2. Edit your own attack kit.", BOLD))
+    names = write_attack_kit()
+    say(f"     Just wrote {names[0]} and {names[1]} - example commands built from")
+    say("     your own hash.txt and frags.txt. Open one, edit a mask, run it.")
+    say()
+    say(paint("  3. Read the cheatsheet.", BOLD))
+    say("     The README's \"Running hashcat by hand\" explains masks, rules and")
+    say("     modes; \"Choosing a wordlist\" lists other lists worth trying.")
+    say()
+    say(paint("  runlog.txt remembers every batch, so you never repeat one by accident.", DIM))
+
+
+def _hashcat_args_from_argv(argv):
+    """The raw hashcat args from a `--run` invocation: everything after `--`,
+    or after `--run` (minus our own UI flags) if there's no `--`."""
+    if "--" in argv:
+        return argv[argv.index("--") + 1:]
+    i = argv.index("--run")
+    return [a for a in argv[i + 1:] if a not in ("--color", "--no-color")]
+
+
+def run_custom(argv):
+    """`python3 recover.py --run -- <hashcat args>`: run any attack with the
+    safe defaults and the attempt log, no wizard."""
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    args = _hashcat_args_from_argv(argv)
+    banner("Custom hashcat attack")
+    if not args:
+        say("  Pass the hashcat args after --, for example:")
+        say("    " + paint("python3 recover.py --run -- -a 6 frags.txt '?d?d?d?d'", CYAN))
+        say("  See \"Running hashcat by hand\" in the README for more shapes.")
+        return
+    if not Path("hash.txt").is_file():
+        say("  There's no hash.txt here yet. Run " + paint("python3 recover.py", CYAN))
+        say("  first to make one from your .key file, then come back to --run.")
+        return
+    hashcat = find_hashcat()
+    say("  I'll add the safe defaults (" + paint(COMMON_FLAGS, DIM) + ")")
+    say("  and log this to runlog.txt. Everything else is exactly what you passed.")
+    pw = run_attack(hashcat, args, "Custom attack", count=None, confirm=True)
+    if pw:
+        win(pw, None, None)
+    else:
+        say()
+        say("  No match this time - it's recorded in runlog.txt. Try another shape.")
+
+
 def main():
+    if "--run" in sys.argv[1:]:
+        return run_custom(sys.argv[1:])
     try:        # legacy Windows consoles default to a codec that can't print
         sys.stdout.reconfigure(encoding="utf-8")     # the ▸ ≈ · ↻ ✓ glyphs
     except Exception:
@@ -888,6 +1029,16 @@ def main():
     else:
         banner("No luck this round")
         say(text("no-luck"))
+        rule()
+        say("  Tough luck this round. There's plenty more to try, and everything you've")
+        say("  run is saved in runlog.txt, so nothing gets repeated. What next?")
+        say("    1) Keep going - show me how to drive hashcat myself")
+        say("    2) Stop for now (run me again any time to pick up where you left off)")
+        if ask("  choose 1 or 2: ").strip() == "1":
+            graduate(hashcat, frags)
+        else:
+            say()
+            say("  Okay. Run me again whenever you like - it remembers what you've tried.")
 
 
 if __name__ == "__main__":

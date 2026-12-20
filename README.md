@@ -38,8 +38,7 @@ Short answer: yes, and you don't have to take that on faith.
 1. A Mac, Linux, or Windows computer.
 2. Your MultiBit Classic `.key` file. It's inside your backup at
    `…-data/key-backup/yourwallet-*.key`. **Make a copy to work on.**
-3. About 20 minutes, and any parts of the password you can remember (even a
-   little helps a lot).
+3. About 20 minutes, maybe more dependent on if you know enough of your password, and any parts of the password you can remember (even a little helps a lot).
 
 ---
 
@@ -466,11 +465,18 @@ Treat the password as compromised from here on — it's been typed into tools.
 
 That's normal — it often takes a few rounds.
 
-- Run it again and add more fragments in step 3.
+- When a run comes up empty it asks if you want to **keep going**. Say yes and it
+  shows you how to drive hashcat yourself and writes a starter kit
+  (`my-attacks.sh` / `my-attacks.bat`) built from your own files.
+- Run the wizard again and add more fragments in step 3. More things you actually
+  remember is the biggest lever you have — bigger than any wordlist.
 - Open `frags.txt` in a text editor and add exact spellings you recall.
+- Try other password lists: see [Choosing a wordlist](#choosing-a-wordlist).
+- Run any hashcat attack while keeping the log:
+  `python3 recover.py --run -- <args>`, explained in
+  [Running hashcat by hand](#running-hashcat-by-hand).
 - Every batch of guesses is recorded in `runlog.txt`, so you can see what you've
   already tried and never repeat it.
-- See [Running hashcat by hand](#running-hashcat-by-hand) for more shapes.
 
 ---
 
@@ -486,6 +492,7 @@ Everything stays in the folder you run it from:
 | `hashcat-details.log` | hashcat's full technical output, if you want to dig in (never the password) |
 | `shape-baked.txt` | a temporary word list, only when a shape has a word in the middle |
 | `rockyou.txt` | the password list (if you downloaded it) |
+| `my-attacks.sh` / `my-attacks.bat` | editable example hashcat commands, written if you choose "keep going" |
 
 The recovered password is **never** written to a file — it's shown on screen
 only. These working files are listed in `.gitignore` so you never accidentally
@@ -493,26 +500,92 @@ share them.
 
 ---
 
+## Choosing a wordlist
+
+The default is **rockyou** — 14 million real passwords leaked in 2009. For a
+wallet from the early 2010s it's the best single starting list, which is why the
+wizard uses it.
+
+If rockyou plus your fragments don't land it, the biggest lever is almost always
+**more fragments** — things you actually remember — not a bigger list. A chunk
+you recall turns billions of guesses into thousands. Reach for other lists only
+once you've added everything you can.
+
+Other public lists worth trying, roughly largest-impact first:
+
+| List | Why | Where |
+|-------------|------------------------------------------------|----------------------------------|
+| SecLists    | a big curated collection of real-world lists   | github.com/danielmiessler/SecLists |
+| Weakpass    | very large aggregated cracking lists           | weakpass.com                     |
+| CrackStation| a broad general-purpose dictionary             | crackstation.net                 |
+
+A list in your own language, or from your own era and habits, often beats a
+bigger generic one. Only download wordlists from sources you trust. Point hashcat
+at any list you have:
+
+```
+python3 recover.py --run -- -a 0 /path/to/list.txt -r rules/mutations.rule
+```
+
+Bigger lists take proportionally longer. On this M4 Pro (~300 M guesses/sec),
+rockyou with a rules file is minutes; a billion-line list is hours.
+
+---
+
 ## Running hashcat by hand
 
-Once you've run `recover.py` once, you have `hash.txt`, `frags.txt`, and
-`rockyou.txt`. You can run hashcat directly for shapes the wizard doesn't cover.
-The mode is always `-m 22500` (MultiBit Classic `.key`).
+Once you've run `recover.py` once, the folder has `hash.txt`, `frags.txt`,
+`rockyou.txt`, and (from step 3) `frags-prepend.rule`. The mode is always
+`-m 22500` (MultiBit Classic `.key`), and every command needs `--potfile-disable`
+so a match prints to screen instead of being quietly cached to a file.
+
+Two ways to run these:
+
+- **Through the helper, keeping the log** —
+  `python3 recover.py --run -- <args>`. It adds `-m 22500 hash.txt
+  --potfile-disable` and the right backend flags, records the attempt in
+  `runlog.txt`, and skips ones you've already run.
+- **Straight hashcat, full control** — type the whole command yourself.
 
 ```
+# every word in the list, with common tweaks (capitalise, add a digit, l33t)
+hashcat -m 22500 hash.txt -a 0 rockyou.txt -r rules/mutations.rule --potfile-disable
+
 # a chunk you remember, then a word from the list
-hashcat -m 22500 hash.txt -a 1 frags.txt rockyou.txt
+#   (the prepend rule is fast on Apple Silicon; the -a 1 combinator is not — see below)
+hashcat -m 22500 hash.txt -a 0 rockyou.txt -r frags-prepend.rule --potfile-disable
 
-# a chunk you remember, then up to 4 digits
-hashcat -m 22500 hash.txt -a 6 frags.txt "?d?d?d?d"
+# your chunks, then up to 4 digits (a year or a PIN)
+hashcat -m 22500 hash.txt -a 6 frags.txt '?d?d?d?d' --potfile-disable
 
-# digits in FRONT of a chunk
-hashcat -m 22500 hash.txt -a 7 "?d?d" frags.txt
+# a couple of digits, then your chunk
+hashcat -m 22500 hash.txt -a 7 '?d?d' frags.txt --potfile-disable
+
+# pure brute force: narrow the shape as much as you can, it gets slow fast
+hashcat -m 22500 hash.txt -a 3 '?l?l?l?l?l?l' --potfile-disable
 ```
 
-Mask symbols: `?d` a digit, `?l` lowercase, `?u` uppercase, `?s` a symbol,
-`?a` anything. On Mac/Linux, keep masks in single quotes. See
-`examples/patterns.txt` for more shapes.
+Attack modes (`-a`):
+
+| mode   | does                                      |
+|--------|-------------------------------------------|
+| `-a 0` | wordlist, optionally mangled by `-r rules`|
+| `-a 3` | mask — brute-force a fixed shape          |
+| `-a 6` | wordlist **then** mask (word, then digits)|
+| `-a 7` | mask **then** wordlist (digits, then word)|
+
+Mask tokens: `?d` a digit, `?l` lowercase, `?u` uppercase, `?s` a symbol,
+`?a` anything. On Mac/Linux, keep masks in single quotes so the shell doesn't
+expand them.
+
+A note on `-a 1` (combinator, word + word): it works, but hashcat's Apple-Silicon
+Metal backend runs it painfully slowly — we measured well under 1 M/s against
+~300 M/s for masks. For "chunk + list word", use `-r frags-prepend.rule` as
+above instead.
+
+`my-attacks.sh` / `my-attacks.bat` (written when you pick "keep going" at the end
+of a run) hold editable copies of these commands, already pointed at your files.
+See `examples/patterns.txt` for more mask shapes.
 
 ---
 

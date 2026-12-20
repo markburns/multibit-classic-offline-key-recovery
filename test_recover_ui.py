@@ -6,7 +6,9 @@ colour helpers.
 """
 
 import os
+import tempfile
 import unittest
+from pathlib import Path
 
 import recover_ui
 
@@ -60,6 +62,50 @@ class ColorDefaultTests(unittest.TestCase):
     def test_force_color_forces_on(self):
         self._env(FORCE_COLOR="1")
         self.assertTrue(recover_ui._color_default())
+
+
+class CustomRunArgvTests(unittest.TestCase):
+    def test_takes_everything_after_the_double_dash(self):
+        argv = ["--color", "--run", "--", "-a", "6", "frags.txt", "?d?d?d?d"]
+        self.assertEqual(recover_ui._hashcat_args_from_argv(argv),
+                         ["-a", "6", "frags.txt", "?d?d?d?d"])
+
+    def test_without_double_dash_drops_our_own_ui_flags(self):
+        argv = ["--run", "-a", "0", "rockyou.txt", "--no-color"]
+        self.assertEqual(recover_ui._hashcat_args_from_argv(argv),
+                         ["-a", "0", "rockyou.txt"])
+
+    def test_double_dash_keeps_a_later_literal_flag_verbatim(self):
+        # a hashcat flag that happens to look like ours must survive after --
+        argv = ["--run", "--", "-a", "3", "--increment"]
+        self.assertEqual(recover_ui._hashcat_args_from_argv(argv),
+                         ["-a", "3", "--increment"])
+
+
+class AttackKitTests(unittest.TestCase):
+    def test_writes_both_scripts_with_the_safe_prefix(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = os.getcwd()
+            os.chdir(d)
+            self.addCleanup(os.chdir, old)
+            names = recover_ui.write_attack_kit()
+            self.assertEqual(names, ["my-attacks.sh", "my-attacks.bat"])
+            sh = Path("my-attacks.sh").read_text()
+            bat = Path("my-attacks.bat").read_text()
+            self.assertIn("-m 22500 hash.txt --potfile-disable", sh)
+            self.assertIn("frags.txt", sh)
+            self.assertIn("-m 22500 hash.txt --potfile-disable", bat)
+
+    def test_posix_script_quotes_masks_but_the_bat_does_not(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = os.getcwd()
+            os.chdir(d)
+            self.addCleanup(os.chdir, old)
+            recover_ui.write_attack_kit()
+            sh = Path("my-attacks.sh").read_text()
+            bat = Path("my-attacks.bat").read_text()
+            self.assertIn("'?d?d?d?d'", sh)      # masks quoted so the shell won't glob them
+            self.assertIn(" ?d?d?d?d", bat)       # bat needs no quoting
 
 
 if __name__ == "__main__":

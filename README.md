@@ -560,23 +560,36 @@ open-source wallet-password recovery tool. It's broader than this: it supports
 many wallet formats and has richer guess-generation (token lists, typo rules).
 If you need those, use it.
 
-For **this one job** — a MultiBit Classic `.key`, with a password built from a
-chunk you remember plus a common word, some digits, or a symbol — a dedicated
-hashcat run is usually the faster and simpler route:
+For **this one job** — a MultiBit Classic `.key` — a dedicated hashcat run is
+much faster, because hashcat has a purpose-built, **GPU-accelerated** kernel for
+this exact format (mode 22500), while btcrecover's
+[documented GPU support](https://btcrecover.readthedocs.io/en/latest/GPU_Acceleration/)
+is for Bitcoin Core, Electrum, BIP39 and Blockchain.com, not MultiBit Classic —
+so it runs this format on the **CPU**. (Some forks may add an OpenCL kernel, so
+check your version.)
 
-- hashcat has a **purpose-built, GPU-accelerated** kernel for this exact format
-  (mode 22500). On a normal laptop GPU that's tens to hundreds of millions of
-  guesses per second; on a dedicated CUDA card, billions.
-- btcrecover's documented GPU acceleration targets Bitcoin Core, Electrum,
-  BIP39 and Blockchain.com — it
-  [doesn't list MultiBit Classic](https://btcrecover.readthedocs.io/en/latest/GPU_Acceleration/).
-  Its MultiBit Classic path runs on the CPU (some forks may add an OpenCL
-  kernel, so check your version), which for this format is far slower than a GPU
-  hashcat run.
+### Measured on an Apple M4 Pro
+
+Both tools do the same MultiBit Classic work per guess (the MD5-based key
+derivation plus an AES block — btcrecover reports it as "3 MD5 iterations", the
+same thing hashcat mode 22500 computes), so the rates compare directly:
+
+| Tool | How it ran this format | Guesses / sec |
+|------------|-----------------------------------------|--------------:|
+| hashcat    | GPU / Metal — `hashcat -b -m 22500`     |    ~437 M |
+| hashcat    | GPU / Metal — sustained on a real mask  |    ~326 M |
+| btcrecover | CPU, 12 threads — `--performance`       |     ~1.7 M |
+
+That's roughly **200× faster** on this machine. The gap is really GPU vs CPU:
+hashcat puts the whole guess on the graphics card, btcrecover (for this format)
+does not. On a dedicated CUDA card hashcat is faster again, into the billions
+per second. Your own numbers will differ with your hardware; reproduce them with
+the two commands above against any MultiBit Classic `.key`.
 
 So this tool isn't "better" than btcrecover in general — it's a focused wrapper
 that points hashcat's fast path at one wallet type and walks you through it. For
-anything outside that, btcrecover is the more capable tool.
+other wallet formats, or for its richer token/typo guess rules, btcrecover is
+the more capable tool.
 
 ---
 

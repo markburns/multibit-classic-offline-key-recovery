@@ -570,9 +570,12 @@ check your version.)
 
 ### Measured on an Apple M4 Pro
 
-Both tools do the same MultiBit Classic work per guess (the MD5-based key
-derivation plus an AES block — btcrecover reports it as "3 MD5 iterations", the
-same thing hashcat mode 22500 computes), so the rates compare directly:
+Both tools do the same MultiBit Classic work per guess: OpenSSL's
+`EVP_BytesToKey` derivation — MD5 chained three times over password+salt to fill
+the 48 bytes of AES-256 key and IV, with no extra stretching rounds — then one
+AES-CBC block to check. (btcrecover prints this as "3 MD5 iterations"; that's
+the count of MD5 blocks, not KDF rounds. It's a weak, fast KDF, which is exactly
+why these rates are so high.) So the two numbers compare directly:
 
 | Tool | How it ran this format | Guesses / sec |
 |------------|-----------------------------------------|--------------:|
@@ -623,4 +626,16 @@ Windows machine to hand.
   "MultiBit Classic .key (MD5)").
 - [SecLists](https://github.com/danielmiessler/SecLists) hosts the `rockyou` list.
 
-MIT licensed. Provided as-is, for recovering wallets you own.
+## License
+
+[PolyForm Noncommercial License 1.0.0](LICENSE).
+
+In plain words: use it, change it, and share it freely for any **non-commercial**
+purpose — recovering your own wallet, learning from it, or improving it. It is
+deliberately **not** licensed for commercial use. This is a free tool for people
+getting their own coins back, not a base for someone to build a paid product or
+service on. If you want to use it commercially, that isn't granted here.
+
+It is provided **as is**, with no warranty and no liability, as far as the law
+allows (see the "No Liability" section of the license). Recover a wallet **you
+own**.

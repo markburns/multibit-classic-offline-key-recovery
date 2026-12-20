@@ -1,0 +1,27 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+# The suite is pure standard-library Python, so it runs anywhere Python 3 does.
+# This matrix runs it on real Windows, Linux and macOS to catch the things that
+# only differ by OS: path handling, console encoding, imports.
+jobs:
+  unittest:
+    name: ${{ matrix.os }} / py${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Import every module
+        run: python -c "import recover, recover_core, recover_ui"
+      - name: Run the tests
+        run: python -m unittest -v

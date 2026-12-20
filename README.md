@@ -549,7 +549,58 @@ Mask symbols: `?d` a digit, `?l` lowercase, `?u` uppercase, `?s` a symbol,
   ```
   Expected: `6dfa76aa0e02303994fd1062d0ac983f0b69ece5474d85a5bba36362e19c1076`
 
-- **Run the tests:** `python3 -m unittest -v`
+- **Run the tests:** `python3 -m unittest -v` (see [Testing](#testing)).
+
+---
+
+## How it compares to btcrecover
+
+[btcrecover](https://github.com/3rdIteration/btcrecover) is the other well-known
+open-source wallet-password recovery tool. It's broader than this: it supports
+many wallet formats and has richer guess-generation (token lists, typo rules).
+If you need those, use it.
+
+For **this one job** — a MultiBit Classic `.key`, with a password built from a
+chunk you remember plus a common word, some digits, or a symbol — a dedicated
+hashcat run is usually the faster and simpler route:
+
+- hashcat has a **purpose-built, GPU-accelerated** kernel for this exact format
+  (mode 22500). On a normal laptop GPU that's tens to hundreds of millions of
+  guesses per second; on a dedicated CUDA card, billions.
+- btcrecover's documented GPU acceleration targets Bitcoin Core, Electrum,
+  BIP39 and Blockchain.com — it
+  [doesn't list MultiBit Classic](https://btcrecover.readthedocs.io/en/latest/GPU_Acceleration/).
+  Its MultiBit Classic path runs on the CPU (some forks may add an OpenCL
+  kernel, so check your version), which for this format is far slower than a GPU
+  hashcat run.
+
+So this tool isn't "better" than btcrecover in general — it's a focused wrapper
+that points hashcat's fast path at one wallet type and walks you through it. For
+anything outside that, btcrecover is the more capable tool.
+
+---
+
+## Testing
+
+The test suite is pure standard-library Python, so it runs anywhere Python 3
+does — no wallet, no hashcat, no GPU needed.
+
+**Locally:**
+
+```
+python3 -m unittest -v
+```
+
+**Linux, in a container** (nothing installed on your machine):
+
+```
+docker run --rm -v "$PWD":/app -w /app python:3.12-slim python -m unittest -v
+```
+
+**Windows, Linux and macOS, automatically.** [`.github/workflows/tests.yml`](.github/workflows/tests.yml)
+runs the suite on all three operating systems (and on Python 3.9 and 3.12) every
+time the repo is pushed, which is how Windows gets tested without needing a
+Windows machine to hand.
 
 ---
 

@@ -773,6 +773,10 @@ def go_offline_now():
 
 
 def main():
+    try:        # legacy Windows consoles default to a codec that can't print
+        sys.stdout.reconfigure(encoding="utf-8")     # the ▸ ≈ · ↻ ✓ glyphs
+    except Exception:
+        pass
     banner("MultiBit .key password recovery")
     say(text("welcome"))
     rule()

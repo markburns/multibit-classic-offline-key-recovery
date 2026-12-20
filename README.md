@@ -458,9 +458,22 @@ where the coins land.
    just found. It's shown only, never saved.
 3. **Sweep it in Electrum.** Open Electrum on your hardware wallet (or the new
    one); its own receive address becomes the destination. `Wallet → Private keys →
-   Sweep`, paste the key, pick a fee, then `Finalize → Sign → Broadcast`. Check the
-   destination is your wallet before you broadcast.
+   Sweep`, paste the key, set a fee (see below), then `Finalize → Sign → Broadcast`.
+   Check the destination is your wallet before you broadcast.
 4. **Wait for a confirmation**, then retire the old wallet and this password.
+
+**Setting a fee (read this for an old wallet).** Don't just accept a prefilled
+number. The fee pays for the transaction's *size*, not the amount you're moving —
+old coins often sit in several pieces, so the sweep is larger and the fee higher
+than you'd expect. Electrum's estimate follows the live network; use it as your
+anchor, and check the going sat/vByte rate at
+[mempool.space](https://mempool.space). If you're not in a hurry, a low-priority
+rate is cheaper and the coins still arrive. Turn on **Replace-By-Fee (RBF)** if
+offered, so a too-low fee can be bumped rather than stuck. Before you finalise,
+read the **total fee in BTC and in your own currency** — it should be a few units
+of currency, not a big slice of the balance. The asymmetry is the whole point: a
+fee set too low only waits (or you bump it), but a fee set too high is **gone for
+good**. When unsure, lean low and be ready to bump.
 
 Treat the password as compromised from here on — it's been typed into tools.
 

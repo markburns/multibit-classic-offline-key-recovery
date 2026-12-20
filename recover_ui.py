@@ -972,45 +972,47 @@ def main():
     n_frags = count_lines(frags) if frags else 0
     n_rules = rule_count(RULES)
     if frags:
-        write_prepend_rules(frags)          # chunk-prepend rules for batches 3 & 4
+        write_prepend_rules(frags)          # chunk-prepend rules for the chunk+word batches
 
     c1, c2, c3 = _sample_chunks(frags)
 
-    # ordered batches, simplest / most-likely first. needs_frags = skip if the
-    # person gave no fragments. Each row: args, needs_frags, heading, count,
-    # and a couple of example passwords that batch would catch.
+    # Ordered by what to try first. When you've given fragments we lead with the
+    # batches that USE them - the cheap, high-signal shapes you told us you
+    # remember - then fall back to the plain whole-list sweeps. With no fragments
+    # only those two plain-list batches run; needs_frags filters the rest out.
+    # Each row: args, needs_frags, title, keyspace, a few example passwords.
     batches = [
-        (["-a", "0", wordlist], False,
-         "Batch 1: every password in the list, as-is.",
-         n_words,
-         "sunshine, liverpool, butterfly"),
-        (["-a", "0", wordlist, "-r", str(RULES)], False,
-         "Batch 2: every list word, plus common tweaks\n"
-         "  (capitals, a number or symbol on the end, letter-to-number swaps).",
-         n_words * n_rules,
-         "Sunshine, sunshine1, sunshine!, sunsh1ne"),
-        (["-a", "0", wordlist, "-r", FRAG_RULE_FILE], True,
-         "Batch 3: a chunk you remember, then a word from the list.",
-         n_frags * n_words,
-         f"{c1}sunshine, {c2}dragon, {c3}london"),
-        (["-a", "0", frags, "-r", FRAG_RULE_FILE], True,
-         "Batch 4: one chunk you remember, then another chunk.",
-         n_frags * n_frags,
-         f"{c1}{c2}, {c2}{c3}, {c3}{c1}"),
         (["-a", "6", frags, "?d?d?d?d"], True,
-         "Batch 5: a chunk you remember, then up to 4 digits (a year or PIN).",
+         "a chunk you remember, then up to 4 digits (a year or PIN).",
          n_frags * mask_keyspace("?d?d?d?d"),
          f"{c1}2013, {c2}07, {c3}1984"),
         (["-a", "6", frags, "?s?s"], True,
-         "Batch 6: a chunk you remember, then one or two symbols.",
+         "a chunk you remember, then one or two symbols.",
          n_frags * mask_keyspace("?s?s"),
          f"{c1}!, {c2}!@, {c3}#"),
+        (["-a", "0", wordlist, "-r", FRAG_RULE_FILE], True,
+         "a chunk you remember, then a word from the list.",
+         n_frags * n_words,
+         f"{c1}sunshine, {c2}dragon, {c3}london"),
+        (["-a", "0", frags, "-r", FRAG_RULE_FILE], True,
+         "one chunk you remember, then another chunk.",
+         n_frags * n_frags,
+         f"{c1}{c2}, {c2}{c3}, {c3}{c1}"),
+        (["-a", "0", wordlist], False,
+         "every password in the list, as-is.",
+         n_words,
+         "sunshine, liverpool, butterfly"),
+        (["-a", "0", wordlist, "-r", str(RULES)], False,
+         "every list word, plus common tweaks\n"
+         "  (capitals, a number or symbol on the end, letter-to-number swaps).",
+         n_words * n_rules,
+         "Sunshine, sunshine1, sunshine!, sunsh1ne"),
     ]
 
     cracked_pw = None
-    for batch_args, needs_frags, explain, count, example in batches:
-        if needs_frags and not frags:
-            continue
+    runnable = [b for b in batches if frags or not b[1]]
+    for i, (batch_args, _needs, title, count, example) in enumerate(runnable, 1):
+        explain = f"Batch {i}: {title}"
         cracked_pw = run_attack(hashcat, batch_args, explain, count, example=example)
         if cracked_pw:
             break

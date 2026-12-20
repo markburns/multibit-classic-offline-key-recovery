@@ -174,14 +174,18 @@ It walks through four steps and explains each one as it goes:
    name, a number). It automatically makes variations: capital letters, `o→0`
    swaps, and common endings like `!`, `123`, a year.
 4. **Tries to recover it** as batches of password guesses, from most to least
-   likely:
+   likely. When you've given it chunks to work with, it starts with the batches
+   that use them — the whole point of step 3 — and keeps the plain whole-list
+   sweeps as the fallback after:
+   - each chunk you remember + a few digits (like a year on the end)
+   - each chunk + one or two symbols
+   - **each chunk + a word from the list** ← this is the one that usually cracks
+     "a bit I remember + some common word" passwords
+   - one chunk you remember + another chunk (passwords made of two bits)
    - every password in the list, as-is
    - the list plus common tweaks (capitals, a number or `!` on the end, letter→number swaps)
-   - **each chunk you remember + a word from the list** ← this is the one that
-     usually cracks "a bit I remember + some common word" passwords
-   - one chunk you remember + another chunk (passwords made of two bits)
-   - each chunk + a few digits (like a year on the end)
-   - each chunk + one or two symbols
+
+   If you don't give any chunks in step 3, only the last two batches run.
 
 Before each batch it **shows how big it is** (e.g. "about 1.2B password
 guesses") and asks **"Run it?"**. The real speed and time-left show up on a live
@@ -318,31 +322,30 @@ How to read each batch:
   a few seconds of graphics-card setup per batch is normal; the guessing is fast
 
   ============================================================
-▸ Batch 1: every password in the list, as-is.
-    e.g. sunshine, liverpool, butterfly
-  ≈ 14.3M guesses  ·  speed shows a few seconds in
-    $ hashcat -m 22500 hash.txt -a 0 rockyou.txt --potfile-disable --status --status-json --status-timer 1
+▸ Batch 1: a chunk you remember, then up to 4 digits (a year or PIN).
+    e.g. monkey2013, monkey07, monkey1984
+  ≈ 360.0K guesses  ·  est. under a second
+    $ hashcat -m 22500 hash.txt -a 6 frags.txt ?d?d?d?d --potfile-disable --status --status-json --status-timer 1
   Run it? [Y/n] y
-  working 100.0%   |   14.3M / 14.3M guesses   |   48.5M passwords/sec   |   ~0s left
+  working 100.0%   |   360.0K / 360.0K guesses   |   speed shows a few seconds in   |   ~0s left
   no match - next
 
   ============================================================
-▸ Batch 2: every list word, plus common tweaks
-  (capitals, a number or symbol on the end, letter-to-number swaps).
-    e.g. Sunshine, sunshine1, sunshine!, sunsh1ne
-  ≈ 373.0M guesses  ·  est. 8 seconds
-    $ hashcat -m 22500 hash.txt -a 0 rockyou.txt -r rules/mutations.rule --potfile-disable --status --status-json --status-timer 1
+▸ Batch 2: a chunk you remember, then one or two symbols.
+    e.g. monkey!, monkey!@, monkey#
+  ≈ 39.2K guesses  ·  est. under a second
+    $ hashcat -m 22500 hash.txt -a 6 frags.txt ?s?s --potfile-disable --status --status-json --status-timer 1
   Run it? [Y/n] y
-  working 100.0%   |   373.0M / 373.0M guesses   |   117.6M passwords/sec   |   ~0s left
+  working 100.0%   |   39.2K / 39.2K guesses   |   speed shows a few seconds in   |   ~0s left
   no match - next
 
   ============================================================
 ▸ Batch 3: a chunk you remember, then a word from the list.
     e.g. monkeysunshine, monkeydragon, monkeylondon
-  ≈ 688.5M guesses  ·  est. 6 seconds
+  ≈ 515.3M guesses  ·  est. 5 seconds
     $ hashcat -m 22500 hash.txt -a 0 rockyou.txt -r frags-prepend.rule --potfile-disable --status --status-json --status-timer 1
   Run it? [Y/n] y
-  working  70.8%   |   487.6M / 688.5M guesses   |   54.1M passwords/sec   |   ~3s left
+  working  70.8%   |   364.8M / 515.3M guesses   |   54.1M passwords/sec   |   ~3s left
   ✓ CRACKED
 
 ================================================================

@@ -48,6 +48,7 @@ RULES = HERE / "rules" / "mutations.rule"
 # doesn't match exactly, byte for byte, the tool refuses to use it.
 ROCKYOU_URL = "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Leaked-Databases/rockyou.txt.tar.gz"
 ROCKYOU_SHA256 = "6dfa76aa0e02303994fd1062d0ac983f0b69ece5474d85a5bba36362e19c1076"
+ROCKYOU_TGZ_SHA256 = "47c070a029bcdb4cbd0e02c69fed136ef46dce4048ddbadf177daa5e885b8172"
 
 
 # ----------------------------------------------------------------------------
@@ -116,19 +117,19 @@ def rule():
     say(paint("  " + "=" * 60, BLUE))
 
 
-def read_pinned_checksum():
-    """Read the rockyou fingerprint from CHECKSUMS.txt so there's one source of truth."""
+def read_pinned_checksum(filename="rockyou.txt", fallback=ROCKYOU_SHA256):
+    """Read a pinned fingerprint from CHECKSUMS.txt so there's one source of truth."""
     f = HERE / "CHECKSUMS.txt"
     if not f.exists():
-        return ROCKYOU_SHA256
+        return fallback
     for line in f.read_text().splitlines():
         line = line.strip()
         if line.startswith("#") or not line:
             continue
         parts = line.split()
-        if len(parts) == 2 and parts[1].endswith("rockyou.txt"):
+        if len(parts) == 2 and parts[1] == filename:
             return parts[0]
-    return ROCKYOU_SHA256
+    return fallback
 
 
 # ----------------------------------------------------------------------------
@@ -275,6 +276,17 @@ def sha256_of(path):
     return h.hexdigest()
 
 
+def _safe_extract(tar, member):
+    """Extract one named member to the current directory, using the hardened
+    'data' filter on Pythons that support it (3.12+), which rejects absolute
+    paths, path traversal and symlinks. Belt-and-suspenders: we already verify
+    the archive's own fingerprint before opening it."""
+    try:
+        tar.extract(member, filter="data")
+    except TypeError:
+        tar.extract(member)
+
+
 def do_rockyou_step():
     banner("Step 2 of 4:  get the password list (rockyou)")
     if Path("rockyou.txt").exists():
@@ -317,12 +329,23 @@ def do_rockyou_step():
         say("  Check your internet, or download rockyou.txt by hand.")
         sys.exit(1)
 
+    say("  Checking the download's fingerprint before unpacking it...")
+    want_tgz = read_pinned_checksum("rockyou.txt.tar.gz", ROCKYOU_TGZ_SHA256)
+    got_tgz = sha256_of(tgz)
+    if got_tgz != want_tgz:
+        say("  WARNING: the download does NOT match the expected fingerprint.")
+        say(f"    expected: {want_tgz}")
+        say(f"    got:      {got_tgz}")
+        say("  I deleted it without unpacking it. Don't use a file that fails this check.")
+        os.remove(tgz)
+        sys.exit(1)
+
     say("  Unpacking...")
     with tarfile.open(tgz) as t:
-        t.extract("rockyou.txt")
+        _safe_extract(t, "rockyou.txt")
     os.remove(tgz)
 
-    say("  Checking the fingerprint...")
+    say("  Checking the unpacked file's fingerprint...")
     got = sha256_of("rockyou.txt")
     if got != expected:
         say("  WARNING: the file does NOT match the expected fingerprint.")

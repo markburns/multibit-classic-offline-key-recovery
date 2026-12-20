@@ -7,6 +7,12 @@
 #   Mac:    shasum -a 256 rockyou.txt
 #   Linux:  sha256sum rockyou.txt
 # and compare against the value below. The tool refuses any file that doesn't match.
+#
+# Provenance: these two lines pin the gzipped archive AND the file it unpacks to,
+# for the rockyou list (the ~14.3M-password list from the 2009 RockYou breach) as
+# distributed by SecLists at the URL above. The tool now verifies the .tar.gz
+# fingerprint BEFORE unpacking, then re-verifies rockyou.txt after. If you have a
+# copy you already trust, confirm these values against it once.
 
 6dfa76aa0e02303994fd1062d0ac983f0b69ece5474d85a5bba36362e19c1076  rockyou.txt
 47c070a029bcdb4cbd0e02c69fed136ef46dce4048ddbadf177daa5e885b8172  rockyou.txt.tar.gz

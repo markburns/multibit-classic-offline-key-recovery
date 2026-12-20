@@ -22,10 +22,11 @@ Short answer: yes, and you don't have to take that on faith.
   analytics, no "phone home".
 - **It shows every command before running it** and asks you first. No surprises.
 - **It only writes files inside the folder you run it from.**
-- **It's one Python file, standard library only** — nothing to `pip install`,
-  nothing hidden in dependencies. Most of it is the on-screen guidance; the part
-  that actually touches your wallet is small and quick to read (see
-  [Trust](#how-to-trust-this)).
+- **Standard library only** — nothing to `pip install`, nothing hidden in
+  dependencies. The trust-critical part — reading your `.key`, building the
+  hashcat command, the one download — is isolated in its own small file,
+  `recover_core.py`; the wording and prompts are kept separate. You only have to
+  read the core to satisfy yourself it's safe (see [Trust](#how-to-trust-this)).
 
 > Only ever do this for a wallet **you own**. Keep your computer offline and work
 > on a **copy** of your `.key` file.
@@ -517,18 +518,23 @@ Mask symbols: `?d` a digit, `?l` lowercase, `?u` uppercase, `?s` a symbol,
 
 ## How to trust this
 
-- **Read the code.** `recover.py` is a single plain-Python file (about 1,400
-  lines, most of it the step-by-step prompts). The security-critical core is
-  small, and worth reading first:
+- **Read the core.** The code is split so the part you must trust is small and
+  separate. [`recover_core.py`](recover_core.py) holds everything that touches
+  your wallet or the network; the four functions worth reading first:
   - `extract_hash()` — turns your `.key` into the one `hash.txt` line. It only
     reads the file, never writes to it.
-  - `run_attack()` — builds and runs the hashcat command. Note `--potfile-disable`,
-    and that the password is read from hashcat's output and kept in memory only,
-    never logged or written to disk.
+  - `build_cmd()` — the exact hashcat command a batch runs. Note
+    `--potfile-disable`: hashcat never writes the cracked password to disk. The
+    UI reads it from hashcat's output and keeps it in memory only.
+  - `download_file()` — the one and only network call in the whole tool, used
+    solely for the (fingerprint-checked) wordlist.
   - `decrypt_to_wif()` — the optional on-screen private-key reveal. It passes
     the password to `openssl` through an environment variable and writes nothing.
 
-  Everything else is wording, menus, and the optional shape/ladder search.
+  The rest of `recover_core.py` is the search logic (mask maths, the shape
+  compiler). [`recover_ui.py`](recover_ui.py) is only prompts, menus and colour,
+  and the long on-screen wording is plain text in [`messages/`](messages/) — no
+  code, just what you see. `recover.py` itself is a 30-line entry point.
 - **No dependencies.** Standard library only. Nothing is installed or downloaded
   except the one wordlist you approve.
 - **The rockyou download is verified.** The tool fetches it from

@@ -1,0 +1,3 @@
+I'll go through batches of password guesses from most to least likely,
+showing how big each batch is before it runs. If one works we stop. You
+can quit any time.

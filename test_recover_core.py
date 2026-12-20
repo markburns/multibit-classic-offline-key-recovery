@@ -1,0 +1,331 @@
+"""Tests for the trust-critical core in recover_core.py. Run: python3 -m unittest -v"""
+
+import base64
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+import recover_core as recover
+
+
+class ExtractHashTests(unittest.TestCase):
+    def _make_key(self, salt: bytes, ciphertext: bytes) -> str:
+        blob = b"Salted__" + salt + ciphertext
+        path = tempfile.mktemp(suffix=".key")
+        with open(path, "wb") as f:
+            f.write(base64.b64encode(blob))
+        self.addCleanup(os.remove, path)
+        return path
+
+    def test_reads_salt_and_first_32_ciphertext_bytes(self):
+        salt = bytes(range(8))               # 00..07
+        ct = bytes(range(32, 32 + 48))       # 48 bytes, only first 32 used
+        key = self._make_key(salt, ct)
+        got = recover.extract_hash(key)
+        self.assertEqual(
+            got,
+            "$multibit$1*" + salt.hex() + "*" + ct[:32].hex(),
+        )
+
+    def test_rejects_non_multibit_file(self):
+        path = tempfile.mktemp(suffix=".key")
+        with open(path, "wb") as f:
+            f.write(base64.b64encode(b"NOTSALTED" + bytes(40)))
+        self.addCleanup(os.remove, path)
+        self.assertIsNone(recover.extract_hash(path))
+
+    def test_rejects_garbage(self):
+        path = tempfile.mktemp(suffix=".key")
+        with open(path, "wb") as f:
+            f.write(b"this is not base64 at all !!!")
+        self.addCleanup(os.remove, path)
+        self.assertIsNone(recover.extract_hash(path))
+
+
+class ZeroSwapTests(unittest.TestCase):
+    def test_swaps_each_o_for_zero(self):
+        self.assertEqual(recover.zero_swaps("mydog"), {"mydog", "myd0g"})
+
+    def test_all_combinations_of_two_os(self):
+        self.assertEqual(
+            recover.zero_swaps("foo"),
+            {"foo", "f0o", "fo0", "f00"},
+        )
+
+    def test_word_without_o_is_unchanged(self):
+        self.assertEqual(recover.zero_swaps("cat"), {"cat"})
+
+
+class ExpandFragmentTests(unittest.TestCase):
+    def test_includes_case_zero_swap_and_suffix_variants(self):
+        out = set(recover.expand_fragments(["mydog"], ["", "!@"]))
+        for expected in ("mydog", "Mydog", "MYDOG", "myd0g", "mydog!@", "myd0g!@"):
+            self.assertIn(expected, out)
+
+    def test_empty_suffix_keeps_the_bare_word(self):
+        out = set(recover.expand_fragments(["abc"], [""]))
+        self.assertIn("abc", out)
+
+
+class ProgressFormatTests(unittest.TestCase):
+    def test_human_scales_thousands(self):
+        self.assertEqual(recover._human(4), "4")
+        self.assertEqual(recover._human(66453504), "66.5M")
+        self.assertEqual(recover._human(2_500_000_000), "2.5B")
+
+    def test_eta_picks_a_sensible_unit(self):
+        self.assertEqual(recover._eta(5), "~5s left")
+        self.assertEqual(recover._eta(120), "~2m left")
+        self.assertEqual(recover._eta(7200), "~2h left")
+
+    def test_progress_line_reports_percent_speed_and_eta_for_a_big_batch(self):
+        obj = {"progress": [5_000_000, 10_000_000],
+               "devices": [{"speed": 10_000_000}, {"speed": 10_000_000}]}
+        line = recover._progress_line(obj)
+        self.assertIn("50.0%", line)
+        self.assertIn("20.0M passwords/sec", line)   # speeds summed across devices
+        self.assertIn("left", line)
+
+    def test_progress_line_hides_rate_for_a_tiny_batch(self):
+        # a tiny batch's "speed" is startup overhead, not throughput
+        line = recover._progress_line({"progress": [50, 100], "devices": [{"speed": 10}]})
+        self.assertIn("50.0%", line)
+        self.assertNotIn("passwords/sec", line)
+
+    def test_progress_line_survives_zero_total(self):
+        self.assertIn("0.0%", recover._progress_line({"progress": [0, 0]}))
+
+
+class MaskKeyspaceTests(unittest.TestCase):
+    def test_digit_and_mixed_masks(self):
+        self.assertEqual(recover.mask_keyspace("?d?d?d?d"), 10000)
+        self.assertEqual(recover.mask_keyspace("?s?s"), 33 * 33)
+        self.assertEqual(recover.mask_keyspace("?a?a?a"), 95 ** 3)
+
+    def test_literal_characters_are_fixed(self):
+        self.assertEqual(recover.mask_keyspace("ab?d"), 10)
+        self.assertEqual(recover.mask_keyspace("abc"), 1)
+
+
+class DurationTests(unittest.TestCase):
+    def test_scales_to_a_sensible_unit(self):
+        self.assertIn("seconds", recover.human_duration(10))
+        self.assertIn("minutes", recover.human_duration(600))
+        self.assertIn("hours", recover.human_duration(7200))
+        self.assertIn("days", recover.human_duration(5 * 86400))
+        self.assertIn("years", recover.human_duration(10 ** 12))
+
+
+class PlatformLabelTests(unittest.TestCase):
+    def test_maps_known_platforms(self):
+        import sys
+        cases = {"darwin": "macOS", "linux": "Linux", "linux2": "Linux",
+                 "win32": "Windows", "freebsd": "your system"}
+        original = sys.platform
+        try:
+            for value, label in cases.items():
+                sys.platform = value
+                self.assertEqual(recover.platform_label(), label)
+        finally:
+            sys.platform = original
+
+
+WF = "words.txt"       # a stand-in wordlist path; compile_shape never reads it
+
+
+class DescribeShapeTests(unittest.TestCase):
+    def test_reads_left_to_right(self):
+        shape = [("set", "d", 4, 4), ("word",), ("set", "a", 1, 1)]
+        self.assertEqual(recover.describe_shape(shape),
+                         "4 digits then a word you remember then 1 any characters")
+
+    def test_shows_a_range(self):
+        self.assertEqual(recover.describe_shape([("set", "l", 2, 4)]),
+                         "2-4 lowercase letters")
+
+
+class CompileShapeTests(unittest.TestCase):
+    def _only(self, segments, n_words=300):
+        plans, reason = recover.compile_shape(segments, WF, n_words)
+        self.assertIsNone(reason, reason)
+        self.assertEqual(len(plans), 1)
+        return plans[0]
+
+    def test_digits_before_a_word_is_mask_then_word(self):
+        plan = self._only([("set", "d", 2, 2), ("word",)])
+        self.assertEqual(plan["args"], ["-a", "7", "?d?d", WF])
+        self.assertEqual(plan["count"], 300 * 100)
+
+    def test_word_then_any_two_is_word_then_mask(self):
+        plan = self._only([("word",), ("set", "a", 2, 2)])
+        self.assertEqual(plan["args"], ["-a", "6", WF, "?a?a"])
+        self.assertEqual(plan["count"], 300 * 95 * 95)
+
+    def test_pure_mask_with_a_literal(self):
+        plan = self._only([("lit", "2013"), ("set", "d", 2, 2)])
+        self.assertEqual(plan["args"], ["-a", "3", "2013?d?d"])
+        self.assertEqual(plan["count"], 100)
+
+    def test_a_lone_word_is_a_straight_wordlist_run(self):
+        plan = self._only([("word",)])
+        self.assertEqual(plan["args"], ["-a", "0", WF])
+
+    def test_two_adjacent_words_becomes_a_prepend_combo(self):
+        plan = self._only([("word",), ("word",)])
+        self.assertEqual(plan["combo"], WF)          # not the slow -a 1
+        self.assertEqual(plan["count"], 300 * 300)
+
+    def test_letters_either_case_declares_a_custom_charset(self):
+        plan = self._only([("word",), ("set", "L", 2, 2)])
+        self.assertEqual(plan["args"], ["-1", "?l?u", "-a", "6", WF, "?1?1"])
+        self.assertEqual(plan["count"], 300 * 52 * 52)
+
+    def test_a_range_becomes_one_run_per_length(self):
+        plans, reason = recover.compile_shape([("word",), ("set", "d", 2, 4)], WF, 300)
+        self.assertIsNone(reason)
+        masks = [p["args"][-1] for p in plans]
+        self.assertEqual(masks, ["?d?d", "?d?d?d", "?d?d?d?d"])
+
+    def test_literal_on_both_sides_bakes_the_small_side(self):
+        plan = self._only([("lit", "a"), ("word",), ("lit", "b")])
+        self.assertIn("bake", plan)
+        self.assertEqual(plan["bake"]["affixes"], ["b"])
+        self.assertEqual(plan["bake"]["where"], "suffix")
+
+    def test_a_question_mark_literal_is_escaped(self):
+        plan = self._only([("lit", "a?b")])
+        self.assertEqual(plan["args"], ["-a", "3", "a??b"])
+
+    def test_huge_two_sided_search_is_refused_with_a_reason(self):
+        shape = [("set", "d", 4, 4), ("word",), ("set", "a", 3, 3)]
+        plans, reason = recover.compile_shape(shape, WF, 300)
+        self.assertIsNone(plans)
+        self.assertIn("both", reason.lower())
+
+    def test_three_words_is_refused(self):
+        plans, reason = recover.compile_shape(
+            [("word",), ("word",), ("word",)], WF, 300)
+        self.assertIsNone(plans)
+        self.assertIn("two", reason.lower())
+
+
+class MaskEscapeTests(unittest.TestCase):
+    def test_question_mark_is_doubled(self):
+        self.assertEqual(recover._mask_escape("a?b"), "a??b")
+
+    def test_comma_and_backslash_are_escaped(self):
+        self.assertEqual(recover._mask_escape("a,b"), "a\\,b")
+        self.assertEqual(recover._mask_escape("a\\b"), "a\\\\b")
+
+    def test_plain_text_is_unchanged(self):
+        self.assertEqual(recover._mask_escape("cat99!"), "cat99!")
+
+
+class FastWordmaskTests(unittest.TestCase):
+    def _dir(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        return d
+
+    def test_small_base_a6_becomes_an_a3_mask_file(self):
+        self._dir()
+        with open("frags.txt", "w") as f:
+            f.write("cat\ndog\n")
+        out = recover._fast_wordmask(["-a", "6", "frags.txt", "?a?a?a"])
+        self.assertEqual(out, ["-a", "3", recover.MASK_FILE])
+        self.assertEqual(Path(recover.MASK_FILE).read_text().split(),
+                         ["cat?a?a?a", "dog?a?a?a"])
+
+    def test_custom_charset_prefix_is_preserved(self):
+        self._dir()
+        with open("frags.txt", "w") as f:
+            f.write("cat\n")
+        out = recover._fast_wordmask(["-1", "?l?u", "-a", "6", "frags.txt", "?1?1"])
+        self.assertEqual(out, ["-1", "?l?u", "-a", "3", recover.MASK_FILE])
+
+    def test_big_base_is_left_as_a6(self):
+        self._dir()
+        orig = recover.SMALL_BASE
+        recover.SMALL_BASE = 1
+        self.addCleanup(setattr, recover, "SMALL_BASE", orig)
+        with open("frags.txt", "w") as f:
+            f.write("cat\ndog\nfish\n")
+        args = ["-a", "6", "frags.txt", "?d?d"]
+        self.assertEqual(recover._fast_wordmask(args), args)
+
+    def test_non_a6_is_unchanged(self):
+        self.assertEqual(recover._fast_wordmask(["-a", "0", "rockyou.txt"]),
+                         ["-a", "0", "rockyou.txt"])
+
+
+class BackendDetectTests(unittest.TestCase):
+    METAL_AND_OPENCL = "Metal Info:\n  Device #01\nOpenCL Info:\n  Device #02\n"
+    CUDA_AND_OPENCL = "CUDA Info:\n  Device #01\nOpenCL Info:\n  Device #02\n"
+    OPENCL_ONLY = "OpenCL Info:\n  Platform #1\n  Device #01\n"
+
+    def test_skip_opencl_when_a_native_backend_also_exists(self):
+        self.assertTrue(recover._wants_ignore_opencl(self.METAL_AND_OPENCL))
+        self.assertTrue(recover._wants_ignore_opencl(self.CUDA_AND_OPENCL))
+
+    def test_keep_opencl_when_it_is_the_only_backend(self):
+        self.assertFalse(recover._wants_ignore_opencl(self.OPENCL_ONLY))
+
+
+class PrependRuleTests(unittest.TestCase):
+    def test_rule_prepends_in_the_right_order(self):
+        # ^t^a^c inserts c, then a, then t at the front -> "cat" + candidate
+        self.assertEqual(recover._prepend_rule("cat"), "^t^a^c")
+
+    def test_single_character(self):
+        self.assertEqual(recover._prepend_rule("x"), "^x")
+
+
+class SeenBatchTests(unittest.TestCase):
+    def test_signature_changes_when_fragment_contents_change(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        f = os.path.join(d, "frags.txt")
+        with open(f, "w") as fh:
+            fh.write("alpha\nbeta\n")
+        sig_a = recover._signature(["-a", "1", f, f])
+        with open(f, "w") as fh:
+            fh.write("gamma\n")
+        sig_b = recover._signature(["-a", "1", f, f])
+        self.assertNotEqual(sig_a, sig_b)
+
+    def test_a_run_stops_being_seen_once_fragments_change(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        with open("frags.txt", "w") as fh:
+            fh.write("alpha\n")
+        args = ["-a", "1", "frags.txt", "frags.txt"]
+        recover.log(f"[2026-01-01 00:00] RUN {recover._signature(args)}")
+        self.assertTrue(recover._args_seen(args))
+        with open("frags.txt", "w") as fh:
+            fh.write("something else\n")
+        self.assertFalse(recover._args_seen(args))
+
+
+class Sha256Tests(unittest.TestCase):
+    def test_matches_known_value(self):
+        path = tempfile.mktemp()
+        with open(path, "wb") as f:
+            f.write(b"hello")
+        self.addCleanup(os.remove, path)
+        # sha256("hello")
+        self.assertEqual(
+            recover.sha256_of(path),
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

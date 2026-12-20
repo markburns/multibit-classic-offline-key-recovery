@@ -1,0 +1,620 @@
+#!/usr/bin/env python3
+"""
+The trust-critical core of the MultiBit .key recovery helper.
+
+If you want to satisfy yourself the tool is safe, this is the file to read.
+Everything that could matter for your wallet lives here: reading the .key,
+building the hashcat command, the optional on-screen decrypt, and the one
+network fetch (the public wordlist, verified against a pinned fingerprint).
+
+Nothing in here prompts you or prints guidance - it takes inputs and returns
+results. All the wording, menus and colour are in recover_ui.py, and the files
+it writes stay in the folder you run from. The things worth checking first:
+
+    extract_hash()   turns your .key into the one hash.txt line. Reads, never
+                     writes the .key.
+    build_cmd()      the exact hashcat command a batch runs. Note
+                     --potfile-disable: hashcat never writes the cracked
+                     password to disk.
+    download_file()  the ONLY network call in the whole tool.
+    decrypt_to_wif() the optional private-key reveal: password via an env var,
+                     writes nothing.
+"""
+
+import base64
+import hashlib
+import itertools
+import json
+import os
+import re
+import shutil
+import string
+import subprocess
+import sys
+import tarfile
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+MODE = "22500"  # hashcat's number for "MultiBit Classic .key"
+RULES = HERE / "rules" / "mutations.rule"
+
+# The public rockyou list, from SecLists (the security industry's standard
+# collection). The fingerprint below is checked after download - if the file
+# doesn't match exactly, byte for byte, the tool refuses to use it.
+ROCKYOU_URL = "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Leaked-Databases/rockyou.txt.tar.gz"
+ROCKYOU_SHA256 = "6dfa76aa0e02303994fd1062d0ac983f0b69ece5474d85a5bba36362e19c1076"
+ROCKYOU_TGZ_SHA256 = "47c070a029bcdb4cbd0e02c69fed136ef46dce4048ddbadf177daa5e885b8172"
+
+DETAIL_LOG = "hashcat-details.log"
+PREFS_FILE = "recover-prefs.json"
+
+# hashcat's combinator mode (-a 1) is pathologically slow on Apple-Silicon
+# Metal - about 0.5 MH/s here, versus ~180 MH/s for a straight wordlist. So we
+# never use -a 1. "chunk + word" is instead run as the word list with a rule
+# that PREPENDS each chunk, which runs as a straight -a 0 pass and keeps the GPU
+# busy. Same guesses, ~300x faster.
+FRAG_RULE_FILE = "frags-prepend.rule"
+# the chunks exactly as the person typed them, kept for building examples;
+# frags.txt itself holds the sorted case/leet/suffix expansion, whose first
+# lines are ALL-CAPS variants - not what you want to show as an example
+FRAG_BASES_FILE = "frags-bases.txt"
+
+# hashcat's hybrid mode (-a 6, "chunk + mask") has the same problem as the
+# combinator: it only parallelizes over the chunk list, so a handful of chunks
+# starves the GPU - about 0.1 MH/s here, versus ~370 MH/s for a pure mask. So
+# when the chunk list is small we fold each chunk into its OWN pure mask,
+# '<chunk><mask>', and run them all as one -a 3 mask file. Same guesses, keeps
+# the GPU full. A big base (e.g. rockyou) already saturates, so it's left alone.
+MASK_FILE = "chunk-masks.hcmask"
+SMALL_BASE = 100_000
+
+MALWARE_PHRASE = "I accept the risks posed by malware"
+
+__all__ = [
+    "HERE", "MODE", "RULES", "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
+    "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE", "MASK_FILE",
+    "SMALL_BASE", "MALWARE_PHRASE", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
+    "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
+    "read_pinned_checksum", "platform_label", "_wants_ignore_opencl",
+    "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file",
+    "zero_swaps", "expand_fragments", "log", "load_prefs", "save_prefs", "_human",
+    "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
+    "_prepend_rule", "_sample_chunks", "write_prepend_rules", "_mask_escape",
+    "_fast_wordmask", "record_speed", "last_speed", "human_duration",
+    "_file_fingerprint", "_signature", "_args_seen", "_escape_literal",
+    "describe_shape", "_length_choices", "_mask_of", "_enumerate_side",
+    "compile_shape", "decrypt_to_wif", "build_cmd",
+]
+
+
+def read_pinned_checksum(filename="rockyou.txt", fallback=ROCKYOU_SHA256):
+    """Read a pinned fingerprint from CHECKSUMS.txt so there's one source of truth."""
+    f = HERE / "CHECKSUMS.txt"
+    if not f.exists():
+        return fallback
+    for line in f.read_text().splitlines():
+        line = line.strip()
+        if line.startswith("#") or not line:
+            continue
+        parts = line.split()
+        if len(parts) == 2 and parts[1] == filename:
+            return parts[0]
+    return fallback
+
+
+def platform_label():
+    if sys.platform == "darwin":
+        return "macOS"
+    if sys.platform.startswith("linux"):
+        return "Linux"
+    if sys.platform.startswith("win"):
+        return "Windows"
+    return "your system"
+
+
+def _wants_ignore_opencl(info_text):
+    """Given 'hashcat -I' output, True if there's a native backend (Metal/CUDA/
+    HIP) AND a duplicate OpenCL one. On Apple Silicon the OpenCL device is just a
+    slow duplicate of the Metal device, and autotuning it adds ~37s to EVERY
+    batch's startup. Skip it - but only when a native backend exists, or on an
+    OpenCL-only machine we'd be left with no device at all."""
+    native = re.search(r"^(Metal|CUDA|HIP) Info:", info_text, re.MULTILINE)
+    return bool(native) and "OpenCL Info:" in info_text
+
+
+_BACKEND_FLAGS = None
+
+
+def backend_flags(hashcat):
+    """Extra hashcat flags to speed up startup on this machine (computed once)."""
+    global _BACKEND_FLAGS
+    if _BACKEND_FLAGS is not None:
+        return _BACKEND_FLAGS
+    _BACKEND_FLAGS = []
+    try:
+        info = subprocess.run([hashcat, "-I"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, errors="replace", timeout=60).stdout
+    except Exception:
+        return _BACKEND_FLAGS
+    if _wants_ignore_opencl(info):
+        _BACKEND_FLAGS = ["--backend-ignore-opencl"]
+    return _BACKEND_FLAGS
+
+
+def extract_hash(key_path):
+    """Read a MultiBit Classic .key file and return the $multibit$ hash line."""
+    raw = Path(key_path).read_bytes()
+    b64 = b"".join(raw.split())          # drop any line breaks or spaces
+    try:
+        data = base64.b64decode(b64[:64])
+    except Exception:
+        data = b""
+    if data[:8] != b"Salted__":
+        return None
+    salt = data[8:16].hex()               # 8-byte salt
+    ciphertext = data[16:48].hex()        # first 32 bytes of ciphertext
+    return f"$multibit$1*{salt}*{ciphertext}"
+
+
+def sha256_of(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _safe_extract(tar, member):
+    """Extract one named member to the current directory, using the hardened
+    'data' filter on Pythons that support it (3.12+), which rejects absolute
+    paths, path traversal and symlinks. Belt-and-suspenders: we already verify
+    the archive's own fingerprint before opening it."""
+    try:
+        tar.extract(member, filter="data")
+    except TypeError:
+        tar.extract(member)
+
+
+def download_file(url, dest):
+    """The ONE network fetch in this whole tool: download `url` to `dest`. Used
+    only to get the public rockyou wordlist, which is then checked against a
+    pinned SHA-256 before anything reads it."""
+    urllib.request.urlretrieve(url, dest)
+    return dest
+
+
+def zero_swaps(word):
+    positions = [i for i, c in enumerate(word) if c in "oO"]
+    out = set()
+    for bits in range(2 ** len(positions)):
+        chars = list(word)
+        for j, p in enumerate(positions):
+            if bits >> j & 1:
+                chars[p] = "0"
+        out.add("".join(chars))
+    return out
+
+
+def expand_fragments(bases, suffixes):
+    out = set()
+    for base in bases:
+        for form in {base, base.capitalize(), base.upper(), base.lower()}:
+            for swapped in zero_swaps(form):
+                for suffix in suffixes:
+                    out.add(swapped + suffix)
+    return sorted(out)
+
+
+def log(line):
+    with open("runlog.txt", "a") as f:
+        f.write(line + "\n")
+
+
+def load_prefs():
+    try:
+        return json.loads(Path(PREFS_FILE).read_text())
+    except Exception:
+        return {}
+
+
+def save_prefs(prefs):
+    try:
+        Path(PREFS_FILE).write_text(json.dumps(prefs, indent=2) + "\n")
+    except Exception:
+        pass
+
+
+def _human(n):
+    """Compact number for humans: 66453504 -> '66.5M'."""
+    n = float(n)
+    for unit in ("", "K", "M", "B", "T"):
+        if n < 1000:
+            return f"{int(n)}{unit}" if unit == "" else f"{n:.1f}{unit}"
+        n /= 1000
+    return f"{n:.1f}P"
+
+
+def _eta(seconds):
+    s = int(seconds)
+    if s < 60:
+        return f"~{s}s left"
+    if s < 3600:
+        return f"~{s // 60}m left"
+    if s < 2 * 86400:
+        return f"~{s // 3600}h left"
+    return f"~{s // 86400}d left"
+
+
+def _progress_line(obj):
+    """Turn one hashcat JSON status block into a short, calm line."""
+    done, total = (obj.get("progress") or [0, 0])[:2]
+    pct = min(100.0, 100.0 * done / total) if total else 0.0
+    speed = sum(d.get("speed", 0) for d in obj.get("devices", []))
+    parts = [f"  working {pct:5.1f}%",
+             f"{_human(done)} / {_human(total)} guesses"]
+    # For tiny batches the "speed" is startup overhead, not real throughput -
+    # showing it just misleads. Only report a rate once the batch is big enough.
+    if total >= 5_000_000:
+        parts.append(f"{_human(speed)} passwords/sec")
+        if speed > 0 and done <= total:
+            parts.append(_eta((total - done) / speed))
+    return "   |   ".join(parts)
+
+
+CHARSET_SIZES = {"l": 26, "u": 26, "d": 10, "s": 33, "a": 95, "b": 256}
+
+
+def mask_keyspace(mask):
+    """How many strings a hashcat mask matches. '?d?d' -> 100, 'ab?d' -> 10."""
+    total = 1
+    i = 0
+    while i < len(mask):
+        if mask[i] == "?" and i + 1 < len(mask):
+            total *= CHARSET_SIZES.get(mask[i + 1], 1)
+            i += 2
+        else:
+            i += 1          # a literal character is fixed, multiplies by 1
+    return total
+
+
+def count_lines(path):
+    if not path or not Path(path).exists():
+        return 0
+    with open(path, "rb") as f:
+        return sum(1 for _ in f)
+
+
+def rule_count(path):
+    if not Path(path).exists():
+        return 1
+    n = sum(1 for line in Path(path).read_text().splitlines()
+            if line.strip() and not line.strip().startswith("#"))
+    return max(n, 1)
+
+
+def _prepend_rule(word):
+    """A hashcat rule that prepends `word` to each candidate (insert each
+    character at the front, last first, so the order comes out right)."""
+    return "".join("^" + c for c in reversed(word))
+
+
+def _sample_chunks(frags, n=3):
+    """The person's own chunks (up to n) to build example passwords from, so
+    the examples look like their password. Prefer the chunks exactly as they
+    typed them (frags-bases.txt); fall back to the expanded frags.txt. Read
+    live - never hardcoded - and padded with placeholders if there aren't
+    enough."""
+    placeholders = ["yourword", "mychunk", "abc", "xyz"]
+    src = FRAG_BASES_FILE if Path(FRAG_BASES_FILE).is_file() else frags
+    chunks = []
+    if src and Path(src).is_file():
+        chunks = [w for w in Path(src).read_text().splitlines() if w][:n]
+    if not chunks:
+        return placeholders[:n]
+    return [chunks[i % len(chunks)] for i in range(n)]
+
+
+def write_prepend_rules(words_path, out_path=FRAG_RULE_FILE):
+    """Turn a list of chunks into a rule file that prepends each one."""
+    rules = [_prepend_rule(w) for w in Path(words_path).read_text().splitlines() if w]
+    Path(out_path).write_text("\n".join(rules) + "\n")
+    return len(rules)
+
+
+def _mask_escape(text):
+    """Make literal text safe inside a hashcat mask: '?' -> '??', and escape
+    backslash and comma (comma separates custom charsets in a mask file)."""
+    return text.replace("\\", "\\\\").replace("?", "??").replace(",", "\\,")
+
+
+def _fast_wordmask(args):
+    """Rewrite a slow '-a 6 <small list> <mask>' to a fast '-a 3' mask file.
+    Any leading custom-charset flags (e.g. -1 ?l?u) are preserved. Anything
+    else is returned unchanged."""
+    if "-a" not in args:
+        return args
+    i = args.index("-a")
+    rest = args[i + 2:]
+    if args[i + 1] != "6" or len(rest) != 2:
+        return args
+    wordlist, mask = rest
+    if not Path(wordlist).is_file() or count_lines(wordlist) > SMALL_BASE:
+        return args
+    words = [w for w in Path(wordlist).read_text().splitlines() if w]
+    Path(MASK_FILE).write_text("\n".join(_mask_escape(w) + mask for w in words) + "\n")
+    return args[:i] + ["-a", "3", MASK_FILE]
+
+
+# The real guesses-per-second this machine reached on the LAST batch we ran,
+# read from hashcat's live status. We estimate the next batch from this, not
+# from hashcat's synthetic benchmark: the benchmark runs flat out on an ideal
+# workload and can be a hundred times faster than a real list- or chunk-based
+# batch, so estimating from it promised seconds for batches that took minutes.
+_LAST_SPEED = None
+
+
+def record_speed(hs):
+    """Remember the fastest real speed we've seen, for the next estimate."""
+    global _LAST_SPEED
+    if hs and (_LAST_SPEED is None or hs > _LAST_SPEED):
+        _LAST_SPEED = hs
+
+
+def last_speed():
+    return _LAST_SPEED
+
+
+def human_duration(seconds):
+    if seconds < 1:
+        return "under a second"
+    if seconds < 90:
+        return f"about {round(seconds)} seconds"
+    if seconds < 90 * 60:
+        return f"about {round(seconds / 60)} minutes"
+    if seconds < 36 * 3600:
+        return f"about {round(seconds / 3600)} hours"
+    if seconds < 60 * 86400:
+        return f"about {round(seconds / 86400)} days"
+    if seconds < 24 * 2_592_000:
+        return f"about {round(seconds / 2_592_000)} months"
+    return "many years (probably not worth it on this computer)"
+
+
+def _file_fingerprint(path):
+    """A short hash of a file's CONTENTS, so a batch counts as 'already run'
+    only when the actual guesses match - not just the file name. Change the
+    fragments in frags.txt and this changes, even though the path is the same."""
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+    except OSError:
+        return None
+    return h.hexdigest()[:12]
+
+
+def _signature(args):
+    """Identify a batch by its flags AND the contents of any list it reads."""
+    out = []
+    for a in args:
+        fp = _file_fingerprint(a) if Path(a).is_file() else None
+        out.append(f"{a}#{fp}" if fp else a)
+    return " ".join(out)
+
+
+def _args_seen(args):
+    """True if a batch with these flags and these exact list contents was run
+    before (recorded in runlog.txt). Different fragments -> not seen."""
+    p = Path("runlog.txt")
+    if not p.exists():
+        return False
+    sig = _signature(args)
+    marker = " RUN "
+    for line in p.read_text().splitlines():
+        i = line.find(marker)
+        if i != -1 and line[i + len(marker):].strip() == sig:
+            return True
+    return False
+
+
+# ----------------------------------------------------------------------------
+# describing a password's shape, and compiling it to a hashcat attack
+#
+# A "shape" is the password read left to right as a list of segments. Each
+# segment is one of:
+#     ("word",)                 a word/chunk you remember (comes from a list)
+#     ("lit", "2013")           exact text you're sure of
+#     ("set", cls, nmin, nmax)  nmin..nmax characters of one kind
+# where cls is one of d (digits) l (lowercase) u (uppercase) L (letters, either
+# case) s (symbols) a (any character).
+#
+# Naming the kind of each part is what keeps the search small: "3 digits" tests
+# 1,000 guesses where "3 of anything" tests 857,375. compile_shape turns a shape
+# into the cheapest hashcat attack(s) that cover exactly it and nothing extra.
+# ----------------------------------------------------------------------------
+
+SET_TOKEN = {"d": "?d", "l": "?l", "u": "?u", "s": "?s", "a": "?a", "L": "?1"}
+SET_SIZE = {"d": 10, "l": 26, "u": 26, "s": 33, "a": 95, "L": 52}
+SET_NAME = {"d": "digits", "l": "lowercase letters", "u": "uppercase letters",
+            "L": "letters", "s": "symbols", "a": "any characters"}
+# representative characters, one per class, for building example passwords
+SAMPLE_TAIL = {"d": "1984072", "l": "abcdefg", "u": "ABCDEFG",
+               "L": "aBcDeFg", "s": "!@#$%&?", "a": "x7#aQ2!"}
+_SYMBOLS = " !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+SET_CHARS = {
+    "d": string.digits,
+    "l": string.ascii_lowercase,
+    "u": string.ascii_uppercase,
+    "L": string.ascii_lowercase + string.ascii_uppercase,
+    "s": _SYMBOLS,
+    "a": string.ascii_lowercase + string.ascii_uppercase + string.digits + _SYMBOLS,
+}
+
+AFFIX_CAP = 20_000        # most baked-in prefixes/suffixes we'll enumerate
+LINE_CAP = 2_000_000      # most lines we'll write into a generated wordlist
+
+
+def _escape_literal(text):
+    return text.replace("?", "??")       # '?' is special in a hashcat mask
+
+
+def describe_shape(segments):
+    parts = []
+    for seg in segments:
+        if seg[0] == "word":
+            parts.append("a word you remember")
+        elif seg[0] == "lit":
+            parts.append(f"'{seg[1]}'")
+        else:
+            _, cls, nmin, nmax = seg
+            rng = f"{nmin}" if nmin == nmax else f"{nmin}-{nmax}"
+            parts.append(f"{rng} {SET_NAME[cls]}")
+    return " then ".join(parts)
+
+
+def _length_choices(segments):
+    """Every combination of lengths for the variable-length segments."""
+    idxs, ranges = [], []
+    for i, seg in enumerate(segments):
+        if seg[0] == "set":
+            idxs.append(i)
+            ranges.append(range(seg[2], seg[3] + 1))
+    for combo in itertools.product(*ranges):
+        yield dict(zip(idxs, combo))
+
+
+def _mask_of(indexed_segments, lengths):
+    """Build one mask string and its keyspace from literal/set segments."""
+    out, size = [], 1
+    for i, seg in indexed_segments:
+        if seg[0] == "lit":
+            out.append(_escape_literal(seg[1]))
+        else:
+            n = lengths[i]
+            out.append(SET_TOKEN[seg[1]] * n)
+            size *= SET_SIZE[seg[1]] ** n
+    return "".join(out), size
+
+
+def _enumerate_side(indexed_segments, lengths):
+    """Every concrete string a run of literal/set segments can be."""
+    pools = []
+    for i, seg in indexed_segments:
+        if seg[0] == "lit":
+            pools.append([seg[1]])
+        else:
+            pools.append(["".join(c) for c in
+                          itertools.product(SET_CHARS[seg[1]], repeat=lengths[i])])
+    return ["".join(combo) for combo in itertools.product(*pools)]
+
+
+def compile_shape(segments, wordfile, n_words):
+    """Turn a shape into hashcat attack plans, or explain why it can't.
+
+    Returns (plans, None) on success, or (None, reason) when the shape can't be
+    searched efficiently. Each plan is a dict with a 'count' (how many guesses),
+    a 'desc', and either ready 'args' or a 'bake' instruction for a word that
+    has variable parts on both sides.
+    """
+    word_at = [i for i, s in enumerate(segments) if s[0] == "word"]
+    if len(word_at) > 2:
+        return None, ("That's more than two remembered words. Keep it to at most "
+                      "two, side by side, and I can search it in one go.")
+    if len(word_at) == 2 and (word_at != [0, 1] or len(segments) != 2):
+        return None, ("Two remembered words only works when the whole password is "
+                      "just those two words joined together.")
+
+    charset = ["-1", "?l?u"] if any(s[0] == "set" and s[1] == "L"
+                                    for s in segments) else []
+    plans = []
+    for lengths in _length_choices(segments):
+        desc = describe_shape(segments)
+        indexed = list(enumerate(segments))
+
+        if not word_at:
+            mask, size = _mask_of(indexed, lengths)
+            plans.append({"args": charset + ["-a", "3", mask],
+                          "count": size, "desc": desc})
+            continue
+
+        if len(word_at) == 2:
+            plans.append({"combo": wordfile,
+                          "count": n_words * n_words, "desc": desc})
+            break
+
+        wi = word_at[0]
+        before = [(i, s) for i, s in indexed if i < wi]
+        after = [(i, s) for i, s in indexed if i > wi]
+        bmask, bsize = _mask_of(before, lengths)
+        amask, asize = _mask_of(after, lengths)
+
+        if not before and not after:
+            plans.append({"args": ["-a", "0", wordfile],
+                          "count": n_words, "desc": desc})
+        elif not before:
+            plans.append({"args": charset + ["-a", "6", wordfile, amask],
+                          "count": n_words * asize, "desc": desc})
+        elif not after:
+            plans.append({"args": charset + ["-a", "7", bmask, wordfile],
+                          "count": n_words * bsize, "desc": desc})
+        else:
+            small, small_mask = ("suffix", after) if asize <= bsize else ("prefix", before)
+            affix_size = min(asize, bsize)
+            if affix_size > AFFIX_CAP or n_words * affix_size > LINE_CAP:
+                full = n_words * asize * bsize
+                return None, (
+                    "Your word has variable parts on BOTH sides, and both are "
+                    f"large - about {_human(full)} guesses in total. That's the "
+                    "expensive shape. Pin one side down (an exact value, or fewer "
+                    "characters / a narrower kind) and I can run it. Or search one "
+                    "side at a time.")
+            affixes = _enumerate_side(small_mask, lengths)
+            plans.append({
+                "bake": {"where": small, "affixes": affixes},
+                "othermask": (bmask if small == "suffix" else amask),
+                "mode": ("7" if small == "suffix" else "6"),
+                "charset": charset,
+                "count": n_words * asize * bsize, "desc": desc})
+    return plans, None
+
+
+def decrypt_to_wif(key_path, pw):
+    """Decrypt the .key to its private-key text, on screen only. Return text or None.
+
+    openssl (if present) does the AES step. The password is passed through an
+    environment variable, not the command line, and nothing is written to disk.
+    """
+    if not shutil.which("openssl"):
+        return None
+    try:
+        raw = Path(key_path).read_bytes()
+        blob = base64.b64decode(b"".join(raw.split()))
+    except Exception:
+        return None
+    env = dict(os.environ, MB_PASS=pw)
+    try:
+        out = subprocess.run(
+            ["openssl", "enc", "-d", "-aes-256-cbc", "-md", "md5", "-pass", "env:MB_PASS"],
+            input=blob, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        return None
+    text = out.stdout.decode("utf-8", "replace")
+    return text if text.strip() else None
+
+
+def build_cmd(hashcat, args):
+    """The exact hashcat command one batch runs.
+
+    --potfile-disable means hashcat never writes the cracked password to its pot
+    file (or anywhere on disk); recover_ui reads the password from hashcat's
+    output and keeps it in memory only. --status-json gives the live progress
+    line. backend_flags() may add a machine-specific speed-up (see above).
+    """
+    return [hashcat, "-m", MODE, "hash.txt", *args, "--potfile-disable",
+            *backend_flags(hashcat),
+            "--status", "--status-json", "--status-timer", "1"]

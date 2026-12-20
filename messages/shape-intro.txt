@@ -1,0 +1,5 @@
+Lay it out left to right. For each part, say what KIND it is - digits,
+letters, a word you remember, exact text. The more exactly you name each
+part, the smaller and faster the search, and the less it repeats work.
+
+Example: PIN then a word then a symbol  ->  '4 digits', 'a word', '1 symbol'.

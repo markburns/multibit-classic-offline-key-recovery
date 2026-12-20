@@ -1,0 +1,6 @@
+If you remember any PART of the password - a word, a name, a pet,
+a number - type them one per line. I'll try them in combination with
+the password list and with common endings.
+
+Press Enter on an empty line when you're done. Or just press Enter now
+to skip this and rely on the password list alone.

@@ -1,0 +1,7 @@
+Nothing matched yet. That's normal - it often takes a few tries.
+Ideas for next time:
+  - Add more fragments (run me again and type them in step 3).
+  - Edit frags.txt by hand and add exact spellings you recall.
+  - Your attempts are recorded in runlog.txt so you don't repeat them.
+
+See the README for more guess shapes you can run by hand.

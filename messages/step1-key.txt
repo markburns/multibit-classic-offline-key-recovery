@@ -1,0 +1,3 @@
+Point me at your MultiBit Classic .key file. It's usually inside your
+backup at:  ...-data/key-backup/yourwallet-*.key
+Work on a COPY. I only read it - I never change or send it.

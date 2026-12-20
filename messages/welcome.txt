@@ -1,0 +1,3 @@
+This helps you recover the password to YOUR OWN MultiBit Classic
+wallet. It shows every command before running it and asks first.
+Nothing is sent anywhere.

@@ -22,8 +22,10 @@ Short answer: yes, and you don't have to take that on faith.
   analytics, no "phone home".
 - **It shows every command before running it** and asks you first. No surprises.
 - **It only writes files inside the folder you run it from.**
-- **It's one short Python file** using only Python's standard library — nothing
-  to `pip install`, nothing hidden in dependencies. You can read the whole thing.
+- **It's one Python file, standard library only** — nothing to `pip install`,
+  nothing hidden in dependencies. Most of it is the on-screen guidance; the part
+  that actually touches your wallet is small and quick to read (see
+  [Trust](#how-to-trust-this)).
 
 > Only ever do this for a wallet **you own**. Keep your computer offline and work
 > on a **copy** of your `.key` file.
@@ -126,6 +128,35 @@ No Android phone? Two fallbacks, both keeping the key offline:
 A QR holds one small transaction fine. A sweep from an address with many tiny
 payments makes a larger transaction that may not fit one QR — use the USB file
 then, which has no size limit and is still not secret.
+
+---
+
+## Finding the password on a separate machine
+
+The heavy part — the guessing — can run on a different computer from the one
+that holds your wallet. That keeps your `.key` and your private key on a machine
+you trust, while a faster or spare machine does the grinding.
+
+This works because `hash.txt` carries **no key and no password**. It's only the
+salt and a scrambled chunk of the wallet — exactly what hashcat needs to test
+guesses, and nothing more.
+
+1. **On your own machine,** run the helper up to Step 1 to create `hash.txt`
+   (and Step 3, if you like, for `frags.txt`). Your `.key` never leaves here.
+2. **Copy `hash.txt`** across to the search machine — plus `frags.txt` and
+   `rockyou.txt` if you made them. Do **not** copy your `.key`.
+3. **Search there.** Run the helper on that machine; it sees the existing
+   `hash.txt` and reuses it, so it never asks for a `.key`. Or run hashcat
+   directly (see [Running hashcat by hand](#running-hashcat-by-hand)).
+4. **Bring the password back on paper** to your own machine, where the `.key`
+   lives, and do the sweep there.
+
+One caveat worth being clear about: `hash.txt` is **not** safe to make public.
+Anyone who cracks it learns your password, and your password plus a copy of your
+`.key` is your coins. So treat the hash as sensitive, keep it off shared or
+untrusted machines, and don't post it anywhere. The gain from splitting the work
+is that no single machine ever holds **both** your wallet file and the recovered
+password.
 
 ---
 
@@ -486,7 +517,18 @@ Mask symbols: `?d` a digit, `?l` lowercase, `?u` uppercase, `?s` a symbol,
 
 ## How to trust this
 
-- **Read the code.** `recover.py` is one file, under 400 lines, plain Python.
+- **Read the code.** `recover.py` is a single plain-Python file (about 1,400
+  lines, most of it the step-by-step prompts). The security-critical core is
+  small, and worth reading first:
+  - `extract_hash()` — turns your `.key` into the one `hash.txt` line. It only
+    reads the file, never writes to it.
+  - `run_attack()` — builds and runs the hashcat command. Note `--potfile-disable`,
+    and that the password is read from hashcat's output and kept in memory only,
+    never logged or written to disk.
+  - `decrypt_to_wif()` — the optional on-screen private-key reveal. It passes
+    the password to `openssl` through an environment variable and writes nothing.
+
+  Everything else is wording, menus, and the optional shape/ladder search.
 - **No dependencies.** Standard library only. Nothing is installed or downloaded
   except the one wordlist you approve.
 - **The rockyou download is verified.** The tool fetches it from

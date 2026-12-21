@@ -68,7 +68,9 @@ The launcher finds Python 3 for you. If Python isn't installed yet, it prints th
 one command to get it — install it, then start the launcher again. (Prefer to do
 it by hand? `python3 recover.py` does exactly the same thing.)
 
-That's it. It takes over from there.
+That's it. It takes over from there. If the first pass doesn't find it, you drop
+into a [workshop](#if-it-doesnt-yet-the-workshop) to explore further — and you can
+return to it any time with `python3 recover.py --workshop`.
 
 ---
 
@@ -179,7 +181,8 @@ It walks through four steps and explains each one as it goes:
    already have.
 3. **Asks what you remember** — type any chunks of the password (a word, a pet's
    name, a number). It automatically makes variations: capital letters, `o→0`
-   swaps, and common endings like `!`, `123`, a year.
+   swaps, and the endings real passwords use most (measured from your word
+   list, not a fixed guess). You can add your own.
 4. **Tries to recover it** as batches of password guesses, from most to least
    likely. When you've given it chunks to work with, it starts with the batches
    that use them — the whole point of step 3 — and keeps the plain whole-list
@@ -312,9 +315,13 @@ to skip this and rely on the password list alone.
   fragment #1 (or Enter to finish): monkey
   fragment #2 (or Enter to finish):
 
-  I'll also try each fragment with common endings: '!', '!@', '1', '123', '_'
-  Any specific ending to add (like a year '2013')? (Enter to skip):
-  Built frags.txt with 36 variations (case, o-to-0, endings).
+  Reading the endings real passwords use most, from your word list...
+  I'll try each fragment with these common endings (and the % of words
+  in your list that end that way - evidence, not a hunch):
+    1 (5.0%)   123 (1.3%)   2 (1.3%)   12 (0.9%)   3 (0.9%)
+  Add your own endings too - a year like 2013, or something like !@
+  (comma separated, or Enter to keep just those):
+  Built frags.txt with 42 variations (case, o-to-0, endings).
 
 ================================================================
 Step 4 of 4:  try to recover the password
@@ -485,22 +492,43 @@ good**. When unsure, lean low and be ready to bump.
 
 Treat the password as compromised from here on — it's been typed into tools.
 
-## If it doesn't (yet)
+## If it doesn't (yet): the workshop
 
-That's normal — it often takes a few rounds.
+That's normal — it often takes a few rounds. When the automatic batches miss, the
+tool says so plainly (*we didn't guess how your password is built — over to you*)
+and opens a **workshop**: a small console where you compose your own attempts.
 
-- When a run comes up empty it asks if you want to **keep going**. Say yes and it
-  shows you how to drive hashcat yourself and writes a starter kit
-  (`my-attacks.sh` / `my-attacks.bat`) built from your own files.
+```
+=== Password workshop ===
+So far: 2.1 billion guesses across 7 runs, none matched.
+
+This attempt:   your chunks  +  4 digits
+  ≈ 360.0K guesses  ·  est. under a second
+
+pieces:  c chunks   w word list   d digits   s symbols   - nothing
+e.g.  left d   right c   then  run    (swap · suggest · history · kit · help · quit)
+>
+```
+
+- You build one attempt from two pieces (your chunks, the word list, some digits,
+  some symbols, or nothing), set either side, and `run` it. It shows the size and
+  time first, and the **running total of everything tried** stays on top.
+- It **skips any attempt you've already run**, so the total only climbs and you
+  never repeat work. Stop whenever and come back with `python3 recover.py
+  --workshop` — it remembers everything.
+- `suggest` shows the most common endings measured from *your* word list, so you
+  explore with evidence instead of guesses. `kit` writes editable hashcat scripts
+  (`my-attacks.sh` / `my-attacks.bat`); `history` lists what you've run.
+
+Other things that help, any time:
+
 - Run the wizard again and add more fragments in step 3. More things you actually
   remember is the biggest lever you have — bigger than any wordlist.
 - Open `frags.txt` in a text editor and add exact spellings you recall.
 - Try other password lists: see [Choosing a wordlist](#choosing-a-wordlist).
-- Run any hashcat attack while keeping the log:
+- For full control, run any hashcat attack while still keeping the log:
   `python3 recover.py --run -- <args>`, explained in
   [Running hashcat by hand](#running-hashcat-by-hand).
-- Every batch of guesses is recorded in `runlog.txt`, so you can see what you've
-  already tried and never repeat it.
 
 ---
 
@@ -516,7 +544,8 @@ Everything stays in the folder you run it from:
 | `hashcat-details.log` | hashcat's full technical output, if you want to dig in (never the password) |
 | `shape-baked.txt` | a temporary word list, only when a shape has a word in the middle |
 | `rockyou.txt` | the password list (if you downloaded it) |
-| `my-attacks.sh` / `my-attacks.bat` | editable example hashcat commands, written if you choose "keep going" |
+| `my-attacks.sh` / `my-attacks.bat` | editable example hashcat commands, written by the workshop's `kit` command |
+| `workshop.rule` | a temporary hashcat rule file the workshop writes for a chunk+word attempt |
 
 The recovered password is **never** written to a file — it's shown on screen
 only. These working files are listed in `.gitignore` so you never accidentally
@@ -607,8 +636,8 @@ Metal backend runs it painfully slowly — we measured well under 1 M/s against
 ~300 M/s for masks. For "chunk + list word", use `-r frags-prepend.rule` as
 above instead.
 
-`my-attacks.sh` / `my-attacks.bat` (written when you pick "keep going" at the end
-of a run) hold editable copies of these commands, already pointed at your files.
+`my-attacks.sh` / `my-attacks.bat` (written by the workshop's `kit` command)
+hold editable copies of these commands, already pointed at your files.
 See `examples/patterns.txt` for more mask shapes.
 
 ---

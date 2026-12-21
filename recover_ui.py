@@ -346,6 +346,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None):
 
     _show_progress("  setting up on your graphics card (a few seconds)...")
     password = None
+    searched = 0
     detail = open(DETAIL_LOG, "a")
     detail.write(f"\n===== {stamp}  hashcat {' '.join(args)} =====\n")
     proc = subprocess.Popen(
@@ -369,6 +370,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None):
                         detail.write(piece + "\n")
                         continue
                     done = (obj.get("progress") or [0])[0]
+                    searched = done
                     if done >= 5_000_000:      # ignore tiny batches: their rate is
                         record_speed(sum(d.get("speed", 0)    # fixed overhead, not
                                          for d in obj.get("devices", [])))  # throughput
@@ -393,13 +395,14 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None):
     if sys.stdout.isatty():
         print()          # finish the in-place progress line
 
+    tried = searched or (count or 0)
     if password:
         say(paint("  ✓ CRACKED", BOLD, GREEN))
-        log("    CRACKED (password shown on screen, not saved to disk)")
+        log(f"    CRACKED (password shown on screen, not saved to disk) tried={tried}")
         return password
     if proc.returncode == 1:
         say(paint("  no match - next", DIM))
-        log("    no match")
+        log(f"    no match tried={tried}")
     else:
         say(paint(f"  hashcat stopped (code {proc.returncode}). See {DETAIL_LOG}.", YELLOW))
         log(f"    stopped, code {proc.returncode}")

@@ -86,6 +86,7 @@ __all__ = [
     "_file_fingerprint", "_signature", "_args_seen", "_escape_literal",
     "describe_shape", "_length_choices", "_mask_of", "_enumerate_side",
     "compile_shape", "decrypt_to_wif", "build_cmd", "clean_path",
+    "_append_rule", "affix_stats", "cumulative_tried",
 ]
 
 
@@ -322,6 +323,39 @@ def _prepend_rule(word):
     """A hashcat rule that prepends `word` to each candidate (insert each
     character at the front, last first, so the order comes out right)."""
     return "".join("^" + c for c in reversed(word))
+
+
+def _append_rule(word):
+    """A hashcat rule that appends `word` to each candidate."""
+    return "".join("$" + c for c in word)
+
+
+def affix_stats(path, side="suffix", top_n=12, limit=2_000_000):
+    """The most common affixes in a wordlist, as evidence for the workshop's
+    suggested pools. An affix is the run of non-letters at the end (suffix) or
+    start (prefix) of a line - e.g. "love123" -> "123". Returns
+    [(token, count, percent_of_lines_scanned)], most common first. Scans at most
+    `limit` lines so a 14M-line list stays quick."""
+    pattern = re.compile(r"[^a-zA-Z]+$" if side == "suffix" else r"^[^a-zA-Z]+")
+    counts = {}
+    scanned = 0
+    with open(path, encoding="utf-8", errors="ignore") as f:
+        for line in f:
+            if scanned >= limit:
+                break
+            scanned += 1
+            match = pattern.search(line.rstrip("\n"))
+            if match:
+                tok = match.group()
+                counts[tok] = counts.get(tok, 0) + 1
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:top_n]
+    return [(tok, c, 100.0 * c / max(scanned, 1)) for tok, c in ranked]
+
+
+def cumulative_tried(log_text):
+    """How many candidates every completed run has searched, totalled from the
+    `tried=<n>` markers in runlog.txt. Old lines without one count as zero."""
+    return sum(int(n) for n in re.findall(r"tried=(\d+)", log_text))
 
 
 def _sample_chunks(frags, n=3):

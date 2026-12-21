@@ -327,6 +327,54 @@ class Sha256Tests(unittest.TestCase):
         )
 
 
+class AppendRuleTests(unittest.TestCase):
+    def test_appends_each_character_in_order(self):
+        self.assertEqual(recover._append_rule("12"), "$1$2")
+
+    def test_prepend_and_append_are_mirror_images(self):
+        self.assertEqual(recover._prepend_rule("ab"), "^b^a")
+        self.assertEqual(recover._append_rule("ab"), "$a$b")
+
+
+class AffixStatsTests(unittest.TestCase):
+    def _list(self, words):
+        import tempfile
+        p = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8")
+        p.write("\n".join(words) + "\n")
+        p.close()
+        self.addCleanup(os.unlink, p.name)
+        return p.name
+
+    def test_ranks_trailing_non_letter_runs_by_frequency(self):
+        words = ["love1", "love1", "love1", "cat12", "cat12", "dog!"]
+        got = recover.affix_stats(self._list(words), side="suffix", top_n=3)
+        tokens = [t for t, _c, _p in got]
+        self.assertEqual(tokens[:2], ["1", "12"])        # 3 then 2 occurrences
+        self.assertIn("!", tokens)
+
+    def test_reports_a_percentage_of_lines_scanned(self):
+        words = ["a1", "a1", "bb", "cc"]                  # 2 of 4 end in a digit run
+        got = dict((t, p) for t, _c, p in
+                   recover.affix_stats(self._list(words), side="suffix", top_n=5))
+        self.assertAlmostEqual(got["1"], 50.0, places=1)
+
+    def test_prefix_side_reads_leading_runs(self):
+        words = ["1cat", "1dog", "catx"]
+        got = recover.affix_stats(self._list(words), side="prefix", top_n=2)
+        self.assertEqual(got[0][0], "1")
+
+
+class CumulativeTriedTests(unittest.TestCase):
+    def test_sums_every_tried_count_in_the_log(self):
+        log = ("[t] RUN -a 0 rockyou.txt\n    no match tried=14000000\n"
+               "[t] RUN -a 6 frags.txt ?d\n    no match tried=360000\n")
+        self.assertEqual(recover.cumulative_tried(log), 14_360_000)
+
+    def test_ignores_old_lines_without_a_count(self):
+        log = "[t] RUN -a 0 rockyou.txt\n    no match\n"
+        self.assertEqual(recover.cumulative_tried(log), 0)
+
+
 class CleanPathTests(unittest.TestCase):
     def test_plain_path_is_unchanged(self):
         self.assertEqual(recover.clean_path("/a/b/wallet.key"), "/a/b/wallet.key")

@@ -496,40 +496,38 @@ Treat the password as compromised from here on — it's been typed into tools.
 
 That's normal — it often takes a few rounds. When the automatic batches miss, the
 tool says so plainly (*we didn't guess how your password is built — over to you*)
-and opens a **workshop**: a small console where you compose your own attempts.
+and opens a **workshop**: a small console where you build your own attempts.
 
 ```
 === Password workshop ===
 So far: 2.1 billion guesses across 7 runs, none matched.
 
-What should we try next? Type a number and press Enter.
+What would you like to do? Type a number and press Enter.
 
-   1  your chunks, then a year or PIN (4 digits)     ~20.0K guesses, seconds
-   2  your chunks, then 1 or 2 symbols               ~2.2K guesses, seconds
-   3  your chunks, then a word from the list         ~28.7M guesses, seconds
-   4  a word from the list, then a year (4 digits)   ~143.4B guesses, a few min
-
-   9  build my own pattern, part by part (any length)
-  10  show the common endings in my word list
-  11  see what I've already tried
-  12  write hashcat scripts to run myself (advanced)
+   1  build an attempt and run it
+   2  see or edit my chunks
+   3  show the common endings in my word list
+   4  see what I've already tried
+   5  write hashcat scripts to run myself (advanced)
    0  I'm done for now
 
   number:
 ```
 
-- You pick a ready-made attempt by **number** — nothing to memorise. Each one is
-  spelled out in plain English and sized before it runs, and the **running total
-  of everything tried** stays on top.
-- Option 9, **build my own pattern**, walks you through it part by part, so an
-  attempt can be any length: e.g. *2 digits, then a word, then a symbol*. You name
-  what kind each part is, and it searches exactly that.
-- It **skips anything you've already run**, so the total only climbs and you never
-  repeat work. Stop whenever and come back with `python3 recover.py --workshop` —
-  it remembers everything.
-- Option 10 shows the most common endings measured from *your* word list (explore
-  with evidence, not guesses); 12 writes editable hashcat scripts
-  (`my-attacks.sh` / `my-attacks.bat`); 11 lists what you've run.
+- Option 1, **build an attempt**, walks you through it part by part, so an attempt
+  can be any length. For each part you pick what KIND it is — one of your chunks, a
+  word from the list, some digits, some symbols, or exact text you type — and it
+  builds and runs *exactly* that, sized in plain English first. No pattern is
+  baked in; you compose whatever shape you suspect.
+- Option 2, **see or edit my chunks**, lists the bits you remember. Type a new one
+  to add it, or its number with a minus (like `-2`) to remove it. Every attempt
+  that uses your chunks picks up the change straight away.
+- It **skips anything you've already run**, so the running total only climbs and
+  you never repeat work. Stop whenever and come back with
+  `python3 recover.py --workshop` — it remembers everything.
+- Option 3 shows the most common endings measured from *your* word list (explore
+  with evidence, not guesses); 5 writes editable hashcat scripts
+  (`my-attacks.sh` / `my-attacks.bat`); 4 lists what you've run.
 
 Other things that help, any time:
 

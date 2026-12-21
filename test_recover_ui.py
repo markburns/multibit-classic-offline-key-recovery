@@ -66,26 +66,14 @@ class ColorDefaultTests(unittest.TestCase):
         self.assertTrue(recover_ui._color_default())
 
 
-class WorkshopPartTests(unittest.TestCase):
-    def test_digits_spec_becomes_a_digit_mask(self):
-        p = recover_ui.part_for(("digits", 4), None, None)
-        self.assertEqual(p[0], "mask")
-        self.assertEqual(p[1], "?d?d?d?d")
-
-    def test_symbols_spec_becomes_a_symbol_mask(self):
-        p = recover_ui.part_for(("symbols", 2), None, None)
-        self.assertEqual(p[1], "?s?s")
-
-    def test_none_spec_is_the_empty_part(self):
-        self.assertEqual(recover_ui.part_for(("none",), None, None), recover_ui.NO_PART)
-
-    def test_chunks_spec_reads_the_frags_file(self):
-        with tempfile.TemporaryDirectory() as d:
-            f = Path(d) / "frags.txt"
-            f.write_text("a\nb\nc\n")
-            p = recover_ui.part_for(("chunks",), str(f), None)
-            self.assertEqual(p[0], "list")
-            self.assertEqual(p[2], 3)
+class DescribeBuiltTests(unittest.TestCase):
+    def test_describes_parts_left_to_right(self):
+        self.assertEqual(
+            recover_ui._describe_built([("chunks",), ("set", "d", 4, 4)]),
+            "your chunk, then 4 digits")
+        self.assertEqual(
+            recover_ui._describe_built([("list",), ("lit", "!@")]),
+            "a word from the list, then '!@'")
 
 
 class SuggestedEndingsTests(unittest.TestCase):
@@ -126,29 +114,46 @@ class ChunkEditTests(unittest.TestCase):
         self.assertEqual(recover_ui._load_bases(), [])
 
 
-class WorkshopComposeTests(unittest.TestCase):
-    def test_ready_made_leads_with_a_chunk_attempt_when_chunks_exist(self):
-        items = recover_ui._ready_made("frags.txt", "rockyou.txt")
-        self.assertEqual(items[0][1], ("chunks",))
+class CompileBuiltTests(unittest.TestCase):
+    def _in_tmp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        old = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, old)
 
-    def test_ready_made_without_chunks_never_uses_chunks(self):
-        items = recover_ui._ready_made(None, "rockyou.txt")
-        self.assertTrue(items)
-        for _label, left, right in items:
-            self.assertNotEqual(left, ("chunks",))
-            self.assertNotEqual(right, ("chunks",))
+    def _f(self, name, lines):
+        Path(name).write_text("\n".join(lines) + "\n")
+        return name
 
-    def test_ready_made_with_nothing_falls_back_to_a_mask(self):
-        items = recover_ui._ready_made(None, None)
-        self.assertEqual(items[0][1][0], "digits")
+    def test_one_word_then_digits_uses_the_shape_compiler(self):
+        self._in_tmp()
+        fr = self._f("frags.txt", ["monkey", "tiger"])
+        built = recover_ui._compile_built([("chunks",), ("set", "d", 2, 2)], fr, None)
+        self.assertEqual(built["kind"], "shape")
+        self.assertEqual(built["size"], 2 * 100)
 
-    def test_attempt_size_multiplies_piece_sizes(self):
-        size, _lp, _rp = recover_ui._attempt_size(("digits", 2), ("symbols", 1), None, None)
-        self.assertEqual(size, 100 * recover_core.mask_keyspace("?s"))
+    def test_chunk_then_word_uses_the_two_list_compiler(self):
+        self._in_tmp()
+        fr = self._f("frags.txt", ["a", "b"])
+        wl = self._f("words.txt", ["x", "y", "z"])
+        built = recover_ui._compile_built([("chunks",), ("list",)], fr, wl)
+        self.assertEqual(built["kind"], "two")
+        self.assertIn("-r", built["args"])
+        self.assertEqual(built["size"], 2 * 3)
 
-    def test_empty_attempt_is_refused(self):
+    def test_masks_only_needs_no_word_list(self):
+        self._in_tmp()
+        built = recover_ui._compile_built([("set", "d", 3, 3)], None, None)
+        self.assertEqual(built["kind"], "shape")
+        self.assertEqual(built["size"], 1000)
+
+    def test_two_words_with_stuff_between_is_refused(self):
+        self._in_tmp()
+        fr = self._f("frags.txt", ["a"])
+        wl = self._f("w.txt", ["x"])
         with self.assertRaises(ValueError):
-            recover_ui._attempt_size(("none",), ("none",), None, None)
+            recover_ui._compile_built([("chunks",), ("set", "d", 1, 1), ("list",)], fr, wl)
 
 
 class CustomRunArgvTests(unittest.TestCase):

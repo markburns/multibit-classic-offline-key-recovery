@@ -715,48 +715,6 @@ def win(pw, key_path, dest=None):
 # step 4: the shape-builder and the blind ladder
 # ----------------------------------------------------------------------------
 
-def _ask_segment(word_label):
-    """Ask the person for one segment of their password shape. Return it, or
-    None when they're done. word_label describes the 'a word' slot."""
-    rule()
-    say("  Add the next part (left to right). What is it?")
-    say(f"    1) {word_label}")
-    say(paint("       (a whole-list slot - I try each one; you don't type it here)", DIM))
-    say("    2) digits          (0-9)")
-    say("    3) lowercase letters")
-    say("    4) uppercase letters")
-    say("    5) letters, either case")
-    say("    6) symbols         (! ? @ # ...)")
-    say("    7) any character   (letters, digits or symbols)")
-    say("    8) exact text I type now (a word, a year - anything I'm sure of)")
-    say("    Enter) that's the whole shape - done")
-    choice = ask("  choose 1-8 (or Enter to finish): ")
-    if not choice:
-        return None
-    if choice == "1":
-        return ("word",)
-    if choice == "8":
-        text_in = ask("    type the exact text: ")
-        return ("lit", text_in) if text_in else _ask_segment(word_label)
-    classes = {"2": "d", "3": "l", "4": "u", "5": "L", "6": "s", "7": "a"}
-    cls = classes.get(choice)
-    if not cls:
-        say("    I didn't catch that.")
-        return _ask_segment(word_label)
-    count = ask(f"    how many {SET_NAME[cls]}?  (a number, or a range like 2-4): ")
-    try:
-        if "-" in count:
-            lo, hi = (int(x) for x in count.split("-", 1))
-        else:
-            lo = hi = int(count)
-        if lo < 1 or hi < lo:
-            raise ValueError
-    except ValueError:
-        say("    Give a whole number like 3, or a range like 2-4.")
-        return _ask_segment(word_label)
-    return ("set", cls, lo, hi)
-
-
 def _run_plan(hashcat, plan, frags_for_bake):
     """Run one compiled plan (plain args, or a bake-into-wordlist job)."""
     if "args" in plan:
@@ -786,64 +744,6 @@ def _run_plan(hashcat, plan, frags_for_bake):
         args = plan["charset"] + ["-a", "7", plan["othermask"], str(out)]
     return run_attack(hashcat, args, f"Shape: {plan['desc']}.",
                       plan["count"], confirm=False)
-
-
-def _choose_word_source(frags, wordlist):
-    """Decide what the 'a word' slot draws from, and a label for it. With both a
-    chunk list and a word list, let the person pick; otherwise use what's there."""
-    if frags and wordlist:
-        rule()
-        say("  When a part of your password is 'a word', which list should I try")
-        say("  in that spot?")
-        say("    " + paint("1", BOLD, CYAN) + "  your chunks (the bits you typed earlier)")
-        say("    " + paint("2", BOLD, CYAN) + "  the big word list (rockyou, ~14M words)")
-        if ask("  number (Enter for your chunks): ").strip() == "2":
-            return wordlist, "a word from the big list"
-        return frags, "one of your chunks"
-    if frags:
-        return frags, "one of your chunks"
-    return wordlist, "a word from the list"
-
-
-def build_shape(hashcat, wordlist, frags):
-    """Let the person describe their password's shape, then search exactly it."""
-    banner("Describe the shape of your password")
-    say(text("shape-intro"))
-
-    word_source, word_label = _choose_word_source(frags, wordlist)
-    segments = []
-    while True:
-        seg = _ask_segment(word_label)
-        if seg is None:
-            break
-        segments.append(seg)
-        say(f"    so far: {describe_shape(segments)}")
-    if not segments:
-        say("  No shape given. Skipping.")
-        return None
-
-    n_words = count_lines(word_source)
-
-    plans, reason = compile_shape(segments, word_source, n_words)
-    if plans is None:
-        say()
-        say("  " + reason)
-        return None
-
-    total = sum(p["count"] for p in plans)
-    rule()
-    say(f"  Your shape: {describe_shape(segments)}")
-    _say_estimate(total)
-    if len(plans) > 1:
-        say(f"  (run as {len(plans)} batches, one per length.)")
-    if not yesno("  Go ahead and search this shape?", default_yes=True):
-        return None
-
-    for plan in plans:
-        pw = _run_plan(hashcat, plan, word_source)
-        if pw:
-            return pw
-    return None
 
 
 def escalate(hashcat, frags, n_frags):
@@ -1064,21 +964,130 @@ def run_custom(argv):
 # the workshop: compose attempts interactively, see sizes, never repeat one
 # ----------------------------------------------------------------------------
 
-def part_for(spec, frags, wordlist):
-    """Turn a workshop piece-spec into a compiler part. Specs: ("chunks",),
-    ("wordlist",), ("digits", k), ("symbols", k), ("none",)."""
-    kind = spec[0]
-    if kind == "none":
-        return NO_PART
-    if kind == "chunks":
-        return list_part(frags, "your chunks")
-    if kind == "wordlist":
-        return list_part(wordlist, "the word list")
-    if kind in ("digits", "symbols"):
-        k = spec[1]
-        token = "?d" if kind == "digits" else "?s"
-        return mask_part(token * k, f"{k} {kind[:-1] if k == 1 else kind}")
-    raise ValueError(f"unknown piece {kind}")
+def _describe_built(segments):
+    names = []
+    for s in segments:
+        if s[0] == "chunks":
+            names.append("your chunk")
+        elif s[0] == "list":
+            names.append("a word from the list")
+        elif s[0] == "lit":
+            names.append(f"'{s[1]}'")
+        else:                                   # ("set", cls, lo, hi)
+            cls, lo, hi = s[1], s[2], s[3]
+            amount = f"{lo}" if lo == hi else f"{lo}-{hi}"
+            names.append(f"{amount} {SET_NAME[cls]}")
+    return ", then ".join(names)
+
+
+def _compile_built(segments, frags, wordlist):
+    """Compile a built-up pattern into a runnable plan. Returns either
+    {"kind":"two", args, size, label} for two whole words side by side, or
+    {"kind":"shape", plans, source, size} for one word with masks/text around it.
+    Raises ValueError(reason) for shapes hashcat can't run in one pass."""
+    words = [i for i, s in enumerate(segments) if s[0] in ("chunks", "list")]
+    if len(words) >= 2:
+        if len(segments) == 2:
+            def side(seg):
+                if seg[0] == "chunks":
+                    return list_part(frags, "your chunk")
+                return list_part(wordlist, "a word from the list")
+            args, size, label = compile_attempt(side(segments[0]), side(segments[1]))
+            return {"kind": "two", "args": args, "size": size, "label": label}
+        raise ValueError(
+            "I can only join two whole words when they sit right next to each "
+            "other with nothing between. Try one word with digits or symbols "
+            "around it, or two words side by side.")
+    source = None
+    converted = []
+    for s in segments:
+        if s[0] in ("chunks", "list"):
+            source = frags if s[0] == "chunks" else wordlist
+            converted.append(("word",))
+        else:
+            converted.append(s)
+    plans, reason = compile_shape(converted, source, count_lines(source) if source else 0)
+    if plans is None:
+        raise ValueError(reason)
+    return {"kind": "shape", "plans": plans, "source": source,
+            "size": sum(p["count"] for p in plans)}
+
+
+def _ask_part(frags, wordlist):
+    rule()
+    say("  Add the next part of the password (left to right). What is it?")
+    opts = []
+    if frags:
+        opts.append(("one of your chunks  (I try each - you don't type it)", ("chunks",)))
+    if wordlist:
+        opts.append(("a word from the list  (I try each)", ("list",)))
+    opts.append(("digits", ("set", "d")))
+    opts.append(("symbols", ("set", "s")))
+    opts.append(("letters", ("set", "L")))
+    opts.append(("anything - letters, digits or symbols", ("set", "a")))
+    opts.append(("exact text I type now (a word, a year - anything I'm sure of)", ("lit",)))
+    for i, (label, _t) in enumerate(opts, 1):
+        say("    " + paint(str(i), BOLD, CYAN) + "  " + label)
+    say("    " + paint("Enter", BOLD) + "  that's the whole password - done")
+    raw = ask("  number (or Enter to finish): ").strip()
+    if not raw:
+        return None
+    if not (raw.isdigit() and 1 <= int(raw) <= len(opts)):
+        say("  Type one of the numbers above.")
+        return _ask_part(frags, wordlist)
+    tag = opts[int(raw) - 1][1]
+    if tag[0] in ("chunks", "list"):
+        return (tag[0],)
+    if tag == ("lit",):
+        text_in = ask("    type the exact text: ").strip()
+        return ("lit", text_in) if text_in else _ask_part(frags, wordlist)
+    cls = tag[1]
+    count = ask(f"    how many {SET_NAME[cls]}?  (a number, or a range like 2-4): ")
+    try:
+        if "-" in count:
+            lo, hi = (int(x) for x in count.split("-", 1))
+        else:
+            lo = hi = int(count)
+        if lo < 1 or hi < lo:
+            raise ValueError
+    except ValueError:
+        say("    Give a whole number like 3, or a range like 2-4.")
+        return _ask_part(frags, wordlist)
+    return ("set", cls, lo, hi)
+
+
+def build_attempt(hashcat, frags, wordlist):
+    banner("Build an attempt")
+    say(text("shape-intro"))
+    segments = []
+    while True:
+        seg = _ask_part(frags, wordlist)
+        if seg is None:
+            break
+        segments.append(seg)
+        say("    so far: " + paint(_describe_built(segments), BOLD))
+    if not segments:
+        say("  Nothing to build. Back to the menu.")
+        return None
+    try:
+        built = _compile_built(segments, frags, wordlist)
+    except ValueError as e:
+        rule()
+        say(paint("  " + str(e), YELLOW))
+        return None
+    rule()
+    say("  Your attempt: " + paint(_describe_built(segments), BOLD))
+    _say_estimate(built["size"])
+    if not yesno("  Run it?", default_yes=True):
+        return None
+    if built["kind"] == "two":
+        return run_attack(hashcat, built["args"], _describe_built(segments),
+                          built["size"], confirm=False)
+    for plan in built["plans"]:
+        pw = _run_plan(hashcat, plan, built["source"])
+        if pw:
+            return pw
+    return None
 
 
 def _runlog_text():
@@ -1095,60 +1104,6 @@ def _tried_summary():
     plural = "" if runs == 1 else "s"
     return (f"So far: {paint(_human(total) + ' guesses', BOLD)} across {runs} "
             f"run{plural}, none matched.")
-
-
-def _attempt_size(left, right, frags, wordlist):
-    """Keyspace of the composed attempt, without writing any rule file. Raises
-    ValueError for an empty attempt or two large lists (the slow combinator)."""
-    lp = part_for(left, frags, wordlist)
-    rp = part_for(right, frags, wordlist)
-    live = [p for p in (lp, rp) if p[0] != "none"]
-    if not live:
-        raise ValueError("choose at least one piece")
-    lists = [p for p in live if p[0] == "list"]
-    if len(lists) == 2 and min(p[2] for p in lists) > WORKSHOP_RULE_CAP:
-        raise ValueError("two big lists - give one side a mask or a smaller list")
-    size = 1
-    for p in live:
-        size *= p[2]
-    return size, lp, rp
-
-
-def _ready_made(frags, wordlist):
-    """Concrete attempts to offer as a numbered menu, built from the pieces that
-    exist. Each is (plain-English label, left_spec, right_spec)."""
-    items = []
-    if frags:
-        items.append(("your chunks, then a year or PIN (4 digits)", ("chunks",), ("digits", 4)))
-        items.append(("your chunks, then 1 or 2 symbols", ("chunks",), ("symbols", 2)))
-        items.append(("your chunks, then 3 digits", ("chunks",), ("digits", 3)))
-        if wordlist:
-            items.append(("your chunks, then a word from the list", ("chunks",), ("wordlist",)))
-            items.append(("a word from the list, then your chunks", ("wordlist",), ("chunks",)))
-        items.append(("your chunks joined to one another", ("chunks",), ("chunks",)))
-    if wordlist:
-        items.append(("a word from the list, then a year (4 digits)", ("wordlist",), ("digits", 4)))
-        items.append(("a word from the list, then 1 or 2 symbols", ("wordlist",), ("symbols", 2)))
-    if not items:
-        items.append(("4 digits on their own", ("digits", 4), ("none",)))
-    return items
-
-
-def _size_blurb(size):
-    out = f"~{_human(size)} guesses"
-    if last_speed():
-        out += ", " + human_duration(size / last_speed()).replace("about ", "")
-    return out
-
-
-def _run_composed(hashcat, left, right, frags, wordlist):
-    try:
-        _size, lp, rp = _attempt_size(left, right, frags, wordlist)
-        args, size, label = compile_attempt(lp, rp)
-    except ValueError as e:
-        say(paint(f"  {e}", YELLOW))
-        return None
-    return run_attack(hashcat, args, label, size, confirm=True)
 
 
 def _show_suggestions(wordlist):
@@ -1179,36 +1134,26 @@ def _show_history():
 def workshop(hashcat, frags, wordlist):
     while True:
         frags = "frags.txt" if Path("frags.txt").is_file() else None   # editable below
-        items = _ready_made(frags, wordlist)
         rule()
         say(paint("  Password workshop", BOLD, CYAN))
         say("  " + _tried_summary())
         say()
-        say("  What should we try next? Type a number and press Enter.")
+        say("  What would you like to do? Type a number and press Enter.")
         say()
-        for i, (label, left, right) in enumerate(items, 1):
-            try:
-                size, _lp, _rp = _attempt_size(left, right, frags, wordlist)
-                tail = "   " + paint(_size_blurb(size), DIM)
-            except ValueError:
-                tail = ""
-            say("  " + paint(f"{i:>2}", BOLD, CYAN) + "  " + label + tail)
-        say()
-        extras = [
-            ("build my own pattern, part by part (any length)", "build"),
+        options = [
+            ("build an attempt and run it", "build"),
             ("see or edit my chunks", "chunks"),
             ("show the common endings in my word list", "suggest"),
             ("see what I've already tried", "history"),
             ("write hashcat scripts to run myself (advanced)", "kit"),
         ]
-        n = len(items)
-        for j, (label, _key) in enumerate(extras, n + 1):
-            say("  " + paint(f"{j:>2}", BOLD) + "  " + label)
+        for i, (label, _key) in enumerate(options, 1):
+            say("  " + paint(f"{i:>2}", BOLD, CYAN) + "  " + label)
         say("  " + paint(" 0", BOLD) + "  I'm done for now")
         say()
 
         raw = ask("  number: ").strip()
-        if not raw.isdigit():
+        if not raw.isdigit() or not (0 <= int(raw) <= len(options)):
             say("  Type one of the numbers above, then Enter.")
             continue
         choice = int(raw)
@@ -1216,15 +1161,9 @@ def workshop(hashcat, frags, wordlist):
             say("  Saved. Come back any time with "
                 + paint("python3 recover.py --workshop", CYAN))
             return None
-        if 1 <= choice <= n:
-            label, left, right = items[choice - 1]
-            pw = _run_composed(hashcat, left, right, frags, wordlist)
-            if pw:
-                return pw
-            continue
-        key = extras[choice - 1 - n][1] if n < choice <= n + len(extras) else None
+        key = options[choice - 1][1]
         if key == "build":
-            pw = build_shape(hashcat, wordlist, frags)
+            pw = build_attempt(hashcat, frags, wordlist)
             if pw:
                 return pw
         elif key == "chunks":
@@ -1235,8 +1174,6 @@ def workshop(hashcat, frags, wordlist):
             _show_history()
         elif key == "kit":
             graduate(hashcat, frags)
-        else:
-            say("  Type one of the numbers above, then Enter.")
 
 
 def enter_workshop(hashcat, frags, wordlist):
@@ -1373,7 +1310,7 @@ def main():
         say()
         if yesno("Do you know the rough SHAPE of your password - for example a few\n"
                  "digits, then a word, then a couple of letters?", default_yes=False):
-            cracked_pw = build_shape(hashcat, wordlist, frags)
+            cracked_pw = build_attempt(hashcat, frags, wordlist)
 
     if not cracked_pw and frags:
         cracked_pw = escalate(hashcat, frags, n_frags)

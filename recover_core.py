@@ -60,6 +60,8 @@ FRAG_RULE_FILE = "frags-prepend.rule"
 # frags.txt itself holds the sorted case/leet/suffix expansion, whose first
 # lines are ALL-CAPS variants - not what you want to show as an example
 FRAG_BASES_FILE = "frags-bases.txt"
+FRAG_ENDINGS_FILE = "frags-endings.json"    # the endings chosen in step 3, so the
+#                                             chunks can be rebuilt when edited later
 
 # hashcat's hybrid mode (-a 6, "chunk + mask") has the same problem as the
 # combinator: it only parallelizes over the chunk list, so a handful of chunks
@@ -74,7 +76,8 @@ MALWARE_PHRASE = "I accept the risks posed by malware"
 
 __all__ = [
     "HERE", "MODE", "RULES", "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
-    "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE", "MASK_FILE",
+    "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",
+    "FRAG_ENDINGS_FILE", "MASK_FILE",
     "SMALL_BASE", "MALWARE_PHRASE", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
     "read_pinned_checksum", "platform_label", "_wants_ignore_opencl",

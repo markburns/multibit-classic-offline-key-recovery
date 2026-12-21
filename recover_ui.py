@@ -303,11 +303,72 @@ def do_fragments_step(wordlist):
         if e and e not in endings:
             endings.append(e)
 
+    frags = _rebuild_frags(bases, endings)
+    say(f"  Built frags.txt with {len(frags)} variations (case, o-to-0, endings).")
+    return "frags.txt"
+
+
+def _rebuild_frags(bases, endings):
+    """Write frags.txt (the expanded variations) plus the raw chunks and the
+    endings, so the chunks can be seen and rebuilt later. No chunks -> remove
+    the files, so the workshop treats chunks as unavailable."""
+    if not bases:
+        for f in ("frags.txt", FRAG_BASES_FILE, FRAG_ENDINGS_FILE):
+            Path(f).unlink(missing_ok=True)
+        return []
     frags = expand_fragments(bases, endings)
     Path("frags.txt").write_text("\n".join(frags) + "\n")
     Path(FRAG_BASES_FILE).write_text("\n".join(bases) + "\n")
-    say(f"  Built frags.txt with {len(frags)} variations (case, o-to-0, endings).")
-    return "frags.txt"
+    Path(FRAG_ENDINGS_FILE).write_text(json.dumps(endings))
+    return frags
+
+
+def _load_bases():
+    p = Path(FRAG_BASES_FILE)
+    return [b for b in p.read_text().splitlines() if b.strip()] if p.is_file() else []
+
+
+def _load_endings(wordlist):
+    p = Path(FRAG_ENDINGS_FILE)
+    if p.is_file():
+        try:
+            return json.loads(p.read_text())
+        except (ValueError, OSError):
+            pass
+    return _suggested_endings(wordlist)[0]
+
+
+def _edit_chunks(wordlist):
+    while True:
+        bases = _load_bases()
+        rule()
+        say(paint("  Your chunks", BOLD) + " - the bits of the password you remember.")
+        say("  I try each one in your attempts, in several forms (case, o-to-0, and")
+        say("  common endings).")
+        say()
+        if bases:
+            for i, b in enumerate(bases, 1):
+                say("    " + paint(str(i), BOLD, CYAN) + "  " + b)
+        else:
+            say("    (none yet)")
+        say()
+        say("  Type a new chunk to ADD it. To remove one, type its number with a")
+        say("  minus sign, like " + paint("-2", CYAN) + ". Press Enter when you're done.")
+        raw = ask("  > ").strip()
+        if not raw:
+            return
+        if raw[0] == "-" and raw[1:].strip().isdigit():
+            n = int(raw[1:].strip())
+            if 1 <= n <= len(bases):
+                removed = bases.pop(n - 1)
+                _rebuild_frags(bases, _load_endings(wordlist))
+                say(f"  removed '{removed}'.")
+            else:
+                say("  There's no chunk with that number.")
+        else:
+            bases.append(raw)
+            _rebuild_frags(bases, _load_endings(wordlist))
+            say(f"  added '{raw}'.")
 
 
 def _suggested_endings(wordlist):
@@ -1117,6 +1178,7 @@ def _show_history():
 
 def workshop(hashcat, frags, wordlist):
     while True:
+        frags = "frags.txt" if Path("frags.txt").is_file() else None   # editable below
         items = _ready_made(frags, wordlist)
         rule()
         say(paint("  Password workshop", BOLD, CYAN))
@@ -1134,6 +1196,7 @@ def workshop(hashcat, frags, wordlist):
         say()
         extras = [
             ("build my own pattern, part by part (any length)", "build"),
+            ("see or edit my chunks", "chunks"),
             ("show the common endings in my word list", "suggest"),
             ("see what I've already tried", "history"),
             ("write hashcat scripts to run myself (advanced)", "kit"),
@@ -1164,6 +1227,8 @@ def workshop(hashcat, frags, wordlist):
             pw = build_shape(hashcat, wordlist, frags)
             if pw:
                 return pw
+        elif key == "chunks":
+            _edit_chunks(wordlist)
         elif key == "suggest":
             _show_suggestions(wordlist)
         elif key == "history":

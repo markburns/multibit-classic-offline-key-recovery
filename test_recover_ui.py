@@ -6,6 +6,7 @@ colour helpers.
 """
 
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -99,6 +100,30 @@ class SuggestedEndingsTests(unittest.TestCase):
             self.assertIn("12", endings)
             self.assertNotIn("1234567", endings)          # too long to bake in
             self.assertNotIn("!@", endings)               # no longer a hand-picked default
+
+
+class ChunkEditTests(unittest.TestCase):
+    def _in_tmp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        old = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, old)
+
+    def test_rebuild_saves_bases_and_endings_and_reloads_them(self):
+        self._in_tmp()
+        recover_ui._rebuild_frags(["monkey", "sunny"], ["", "1", "!"])
+        self.assertEqual(recover_ui._load_bases(), ["monkey", "sunny"])
+        self.assertEqual(recover_ui._load_endings(None), ["", "1", "!"])
+        self.assertTrue(Path("frags.txt").is_file())
+
+    def test_rebuild_with_no_bases_removes_the_files(self):
+        self._in_tmp()
+        recover_ui._rebuild_frags(["x"], [""])
+        recover_ui._rebuild_frags([], [""])
+        self.assertFalse(Path("frags.txt").exists())
+        self.assertFalse(Path(recover_ui.FRAG_BASES_FILE).exists())
+        self.assertEqual(recover_ui._load_bases(), [])
 
 
 class WorkshopComposeTests(unittest.TestCase):

@@ -654,19 +654,20 @@ def win(pw, key_path, dest=None):
 # step 4: the shape-builder and the blind ladder
 # ----------------------------------------------------------------------------
 
-def _ask_segment():
+def _ask_segment(word_label):
     """Ask the person for one segment of their password shape. Return it, or
-    None when they're done."""
+    None when they're done. word_label describes the 'a word' slot."""
     rule()
     say("  Add the next part (left to right). What is it?")
-    say("    1) a word or chunk I remember")
+    say(f"    1) {word_label}")
+    say(paint("       (a whole-list slot - I try each one; you don't type it here)", DIM))
     say("    2) digits          (0-9)")
     say("    3) lowercase letters")
     say("    4) uppercase letters")
     say("    5) letters, either case")
     say("    6) symbols         (! ? @ # ...)")
     say("    7) any character   (letters, digits or symbols)")
-    say("    8) exact text I'm sure of")
+    say("    8) exact text I type now (a word, a year - anything I'm sure of)")
     say("    Enter) that's the whole shape - done")
     choice = ask("  choose 1-8 (or Enter to finish): ")
     if not choice:
@@ -674,13 +675,13 @@ def _ask_segment():
     if choice == "1":
         return ("word",)
     if choice == "8":
-        text_in = ask("    the exact text: ")
-        return ("lit", text_in) if text_in else _ask_segment()
+        text_in = ask("    type the exact text: ")
+        return ("lit", text_in) if text_in else _ask_segment(word_label)
     classes = {"2": "d", "3": "l", "4": "u", "5": "L", "6": "s", "7": "a"}
     cls = classes.get(choice)
     if not cls:
         say("    I didn't catch that.")
-        return _ask_segment()
+        return _ask_segment(word_label)
     count = ask(f"    how many {SET_NAME[cls]}?  (a number, or a range like 2-4): ")
     try:
         if "-" in count:
@@ -691,7 +692,7 @@ def _ask_segment():
             raise ValueError
     except ValueError:
         say("    Give a whole number like 3, or a range like 2-4.")
-        return _ask_segment()
+        return _ask_segment(word_label)
     return ("set", cls, lo, hi)
 
 
@@ -726,15 +727,32 @@ def _run_plan(hashcat, plan, frags_for_bake):
                       plan["count"], confirm=False)
 
 
+def _choose_word_source(frags, wordlist):
+    """Decide what the 'a word' slot draws from, and a label for it. With both a
+    chunk list and a word list, let the person pick; otherwise use what's there."""
+    if frags and wordlist:
+        rule()
+        say("  When a part of your password is 'a word', which list should I try")
+        say("  in that spot?")
+        say("    " + paint("1", BOLD, CYAN) + "  your chunks (the bits you typed earlier)")
+        say("    " + paint("2", BOLD, CYAN) + "  the big word list (rockyou, ~14M words)")
+        if ask("  number (Enter for your chunks): ").strip() == "2":
+            return wordlist, "a word from the big list"
+        return frags, "one of your chunks"
+    if frags:
+        return frags, "one of your chunks"
+    return wordlist, "a word from the list"
+
+
 def build_shape(hashcat, wordlist, frags):
     """Let the person describe their password's shape, then search exactly it."""
     banner("Describe the shape of your password")
     say(text("shape-intro"))
 
-    word_source = frags or wordlist
+    word_source, word_label = _choose_word_source(frags, wordlist)
     segments = []
     while True:
-        seg = _ask_segment()
+        seg = _ask_segment(word_label)
         if seg is None:
             break
         segments.append(seg)
@@ -743,11 +761,6 @@ def build_shape(hashcat, wordlist, frags):
         say("  No shape given. Skipping.")
         return None
 
-    if any(s[0] == "word" for s in segments):
-        if frags:
-            say("\n  For 'a word you remember' I'll use your chunks in frags.txt.")
-        else:
-            say("\n  For 'a word you remember' I'll use the password list.")
     n_words = count_lines(word_source)
 
     plans, reason = compile_shape(segments, word_source, n_words)

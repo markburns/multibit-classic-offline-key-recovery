@@ -102,6 +102,11 @@ class SuggestedEndingsTests(unittest.TestCase):
 
 
 class WorkshopComposeTests(unittest.TestCase):
+    def setUp(self):
+        old = recover_ui.say
+        recover_ui.say = lambda *a, **k: None       # these paths print hints; hush them
+        self.addCleanup(setattr, recover_ui, "say", old)
+
     def test_letters_map_to_specs(self):
         self.assertEqual(recover_ui._spec_from_letter("c", "frags.txt", None), ("chunks",))
         self.assertEqual(recover_ui._spec_from_letter("-", None, None), ("none",))

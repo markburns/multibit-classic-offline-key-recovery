@@ -375,6 +375,72 @@ class CumulativeTriedTests(unittest.TestCase):
         self.assertEqual(recover.cumulative_tried(log), 0)
 
 
+class CompileAttemptTests(unittest.TestCase):
+    def _list(self, words):
+        import tempfile
+        p = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8")
+        p.write("\n".join(words) + "\n")
+        p.close()
+        self.addCleanup(os.unlink, p.name)
+        return p.name
+
+    def test_single_list_is_a_straight_wordlist_run(self):
+        lst = recover.list_part(self._list(["a", "b", "c"]))
+        args, size, _label = recover.compile_attempt(lst, recover.NO_PART)
+        self.assertEqual(args[:2], ["-a", "0"])
+        self.assertEqual(size, 3)
+
+    def test_single_mask_is_mode_three(self):
+        args, size, _ = recover.compile_attempt(recover.mask_part("?d?d"), recover.NO_PART)
+        self.assertEqual(args, ["-a", "3", "?d?d"])
+        self.assertEqual(size, 100)
+
+    def test_list_then_mask_is_mode_six(self):
+        lst = recover.list_part(self._list(["x", "y"]))
+        args, size, _ = recover.compile_attempt(lst, recover.mask_part("?d?d"))
+        self.assertEqual(args[:2], ["-a", "6"])
+        self.assertEqual(args[-1], "?d?d")
+        self.assertEqual(size, 2 * 100)
+
+    def test_mask_then_list_is_mode_seven(self):
+        lst = recover.list_part(self._list(["x", "y"]))
+        args, _size, _ = recover.compile_attempt(recover.mask_part("?d"), lst)
+        self.assertEqual(args[:2], ["-a", "7"])
+        self.assertEqual(args[2], "?d")
+
+    def test_mask_then_mask_concatenates_into_one_mask(self):
+        args, size, _ = recover.compile_attempt(recover.mask_part("?d?d"),
+                                                 recover.mask_part("?s"))
+        self.assertEqual(args, ["-a", "3", "?d?d?s"])
+        self.assertEqual(size, 100 * recover.mask_keyspace("?s"))
+
+    def test_small_list_then_big_list_prepends_small_via_rules(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        old = os.getcwd(); os.chdir(d); self.addCleanup(os.chdir, old)
+        small = recover.list_part(self._list(["pre"]))
+        big = recover.list_part(self._list(["aa", "bb", "cc"]))
+        args, size, _ = recover.compile_attempt(small, big)
+        self.assertEqual(args[:3], ["-a", "0", big[1]])      # run over the big list
+        self.assertIn("-r", args)
+        rule_file = args[args.index("-r") + 1]
+        self.assertEqual(Path(rule_file).read_text().strip(),
+                         recover._prepend_rule("pre"))        # the small one, prepended
+        self.assertEqual(size, 1 * 3)
+
+    def test_two_big_lists_are_refused(self):
+        import tempfile
+        a = recover.list_part(self._list([str(i) for i in range(5)]))
+        b = recover.list_part(self._list([str(i) for i in range(5)]))
+        # force both "big" by lowering the cap
+        old = recover.WORKSHOP_RULE_CAP
+        recover.WORKSHOP_RULE_CAP = 3
+        self.addCleanup(setattr, recover, "WORKSHOP_RULE_CAP", old)
+        with self.assertRaises(ValueError):
+            recover.compile_attempt(a, b)
+
+
 class CleanPathTests(unittest.TestCase):
     def test_plain_path_is_unchanged(self):
         self.assertEqual(recover.clean_path("/a/b/wallet.key"), "/a/b/wallet.key")

@@ -18,6 +18,7 @@
 /recover-prefs.json
 /my-attacks.sh
 /my-attacks.bat
+/workshop.rule
 
 # A wallet key must never be committed, wherever it sits.
 *.key

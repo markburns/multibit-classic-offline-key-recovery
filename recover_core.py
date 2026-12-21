@@ -87,6 +87,8 @@ __all__ = [
     "describe_shape", "_length_choices", "_mask_of", "_enumerate_side",
     "compile_shape", "decrypt_to_wif", "build_cmd", "clean_path",
     "_append_rule", "affix_stats", "cumulative_tried",
+    "NO_PART", "list_part", "mask_part", "write_append_rules", "compile_attempt",
+    "WORKSHOP_RULE_FILE", "WORKSHOP_RULE_CAP",
 ]
 
 
@@ -356,6 +358,66 @@ def cumulative_tried(log_text):
     """How many candidates every completed run has searched, totalled from the
     `tried=<n>` markers in runlog.txt. Old lines without one count as zero."""
     return sum(int(n) for n in re.findall(r"tried=(\d+)", log_text))
+
+
+# ----------------------------------------------------------------------------
+# the workshop: compose a two-part attempt and compile it to a hashcat command
+#
+# A part is ("list"|"mask"|"none", value, size, label). An attempt is a left
+# part and a right part, read in that order. The pair maps onto hashcat's fast
+# modes: a list alone is -a 0, a mask alone is -a 3, list+mask is -a 6, mask+list
+# is -a 7, mask+mask folds into one -a 3, and list+list prepends/appends the
+# smaller list to the larger as a rule file (-a 0 ... -r). Two large lists are
+# refused - that is the slow -a 1 combinator, which we never want.
+# ----------------------------------------------------------------------------
+WORKSHOP_RULE_FILE = "workshop.rule"
+WORKSHOP_RULE_CAP = 100_000       # most rules (= smaller list's lines) we'll build
+
+NO_PART = ("none", None, 0, "")
+
+
+def list_part(path, label=None):
+    n = count_lines(path)
+    return ("list", path, n, label or f"{Path(path).name} ({_human(n)})")
+
+
+def mask_part(tokens, label=None):
+    return ("mask", tokens, mask_keyspace(tokens), label or tokens)
+
+
+def write_append_rules(words_path, out_path=WORKSHOP_RULE_FILE):
+    """Turn a list of chunks into a rule file that appends each one."""
+    rules = [_append_rule(w) for w in Path(words_path).read_text().splitlines() if w]
+    Path(out_path).write_text("\n".join(rules) + "\n")
+    return len(rules)
+
+
+def compile_attempt(left, right):
+    """Turn a two-part composition into (hashcat_args, keyspace, label)."""
+    parts = [p for p in (left, right) if p[0] != "none"]
+    if not parts:
+        raise ValueError("nothing to try")
+    if len(parts) == 1:
+        kind, value, size, label = parts[0]
+        mode = "3" if kind == "mask" else "0"
+        return (["-a", mode, value], size, label)
+    (ak, av, asz, al), (bk, bv, bsz, bl) = parts
+    label = f"{al} + {bl}"
+    size = asz * bsz
+    if ak == "list" and bk == "mask":
+        return (["-a", "6", av, bv], size, label)
+    if ak == "mask" and bk == "list":
+        return (["-a", "7", av, bv], size, label)
+    if ak == "mask" and bk == "mask":
+        return (["-a", "3", av + bv], size, label)
+    if min(asz, bsz) > WORKSHOP_RULE_CAP:
+        raise ValueError("both sides are large lists - give one side a mask "
+                         "or a smaller list")
+    if asz <= bsz:
+        write_prepend_rules(av, WORKSHOP_RULE_FILE)      # av in front of each bv word
+        return (["-a", "0", bv, "-r", WORKSHOP_RULE_FILE], size, label)
+    write_append_rules(bv, WORKSHOP_RULE_FILE)           # bv after each av word
+    return (["-a", "0", av, "-r", WORKSHOP_RULE_FILE], size, label)
 
 
 def _sample_chunks(frags, n=3):

@@ -119,9 +119,10 @@ No Android phone? Two fallbacks, both keeping the key offline:
 
 - **USB file.** Save the signed transaction to the stick, open it on any online
   computer (Electrum: `Tools → Load Transaction → From file`, then Broadcast).
-- **Block explorer.** Paste the signed transaction's raw hex into the broadcast
-  box at [mempool.space](https://mempool.space) or [blockstream.info](https://blockstream.info).
-  No wallet needed.
+- **Block explorer.** Paste the signed transaction's raw hex into the
+  **Broadcast Transaction** page — [mempool.space/tx/push](https://mempool.space/tx/push)
+  (or Blockstream's equivalent) — and click Broadcast. It isn't on the main
+  dashboard; you need that page. No wallet needed.
 
 (iOS has no official Electrum app. Use the USB or block-explorer fallback.)
 
@@ -346,7 +347,7 @@ How to read each batch:
     $ hashcat -m 22500 hash.txt -a 0 rockyou.txt -r frags-prepend.rule --potfile-disable --status --status-json --status-timer 1
   Run it? [Y/n] y
   working  70.8%   |   364.8M / 515.3M guesses   |   54.1M passwords/sec   |   ~3s left
-  ✓ CRACKED
+  🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌
 
 ================================================================
 FOUND IT
@@ -419,9 +420,10 @@ FOUND IT
     3) USB stick to another computer
   choose 1-3 (or Enter to sort it out later): 2
 
-  Save the signed transaction, AirDrop yourself its hex, and paste it
-  into mempool.space in Safari. (iOS has no Electrum, and PSBT apps
-  can't read Electrum's sweep, so the hex is the way.)
+  Save the signed transaction, AirDrop yourself its hex, and open
+  https://mempool.space/tx/push in Safari. Paste the hex into the box
+  there and tap Broadcast transaction. (iOS has no Electrum, and PSBT
+  apps can't read Electrum's sweep, so the hex is the way.)
 
   ============================================================
   Broadcast sent? Press Enter.

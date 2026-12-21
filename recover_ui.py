@@ -397,7 +397,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None):
 
     tried = searched or (count or 0)
     if password:
-        say(paint("  ✓ CRACKED", BOLD, GREEN))
+        say(paint("  🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌", BOLD, GREEN))
         log(f"    CRACKED (password shown on screen, not saved to disk) tried={tried}")
         return password
     if proc.returncode == 1:
@@ -542,12 +542,14 @@ def stay_offline():
         say("  In Electrum, save the signed transaction as a QR code. The Electrum")
         say("  phone app scans it and broadcasts. Cleanest route.")
     elif choice == "2":
-        say("  Save the signed transaction, AirDrop yourself its hex, and paste it")
-        say("  into mempool.space in Safari. (iOS has no Electrum, and PSBT apps")
-        say("  can't read Electrum's sweep, so the hex is the way.)")
+        say("  Save the signed transaction, AirDrop yourself its hex, and open")
+        say("  https://mempool.space/tx/push in Safari. Paste the hex into the box")
+        say("  there and tap Broadcast transaction. (iOS has no Electrum, and PSBT")
+        say("  apps can't read Electrum's sweep, so the hex is the way.)")
     elif choice == "3":
         say("  Save the transaction to the stick, open it on an online machine, and")
-        say("  broadcast - in Electrum, or paste its hex at mempool.space.")
+        say("  broadcast - in Electrum, or paste its hex at https://mempool.space/tx/push")
+        say("  (the Broadcast Transaction page) and click Broadcast transaction.")
     else:
         say("  However you do it: only the signed transaction leaves this machine,")
         say("  never the key, the password, or the .key file.")

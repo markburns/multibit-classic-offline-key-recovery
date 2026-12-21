@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import recover_core
 import recover_ui
 
 
@@ -84,6 +85,24 @@ class WorkshopPartTests(unittest.TestCase):
             p = recover_ui.part_for(("chunks",), str(f), None)
             self.assertEqual(p[0], "list")
             self.assertEqual(p[2], 3)
+
+
+class WorkshopComposeTests(unittest.TestCase):
+    def test_letters_map_to_specs(self):
+        self.assertEqual(recover_ui._spec_from_letter("c", "frags.txt", None), ("chunks",))
+        self.assertEqual(recover_ui._spec_from_letter("-", None, None), ("none",))
+
+    def test_a_piece_with_no_backing_file_is_unavailable(self):
+        self.assertIsNone(recover_ui._spec_from_letter("w", "frags.txt", None))
+        self.assertIsNone(recover_ui._spec_from_letter("c", None, None))
+
+    def test_attempt_size_multiplies_piece_sizes(self):
+        size, _lp, _rp = recover_ui._attempt_size(("digits", 2), ("symbols", 1), None, None)
+        self.assertEqual(size, 100 * recover_core.mask_keyspace("?s"))
+
+    def test_empty_attempt_is_refused(self):
+        with self.assertRaises(ValueError):
+            recover_ui._attempt_size(("none",), ("none",), None, None)
 
 
 class CustomRunArgvTests(unittest.TestCase):

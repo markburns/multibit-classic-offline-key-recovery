@@ -987,9 +987,230 @@ def part_for(spec, frags, wordlist):
     raise ValueError(f"unknown piece {kind}")
 
 
+def _runlog_text():
+    p = Path("runlog.txt")
+    return p.read_text() if p.is_file() else ""
+
+
+def _tried_summary():
+    body = _runlog_text()
+    total = cumulative_tried(body)
+    runs = sum(1 for ln in body.splitlines() if "] RUN " in ln)
+    if runs == 0:
+        return "Nothing tried yet - let's start throwing guesses at it."
+    plural = "" if runs == 1 else "s"
+    return (f"So far: {paint(_human(total) + ' guesses', BOLD)} across {runs} "
+            f"run{plural}, none matched.")
+
+
+def _spec_text(spec):
+    kind = spec[0]
+    if kind == "chunks":
+        return "your chunks"
+    if kind == "wordlist":
+        return "the word list"
+    if kind == "none":
+        return "(nothing)"
+    return f"{spec[1]} {spec[0]}"
+
+
+def _attempt_size(left, right, frags, wordlist):
+    """Keyspace of the composed attempt, without writing any rule file. Raises
+    ValueError for an empty attempt or two large lists (the slow combinator)."""
+    lp = part_for(left, frags, wordlist)
+    rp = part_for(right, frags, wordlist)
+    live = [p for p in (lp, rp) if p[0] != "none"]
+    if not live:
+        raise ValueError("choose at least one piece")
+    lists = [p for p in live if p[0] == "list"]
+    if len(lists) == 2 and min(p[2] for p in lists) > WORKSHOP_RULE_CAP:
+        raise ValueError("two big lists - give one side a mask or a smaller list")
+    size = 1
+    for p in live:
+        size *= p[2]
+    return size, lp, rp
+
+
+def _ask_count(kind):
+    while True:
+        raw = ask(f"  how many {kind}? (1-8): ").strip()
+        if raw.isdigit() and 1 <= int(raw) <= 8:
+            return int(raw)
+        say("  give a whole number from 1 to 8.")
+
+
+def _spec_from_letter(letter, frags, wordlist):
+    letter = letter.strip().lower()
+    if letter in ("c", "chunk", "chunks"):
+        if not frags:
+            say("  no chunks yet - run the main wizard's step 3 to add some.")
+            return None
+        return ("chunks",)
+    if letter in ("w", "word", "words", "wordlist", "list", "rockyou"):
+        if not wordlist:
+            say("  no word list here - download rockyou in the main wizard first.")
+            return None
+        return ("wordlist",)
+    if letter in ("d", "digit", "digits"):
+        return ("digits", _ask_count("digits"))
+    if letter in ("s", "symbol", "symbols"):
+        return ("symbols", _ask_count("symbols"))
+    if letter in ("-", "n", "none", "nothing", "empty"):
+        return ("none",)
+    say("  pieces are: c (chunks)  w (word list)  d (digits)  s (symbols)  - (nothing)")
+    return None
+
+
+def _workshop_help():
+    rule()
+    say(paint("  How the workshop works", BOLD))
+    say("  Build one attempt from two pieces - a left side and a right side - then")
+    say("  run it. We show how big it is, keep the running total, and skip any you've")
+    say("  already run. Keep tweaking and running; stop and come back whenever.")
+    say()
+    say("  pieces:   c chunks · w word list · d digits · s symbols · - nothing")
+    say("  commands:")
+    say("    left <piece> / right <piece>   set each side")
+    say("    swap        swap the two sides")
+    say("    run         run the current attempt")
+    say("    suggest     common endings in your word list (with how common)")
+    say("    history     everything you've run so far")
+    say("    kit         editable hashcat scripts + expert notes")
+    say("    quit        leave (progress is saved)")
+    say()
+    say("  Ideas:  chunks + digits (a bit you know, then a year),  digits + chunks,")
+    say("  chunks + word list,  word list + symbols,  chunks + chunks.")
+
+
+def _show_suggestions(wordlist):
+    rule()
+    if not wordlist:
+        say("  No word list loaded, so there's nothing to measure.")
+        return
+    say(paint("  The most common endings in your word list", BOLD))
+    say("  (what real passwords trail off with - evidence, not a rule):")
+    for tok, _n, pct in affix_stats(wordlist, "suffix", top_n=10):
+        say("    " + paint(f"{tok:<8}", BOLD) + f" {pct:5.2f}% of words")
+    say()
+    say("  Digits dominate. If yours ends in one of these, try chunks + digits, or")
+    say("  add the exact ending to your chunks when the wizard asks in step 3.")
+
+
+def _show_history():
+    rule()
+    body = _runlog_text()
+    if not body.strip():
+        say("  Nothing run yet.")
+        return
+    say(paint("  Recent runs (newest last):", BOLD))
+    for ln in [ln for ln in body.splitlines() if ln.strip()][-16:]:
+        say("    " + ln)
+
+
+def workshop(hashcat, frags, wordlist):
+    left = ("chunks",) if frags else ("wordlist",)
+    right = ("digits", 4) if frags else ("none",)
+    while True:
+        rule()
+        say(paint("  Password workshop", BOLD, CYAN))
+        say("  " + _tried_summary())
+        say()
+        say("  This attempt:   " + paint(_spec_text(left) + "  +  " + _spec_text(right), BOLD))
+        try:
+            size, _lp, _rp = _attempt_size(left, right, frags, wordlist)
+            _say_estimate(size)
+        except ValueError as e:
+            say(paint(f"  ({e})", YELLOW))
+        say()
+        say("  pieces:  " + paint("c", BOLD) + " chunks   " + paint("w", BOLD) +
+            " word list   " + paint("d", BOLD) + " digits   " + paint("s", BOLD) +
+            " symbols   " + paint("-", BOLD) + " nothing")
+        say("  e.g.  " + paint("left d", CYAN) + "   " + paint("right c", CYAN) +
+            "   then  " + paint("run", CYAN) +
+            "    (swap · suggest · history · kit · help · quit)")
+
+        raw = ask("  > ").strip()
+        if not raw:
+            continue
+        bits = raw.split()
+        verb, arg = bits[0].lower(), (bits[1] if len(bits) > 1 else "")
+        if verb in ("q", "quit", "exit", "stop"):
+            say("  Saved. Pick up where you left off any time with:")
+            say("    " + paint("python3 recover.py --workshop", CYAN))
+            return None
+        if verb in ("help", "h", "?"):
+            _workshop_help()
+        elif verb == "left":
+            spec = _spec_from_letter(arg, frags, wordlist)
+            if spec:
+                left = spec
+        elif verb == "right":
+            spec = _spec_from_letter(arg, frags, wordlist)
+            if spec:
+                right = spec
+        elif verb == "swap":
+            left, right = right, left
+        elif verb in ("suggest", "endings", "common"):
+            _show_suggestions(wordlist)
+        elif verb in ("history", "log"):
+            _show_history()
+        elif verb in ("kit", "expert", "hashcat"):
+            graduate(hashcat, frags)
+        elif verb in ("run", "go", "r", "y", "yes"):
+            try:
+                _size, lp, rp = _attempt_size(left, right, frags, wordlist)
+                args, size, label = compile_attempt(lp, rp)
+            except ValueError as e:
+                say(paint(f"  {e}", YELLOW))
+                continue
+            pw = run_attack(hashcat, args, label, size, confirm=True)
+            if pw:
+                return pw
+        else:
+            say("  not sure what that means - type  help  for the commands.")
+
+
+def enter_workshop(hashcat, frags, wordlist):
+    banner("We didn't guess the shape - now it's over to you")
+    say(text("no-luck"))
+    say()
+    total = _human(cumulative_tried(_runlog_text()))
+    say(f"  We've run the common structures - {paint(total + ' guesses', BOLD)} so far -")
+    say("  and none hit. We can't guess how your password is built, but you remember")
+    say("  things we can't. From here it's a workshop: you compose attempts, we show")
+    say("  the size, keep the running total, and never repeat one. Take your time, and")
+    say("  come back whenever with " + paint("python3 recover.py --workshop", CYAN) + ".")
+    pause("  Ready? Press Enter to open the workshop. ")
+    return workshop(hashcat, frags, wordlist)
+
+
+def run_workshop_standalone():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    banner("Password workshop")
+    if not Path("hash.txt").is_file():
+        say("  No hash.txt here yet. Run " + paint("python3 recover.py", CYAN) +
+            " first to set it up from your .key file.")
+        return
+    frags = "frags.txt" if Path("frags.txt").is_file() else None
+    wordlist = "rockyou.txt" if Path("rockyou.txt").is_file() else None
+    if not frags and not wordlist:
+        say("  No frags.txt or rockyou.txt here yet. Run the main wizard first so the")
+        say("  workshop has pieces to work with.")
+        return
+    hashcat = find_hashcat()
+    pw = workshop(hashcat, frags, wordlist)
+    if pw:
+        win(pw, None, None)
+
+
 def main():
     if "--run" in sys.argv[1:]:
         return run_custom(sys.argv[1:])
+    if "--workshop" in sys.argv[1:]:
+        return run_workshop_standalone()
     try:        # legacy Windows consoles default to a codec that can't print
         sys.stdout.reconfigure(encoding="utf-8")     # the ▸ ≈ · ↻ ✓ glyphs
     except Exception:
@@ -1091,18 +1312,15 @@ def main():
     if cracked_pw:
         win(cracked_pw, key_path, dest)
     else:
-        banner("No luck this round")
-        say(text("no-luck"))
-        rule()
-        say("  Tough luck this round. There's plenty more to try, and everything you've")
-        say("  run is saved in runlog.txt, so nothing gets repeated. What next?")
-        say("    1) Keep going - show me how to drive hashcat myself")
-        say("    2) Stop for now (run me again any time to pick up where you left off)")
-        if ask("  choose 1 or 2: ").strip() == "1":
-            graduate(hashcat, frags)
-        else:
+        try:
+            cracked_pw = enter_workshop(hashcat, frags, wordlist)
+        except KeyboardInterrupt:
+            cracked_pw = None
             say()
-            say("  Okay. Run me again whenever you like - it remembers what you've tried.")
+            say("  Stopped for now. Come back any time with "
+                + paint("python3 recover.py --workshop", CYAN))
+        if cracked_pw:
+            win(cracked_pw, key_path, dest)
 
 
 if __name__ == "__main__":

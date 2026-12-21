@@ -306,11 +306,18 @@ def mask_keyspace(mask):
     return total
 
 
+_LINE_COUNTS = {}
+
+
 def count_lines(path):
     if not path or not Path(path).exists():
         return 0
-    with open(path, "rb") as f:
-        return sum(1 for _ in f)
+    stat = Path(path).stat()
+    key = (str(path), stat.st_size, stat.st_mtime)
+    if key not in _LINE_COUNTS:          # counting 14M rockyou lines is slow; the
+        with open(path, "rb") as f:      # menu re-renders often, so cache per file
+            _LINE_COUNTS[key] = sum(1 for _ in f)
+    return _LINE_COUNTS[key]
 
 
 def rule_count(path):

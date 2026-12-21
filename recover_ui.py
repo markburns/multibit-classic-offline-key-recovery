@@ -1023,17 +1023,6 @@ def _tried_summary():
             f"run{plural}, none matched.")
 
 
-def _spec_text(spec):
-    kind = spec[0]
-    if kind == "chunks":
-        return "your chunks"
-    if kind == "wordlist":
-        return "the word list"
-    if kind == "none":
-        return "(nothing)"
-    return f"{spec[1]} {spec[0]}"
-
-
 def _attempt_size(left, right, frags, wordlist):
     """Keyspace of the composed attempt, without writing any rule file. Raises
     ValueError for an empty attempt or two large lists (the slow combinator)."""
@@ -1051,55 +1040,41 @@ def _attempt_size(left, right, frags, wordlist):
     return size, lp, rp
 
 
-def _ask_count(kind):
-    while True:
-        raw = ask(f"  how many {kind}? (1-8): ").strip()
-        if raw.isdigit() and 1 <= int(raw) <= 8:
-            return int(raw)
-        say("  give a whole number from 1 to 8.")
+def _ready_made(frags, wordlist):
+    """Concrete attempts to offer as a numbered menu, built from the pieces that
+    exist. Each is (plain-English label, left_spec, right_spec)."""
+    items = []
+    if frags:
+        items.append(("your chunks, then a year or PIN (4 digits)", ("chunks",), ("digits", 4)))
+        items.append(("your chunks, then 1 or 2 symbols", ("chunks",), ("symbols", 2)))
+        items.append(("your chunks, then 3 digits", ("chunks",), ("digits", 3)))
+        if wordlist:
+            items.append(("your chunks, then a word from the list", ("chunks",), ("wordlist",)))
+            items.append(("a word from the list, then your chunks", ("wordlist",), ("chunks",)))
+        items.append(("your chunks joined to one another", ("chunks",), ("chunks",)))
+    if wordlist:
+        items.append(("a word from the list, then a year (4 digits)", ("wordlist",), ("digits", 4)))
+        items.append(("a word from the list, then 1 or 2 symbols", ("wordlist",), ("symbols", 2)))
+    if not items:
+        items.append(("4 digits on their own", ("digits", 4), ("none",)))
+    return items
 
 
-def _spec_from_letter(letter, frags, wordlist):
-    letter = letter.strip().lower()
-    if letter in ("c", "chunk", "chunks"):
-        if not frags:
-            say("  no chunks yet - run the main wizard's step 3 to add some.")
-            return None
-        return ("chunks",)
-    if letter in ("w", "word", "words", "wordlist", "list", "rockyou"):
-        if not wordlist:
-            say("  no word list here - download rockyou in the main wizard first.")
-            return None
-        return ("wordlist",)
-    if letter in ("d", "digit", "digits"):
-        return ("digits", _ask_count("digits"))
-    if letter in ("s", "symbol", "symbols"):
-        return ("symbols", _ask_count("symbols"))
-    if letter in ("-", "n", "none", "nothing", "empty"):
-        return ("none",)
-    say("  pieces are: c (chunks)  w (word list)  d (digits)  s (symbols)  - (nothing)")
-    return None
+def _size_blurb(size):
+    out = f"~{_human(size)} guesses"
+    if last_speed():
+        out += ", " + human_duration(size / last_speed()).replace("about ", "")
+    return out
 
 
-def _workshop_help():
-    rule()
-    say(paint("  How the workshop works", BOLD))
-    say("  Build one attempt from two pieces - a left side and a right side - then")
-    say("  run it. We show how big it is, keep the running total, and skip any you've")
-    say("  already run. Keep tweaking and running; stop and come back whenever.")
-    say()
-    say("  pieces:   c chunks · w word list · d digits · s symbols · - nothing")
-    say("  commands:")
-    say("    left <piece> / right <piece>   set each side")
-    say("    swap        swap the two sides")
-    say("    run         run the current attempt")
-    say("    suggest     common endings in your word list (with how common)")
-    say("    history     everything you've run so far")
-    say("    kit         editable hashcat scripts + expert notes")
-    say("    quit        leave (progress is saved)")
-    say()
-    say("  Ideas:  chunks + digits (a bit you know, then a year),  digits + chunks,")
-    say("  chunks + word list,  word list + symbols,  chunks + chunks.")
+def _run_composed(hashcat, left, right, frags, wordlist):
+    try:
+        _size, lp, rp = _attempt_size(left, right, frags, wordlist)
+        args, size, label = compile_attempt(lp, rp)
+    except ValueError as e:
+        say(paint(f"  {e}", YELLOW))
+        return None
+    return run_attack(hashcat, args, label, size, confirm=True)
 
 
 def _show_suggestions(wordlist):
@@ -1128,66 +1103,62 @@ def _show_history():
 
 
 def workshop(hashcat, frags, wordlist):
-    left = ("chunks",) if frags else ("wordlist",)
-    right = ("digits", 4) if frags else ("none",)
     while True:
+        items = _ready_made(frags, wordlist)
         rule()
         say(paint("  Password workshop", BOLD, CYAN))
         say("  " + _tried_summary())
         say()
-        say("  This attempt:   " + paint(_spec_text(left) + "  +  " + _spec_text(right), BOLD))
-        try:
-            size, _lp, _rp = _attempt_size(left, right, frags, wordlist)
-            _say_estimate(size)
-        except ValueError as e:
-            say(paint(f"  ({e})", YELLOW))
+        say("  What should we try next? Type a number and press Enter.")
         say()
-        say("  pieces:  " + paint("c", BOLD) + " chunks   " + paint("w", BOLD) +
-            " word list   " + paint("d", BOLD) + " digits   " + paint("s", BOLD) +
-            " symbols   " + paint("-", BOLD) + " nothing")
-        say("  e.g.  " + paint("left d", CYAN) + "   " + paint("right c", CYAN) +
-            "   then  " + paint("run", CYAN) +
-            "    (swap · suggest · history · kit · help · quit)")
-
-        raw = ask("  > ").strip()
-        if not raw:
-            continue
-        bits = raw.split()
-        verb, arg = bits[0].lower(), (bits[1] if len(bits) > 1 else "")
-        if verb in ("q", "quit", "exit", "stop"):
-            say("  Saved. Pick up where you left off any time with:")
-            say("    " + paint("python3 recover.py --workshop", CYAN))
-            return None
-        if verb in ("help", "h", "?"):
-            _workshop_help()
-        elif verb == "left":
-            spec = _spec_from_letter(arg, frags, wordlist)
-            if spec:
-                left = spec
-        elif verb == "right":
-            spec = _spec_from_letter(arg, frags, wordlist)
-            if spec:
-                right = spec
-        elif verb == "swap":
-            left, right = right, left
-        elif verb in ("suggest", "endings", "common"):
-            _show_suggestions(wordlist)
-        elif verb in ("history", "log"):
-            _show_history()
-        elif verb in ("kit", "expert", "hashcat"):
-            graduate(hashcat, frags)
-        elif verb in ("run", "go", "r", "y", "yes"):
+        for i, (label, left, right) in enumerate(items, 1):
             try:
-                _size, lp, rp = _attempt_size(left, right, frags, wordlist)
-                args, size, label = compile_attempt(lp, rp)
-            except ValueError as e:
-                say(paint(f"  {e}", YELLOW))
-                continue
-            pw = run_attack(hashcat, args, label, size, confirm=True)
+                size, _lp, _rp = _attempt_size(left, right, frags, wordlist)
+                tail = "   " + paint(_size_blurb(size), DIM)
+            except ValueError:
+                tail = ""
+            say("  " + paint(f"{i:>2}", BOLD, CYAN) + "  " + label + tail)
+        say()
+        extras = [
+            ("build my own pattern, part by part (any length)", "build"),
+            ("show the common endings in my word list", "suggest"),
+            ("see what I've already tried", "history"),
+            ("write hashcat scripts to run myself (advanced)", "kit"),
+        ]
+        n = len(items)
+        for j, (label, _key) in enumerate(extras, n + 1):
+            say("  " + paint(f"{j:>2}", BOLD) + "  " + label)
+        say("  " + paint(" 0", BOLD) + "  I'm done for now")
+        say()
+
+        raw = ask("  number: ").strip()
+        if not raw.isdigit():
+            say("  Type one of the numbers above, then Enter.")
+            continue
+        choice = int(raw)
+        if choice == 0:
+            say("  Saved. Come back any time with "
+                + paint("python3 recover.py --workshop", CYAN))
+            return None
+        if 1 <= choice <= n:
+            label, left, right = items[choice - 1]
+            pw = _run_composed(hashcat, left, right, frags, wordlist)
             if pw:
                 return pw
+            continue
+        key = extras[choice - 1 - n][1] if n < choice <= n + len(extras) else None
+        if key == "build":
+            pw = build_shape(hashcat, wordlist, frags)
+            if pw:
+                return pw
+        elif key == "suggest":
+            _show_suggestions(wordlist)
+        elif key == "history":
+            _show_history()
+        elif key == "kit":
+            graduate(hashcat, frags)
         else:
-            say("  not sure what that means - type  help  for the commands.")
+            say("  Type one of the numbers above, then Enter.")
 
 
 def enter_workshop(hashcat, frags, wordlist):

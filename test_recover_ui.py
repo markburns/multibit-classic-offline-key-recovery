@@ -102,18 +102,20 @@ class SuggestedEndingsTests(unittest.TestCase):
 
 
 class WorkshopComposeTests(unittest.TestCase):
-    def setUp(self):
-        old = recover_ui.say
-        recover_ui.say = lambda *a, **k: None       # these paths print hints; hush them
-        self.addCleanup(setattr, recover_ui, "say", old)
+    def test_ready_made_leads_with_a_chunk_attempt_when_chunks_exist(self):
+        items = recover_ui._ready_made("frags.txt", "rockyou.txt")
+        self.assertEqual(items[0][1], ("chunks",))
 
-    def test_letters_map_to_specs(self):
-        self.assertEqual(recover_ui._spec_from_letter("c", "frags.txt", None), ("chunks",))
-        self.assertEqual(recover_ui._spec_from_letter("-", None, None), ("none",))
+    def test_ready_made_without_chunks_never_uses_chunks(self):
+        items = recover_ui._ready_made(None, "rockyou.txt")
+        self.assertTrue(items)
+        for _label, left, right in items:
+            self.assertNotEqual(left, ("chunks",))
+            self.assertNotEqual(right, ("chunks",))
 
-    def test_a_piece_with_no_backing_file_is_unavailable(self):
-        self.assertIsNone(recover_ui._spec_from_letter("w", "frags.txt", None))
-        self.assertIsNone(recover_ui._spec_from_letter("c", None, None))
+    def test_ready_made_with_nothing_falls_back_to_a_mask(self):
+        items = recover_ui._ready_made(None, None)
+        self.assertEqual(items[0][1][0], "digits")
 
     def test_attempt_size_multiplies_piece_sizes(self):
         size, _lp, _rp = recover_ui._attempt_size(("digits", 2), ("symbols", 1), None, None)

@@ -64,6 +64,28 @@ class ColorDefaultTests(unittest.TestCase):
         self.assertTrue(recover_ui._color_default())
 
 
+class WorkshopPartTests(unittest.TestCase):
+    def test_digits_spec_becomes_a_digit_mask(self):
+        p = recover_ui.part_for(("digits", 4), None, None)
+        self.assertEqual(p[0], "mask")
+        self.assertEqual(p[1], "?d?d?d?d")
+
+    def test_symbols_spec_becomes_a_symbol_mask(self):
+        p = recover_ui.part_for(("symbols", 2), None, None)
+        self.assertEqual(p[1], "?s?s")
+
+    def test_none_spec_is_the_empty_part(self):
+        self.assertEqual(recover_ui.part_for(("none",), None, None), recover_ui.NO_PART)
+
+    def test_chunks_spec_reads_the_frags_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "frags.txt"
+            f.write_text("a\nb\nc\n")
+            p = recover_ui.part_for(("chunks",), str(f), None)
+            self.assertEqual(p[0], "list")
+            self.assertEqual(p[2], 3)
+
+
 class CustomRunArgvTests(unittest.TestCase):
     def test_takes_everything_after_the_double_dash(self):
         argv = ["--color", "--run", "--", "-a", "6", "frags.txt", "?d?d?d?d"]

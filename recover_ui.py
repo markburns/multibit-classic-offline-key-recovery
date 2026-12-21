@@ -554,6 +554,12 @@ def stay_offline():
         say("  However you do it: only the signed transaction leaves this machine,")
         say("  never the key, the password, or the .key file.")
         return
+    say()
+    say(paint("  Want real privacy?", BOLD) + " Broadcasting through a public site like")
+    say("  mempool.space shows that server your IP address next to this transaction.")
+    say("  If that matters, broadcast from your own Bitcoin node instead (Bitcoin")
+    say("  Core: `sendrawtransaction <hex>`, or point Electrum at your own node),")
+    say("  ideally over Tor. Overkill for most people, but worth knowing it's there.")
     rule()
     pause("  Broadcast sent? Press Enter. ")
 
@@ -958,6 +964,27 @@ def run_custom(argv):
     else:
         say()
         say("  No match this time - it's recorded in runlog.txt. Try another shape.")
+
+
+# ----------------------------------------------------------------------------
+# the workshop: compose attempts interactively, see sizes, never repeat one
+# ----------------------------------------------------------------------------
+
+def part_for(spec, frags, wordlist):
+    """Turn a workshop piece-spec into a compiler part. Specs: ("chunks",),
+    ("wordlist",), ("digits", k), ("symbols", k), ("none",)."""
+    kind = spec[0]
+    if kind == "none":
+        return NO_PART
+    if kind == "chunks":
+        return list_part(frags, "your chunks")
+    if kind == "wordlist":
+        return list_part(wordlist, "the word list")
+    if kind in ("digits", "symbols"):
+        k = spec[1]
+        token = "?d" if kind == "digits" else "?s"
+        return mask_part(token * k, f"{k} {kind[:-1] if k == 1 else kind}")
+    raise ValueError(f"unknown piece {kind}")
 
 
 def main():

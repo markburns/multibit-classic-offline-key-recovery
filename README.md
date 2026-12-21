@@ -124,6 +124,12 @@ No Android phone? Two fallbacks, both keeping the key offline:
   (or Blockstream's equivalent) — and click Broadcast. It isn't on the main
   dashboard; you need that page. No wallet needed.
 
+For real privacy, broadcasting through a public explorer shows that server your
+IP address alongside the transaction. If that matters to you, broadcast from your
+own Bitcoin node instead (Bitcoin Core's `sendrawtransaction <hex>`, or Electrum
+pointed at your own node), ideally over Tor. It's overkill for most people, but
+worth knowing the option exists.
+
 (iOS has no official Electrum app. Use the USB or block-explorer fallback.)
 
 A QR holds one small transaction fine. A sweep from an address with many tiny

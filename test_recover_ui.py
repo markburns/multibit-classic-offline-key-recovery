@@ -87,6 +87,20 @@ class WorkshopPartTests(unittest.TestCase):
             self.assertEqual(p[2], 3)
 
 
+class SuggestedEndingsTests(unittest.TestCase):
+    def test_endings_come_from_the_list_lead_with_empty_and_skip_long_tails(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "w.txt"
+            f.write_text("\n".join(["love1", "love1", "love1", "cat12", "cat12",
+                                     "a1234567", "a1234567", "a1234567", "a1234567"]))
+            endings, _pct = recover_ui._suggested_endings(str(f))
+            self.assertEqual(endings[0], "")              # always try the bare chunk
+            self.assertIn("1", endings)
+            self.assertIn("12", endings)
+            self.assertNotIn("1234567", endings)          # too long to bake in
+            self.assertNotIn("!@", endings)               # no longer a hand-picked default
+
+
 class WorkshopComposeTests(unittest.TestCase):
     def test_letters_map_to_specs(self):
         self.assertEqual(recover_ui._spec_from_letter("c", "frags.txt", None), ("chunks",))

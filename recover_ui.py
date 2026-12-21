@@ -274,7 +274,7 @@ def do_rockyou_step():
 # step 3: collect the chunks you remember
 # ----------------------------------------------------------------------------
 
-def do_fragments_step():
+def do_fragments_step(wordlist):
     banner("Step 3 of 4:  the bits you remember (optional but powerful)")
     say(text("step3-fragments"))
     say()
@@ -288,19 +288,39 @@ def do_fragments_step():
         say("  Skipping fragments.")
         return None
 
-    suffixes = ["", "!", "!@", "1", "123", "_"]
     say()
-    say("  I'll also try each fragment with common endings: "
-        + ", ".join(repr(s) for s in suffixes if s))
-    extra = ask("  Any specific ending to add (like a year '2013')? (Enter to skip): ")
-    if extra:
-        suffixes.append(extra)
+    say("  Reading the endings real passwords use most, from your word list...")
+    endings, pct = _suggested_endings(wordlist)
+    shown = [e for e in endings if e]
+    if shown:
+        say("  I'll try each fragment with these common endings (and the % of words")
+        say("  in your list that end that way - evidence, not a hunch):")
+        say("    " + "   ".join(f"{paint(e, BOLD)} ({pct.get(e, 0):.1f}%)" for e in shown))
+    extra = ask("  Add your own endings too - a year like 2013, or something like !@\n"
+                "  (comma separated, or Enter to keep just those): ")
+    for e in extra.split(","):
+        e = e.strip()
+        if e and e not in endings:
+            endings.append(e)
 
-    frags = expand_fragments(bases, suffixes)
+    frags = expand_fragments(bases, endings)
     Path("frags.txt").write_text("\n".join(frags) + "\n")
     Path(FRAG_BASES_FILE).write_text("\n".join(bases) + "\n")
     say(f"  Built frags.txt with {len(frags)} variations (case, o-to-0, endings).")
     return "frags.txt"
+
+
+def _suggested_endings(wordlist):
+    """Endings to try on each fragment, drawn from the word list itself: the
+    most common short trailing tokens, with "" (the bare chunk) always first.
+    Returns (endings, {token: percent}). No hand-picked affixes, so nothing is
+    fitted to one known password."""
+    top = affix_stats(wordlist, "suffix", top_n=12) if wordlist else []
+    pct = {tok: p for tok, _n, p in top}
+    picks = [tok for tok, _n, _p in top if len(tok) <= 4][:5]
+    if not picks:                       # no list (or a tiny one): a plain fallback
+        picks = ["1", "123", "!"]
+    return [""] + picks, pct
 
 
 # ----------------------------------------------------------------------------
@@ -1241,7 +1261,7 @@ def main():
 
     wordlist = do_rockyou_step()
     go_offline_now()
-    frags = do_fragments_step()
+    frags = do_fragments_step(wordlist)
 
     banner("Step 4 of 4:  try to recover the password")
     say(text("step4-batches"))

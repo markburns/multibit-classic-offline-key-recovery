@@ -86,7 +86,7 @@ __all__ = [
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
     "_prepend_rule", "_sample_chunks", "write_prepend_rules", "_mask_escape",
     "_fast_wordmask", "record_speed", "last_speed", "human_duration",
-    "_file_fingerprint", "_signature", "_args_seen", "_escape_literal",
+    "_file_fingerprint", "_signature", "_batch_signature", "_args_seen", "_escape_literal",
     "describe_shape", "_length_choices", "_mask_of", "_enumerate_side",
     "compile_shape", "decrypt_to_wif", "build_cmd", "clean_path",
     "_append_rule", "affix_stats", "cumulative_tried", "explain_run",
@@ -639,13 +639,32 @@ def _signature(args):
     return " ".join(out)
 
 
+def _current_hash_id():
+    """A short id for the wallet being attacked, from the hash in hash.txt, so
+    'already tried' means 'against THIS wallet'. Without it, the same batch run
+    against a different .key in the same folder would be skipped as a duplicate."""
+    try:
+        return hashlib.sha256(Path("hash.txt").read_bytes()).hexdigest()[:12]
+    except OSError:
+        return "nohash"
+
+
+_HASH_MARKER = " ##"
+
+
+def _batch_signature(args):
+    """The runlog identity of a batch: its flags and list contents, tied to the
+    wallet it ran against."""
+    return f"{_signature(args)}{_HASH_MARKER}{_current_hash_id()}"
+
+
 def _args_seen(args):
-    """True if a batch with these flags and these exact list contents was run
-    before (recorded in runlog.txt). Different fragments -> not seen."""
+    """True if this batch was already run against THIS wallet (recorded in
+    runlog.txt). Different fragments, or a different wallet, count as not seen."""
     p = Path("runlog.txt")
     if not p.exists():
         return False
-    sig = _signature(args)
+    sig = _batch_signature(args)
     marker = " RUN "
     for line in p.read_text().splitlines():
         i = line.find(marker)
@@ -722,6 +741,7 @@ def explain_run(signature):
     """Turn a runlog signature (the hashcat flags of one run) into
     (plain_english, example_guess). example_guess is '' when there's nothing
     concrete to show."""
+    signature = signature.split(_HASH_MARKER)[0]      # drop the per-wallet marker
     toks, mode, rule_file, positional = signature.split(), None, None, []
     i = 0
     while i < len(toks):

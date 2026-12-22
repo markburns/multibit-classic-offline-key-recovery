@@ -423,7 +423,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None):
         say(paint("  skipped", DIM))
         return None
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    log(f"[{stamp}] RUN {_signature(args)}")
+    log(f"[{stamp}] RUN {_batch_signature(args)}")
 
     _show_progress("  setting up on your graphics card (a few seconds)...")
     password = None

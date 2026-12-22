@@ -307,10 +307,25 @@ class SeenBatchTests(unittest.TestCase):
         with open("frags.txt", "w") as fh:
             fh.write("alpha\n")
         args = ["-a", "1", "frags.txt", "frags.txt"]
-        recover.log(f"[2026-01-01 00:00] RUN {recover._signature(args)}")
+        recover.log(f"[2026-01-01 00:00] RUN {recover._batch_signature(args)}")
         self.assertTrue(recover._args_seen(args))
         with open("frags.txt", "w") as fh:
             fh.write("something else\n")
+        self.assertFalse(recover._args_seen(args))
+
+    def test_the_same_batch_against_a_different_wallet_is_not_seen(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        with open("frags.txt", "w") as fh:
+            fh.write("alpha\n")
+        Path("hash.txt").write_text("$multibit$1*aaaa*bbbb")
+        args = ["-a", "0", "frags.txt"]
+        recover.log(f"[2026-01-01 00:00] RUN {recover._batch_signature(args)}")
+        self.assertTrue(recover._args_seen(args))
+        Path("hash.txt").write_text("$multibit$1*cccc*dddd")   # a different wallet
         self.assertFalse(recover._args_seen(args))
 
 

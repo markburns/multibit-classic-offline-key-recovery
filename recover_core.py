@@ -89,7 +89,7 @@ __all__ = [
     "_file_fingerprint", "_signature", "_args_seen", "_escape_literal",
     "describe_shape", "_length_choices", "_mask_of", "_enumerate_side",
     "compile_shape", "decrypt_to_wif", "build_cmd", "clean_path",
-    "_append_rule", "affix_stats", "cumulative_tried",
+    "_append_rule", "affix_stats", "cumulative_tried", "explain_run",
     "NO_PART", "list_part", "mask_part", "write_append_rules", "compile_attempt",
     "WORKSHOP_RULE_FILE", "WORKSHOP_RULE_CAP",
 ]
@@ -548,6 +548,105 @@ def _args_seen(args):
         if i != -1 and line[i + len(marker):].strip() == sig:
             return True
     return False
+
+
+# ----------------------------------------------------------------------------
+# turning a logged run back into plain English, for the history view
+#
+# runlog.txt stores each run by its hashcat flags (so duplicates can be
+# skipped), which is unreadable to a beginner. explain_run reads those flags
+# and says, in words, what was tried - plus an example guess for masks.
+
+_CLASS_WORD = {"d": "digits", "l": "lowercase letters", "u": "uppercase letters",
+               "s": "symbols", "a": "characters of any type", "h": "hex digits",
+               "H": "hex digits", "b": "bytes"}
+_CLASS_EG = {"d": "0", "l": "a", "u": "A", "s": "!", "a": "x", "h": "f", "H": "F", "b": "?"}
+
+
+def _singular(name):
+    return name[:-1] if name.endswith("s") else name
+
+
+def _describe_mask(mask):
+    """A hashcat mask like '?d?d?s' -> ('2 digits, then 1 symbol', '00!')."""
+    desc, example, i = [], [], 0
+    while i < len(mask):
+        if mask[i] == "?" and i + 1 < len(mask):
+            cls = mask[i + 1]
+            n, i = 1, i + 2
+            while mask[i:i + 2] == "?" + cls:
+                n, i = n + 1, i + 2
+            name = _CLASS_WORD.get(cls, "characters")
+            desc.append(f"{n} {name}" if n != 1 else f"1 {_singular(name)}")
+            example.append(_CLASS_EG.get(cls, "x") * n)
+        else:
+            desc.append(f"the character '{mask[i]}'")
+            example.append(mask[i])
+            i += 1
+    return ", then ".join(desc), "".join(example)
+
+
+def _rule_phrase(rule_file):
+    name = Path(rule_file).name.lower()
+    if "prepend" in name:
+        return ", each with one of your chunks added to the front"
+    if "append" in name:
+        return ", each with one of your chunks added to the end"
+    if "mutation" in name:
+        return ", each tweaked the common ways (capitals, leetspeak, short endings)"
+    if "workshop" in name:
+        return ", each combined with one of your chunks"
+    return f", with the rules in {Path(rule_file).name}"
+
+
+def _wordlist_phrase(path):
+    return f"every word in {Path(path).name}"
+
+
+def _mask_or_file(token):
+    """A mode-3 argument is either a mask string or a .hcmask file of masks."""
+    if token.endswith(".hcmask"):
+        if "chunk" in Path(token).name.lower():
+            return "each of your chunks followed by a brute-forced ending", ""
+        return f"a set of brute-force patterns from {Path(token).name}", ""
+    return _describe_mask(token)
+
+
+def explain_run(signature):
+    """Turn a runlog signature (the hashcat flags of one run) into
+    (plain_english, example_guess). example_guess is '' when there's nothing
+    concrete to show."""
+    toks, mode, rule_file, positional = signature.split(), None, None, []
+    i = 0
+    while i < len(toks):
+        tok = toks[i].split("#", 1)[0]          # drop the content fingerprint
+        if tok == "-a" and i + 1 < len(toks):
+            mode, i = toks[i + 1], i + 2
+            continue
+        if tok == "-r" and i + 1 < len(toks):
+            rule_file, i = toks[i + 1].split("#", 1)[0], i + 2
+            continue
+        if not tok.startswith("-"):
+            positional.append(tok)
+        i += 1
+
+    if mode == "0" and positional:
+        english = _wordlist_phrase(positional[0])
+        if rule_file:
+            english += _rule_phrase(rule_file)
+        return english, ""
+    if mode == "3" and positional:
+        return _mask_or_file(positional[0])
+    if mode == "6" and len(positional) >= 2:
+        desc, eg = _describe_mask(positional[1])
+        return f"{_wordlist_phrase(positional[0])}, then {desc}", "<word>" + eg
+    if mode == "7" and len(positional) >= 2:
+        desc, eg = _describe_mask(positional[0])
+        return f"{desc}, then {_wordlist_phrase(positional[1])}", eg + "<word>"
+    if mode == "1" and len(positional) >= 2:
+        return (f"{_wordlist_phrase(positional[0])} joined to "
+                f"{_wordlist_phrase(positional[1])}", "")
+    return signature, ""
 
 
 # ----------------------------------------------------------------------------

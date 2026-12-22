@@ -469,5 +469,43 @@ class CleanPathTests(unittest.TestCase):
         self.assertEqual(recover.clean_path(r"/a/My\ Wallet/w.key"), "/a/My Wallet/w.key")
 
 
+class ExplainRunTests(unittest.TestCase):
+    def test_wordlist_with_prepend_rule_mentions_front(self):
+        english, _eg = recover.explain_run("-a 0 rockyou.txt#abc -r frags-prepend.rule#def")
+        self.assertIn("every word in rockyou.txt", english)
+        self.assertIn("front", english)
+
+    def test_wordlist_with_mutations_rule_says_tweaked(self):
+        english, _eg = recover.explain_run("-a 0 rockyou.txt -r rules/mutations.rule#x")
+        self.assertIn("tweak", english.lower())
+
+    def test_plain_digit_then_symbol_mask_with_example(self):
+        english, example = recover.explain_run("-a 3 ?d?d?d?d?d?d?d?d?s?s")
+        self.assertIn("8 digits", english)
+        self.assertIn("2 symbols", english)
+        self.assertEqual(example, "00000000!!")
+
+    def test_single_class_is_singular(self):
+        english, _eg = recover.explain_run("-a 3 ?d")
+        self.assertIn("1 digit", english)
+        self.assertNotIn("1 digits", english)
+
+    def test_chunk_hcmask_names_chunks(self):
+        english, _eg = recover.explain_run("-a 3 chunk-masks.hcmask#abc")
+        self.assertIn("chunk", english.lower())
+
+    def test_wordlist_then_digits_mode6(self):
+        english, example = recover.explain_run("-a 6 rockyou.txt ?d?d")
+        self.assertIn("every word in rockyou.txt", english)
+        self.assertIn("2 digits", english)
+        self.assertTrue(example.endswith("00"))
+
+    def test_digits_then_wordlist_mode7(self):
+        english, _eg = recover.explain_run("-a 7 ?d?d rockyou.txt")
+        self.assertIn("2 digits", english)
+        self.assertIn("every word in rockyou.txt", english)
+        self.assertLess(english.index("2 digits"), english.index("every word"))
+
+
 if __name__ == "__main__":
     unittest.main()

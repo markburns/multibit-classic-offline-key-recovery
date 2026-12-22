@@ -1120,15 +1120,50 @@ def _show_suggestions(wordlist):
     say("  add the exact ending to your chunks when the wizard asks in step 3.")
 
 
+def _parse_runlog(body):
+    """Pair each RUN line with the outcome line that follows it. Returns a list
+    of (time_text, signature, outcome_text), oldest first."""
+    entries, current = [], None
+    for ln in body.splitlines():
+        marker = ln.find("] RUN ")
+        if marker != -1:
+            stamp = ln[ln.find("[") + 1:ln.find("]")]
+            when = stamp.split(" ", 1)[1] if " " in stamp else stamp
+            current = [when, ln[marker + len("] RUN "):].strip(), "ran"]
+            entries.append(current)
+        elif current is not None and ln.strip():
+            current[2] = ln.strip()
+    return entries
+
+
+def _outcome_phrase(line):
+    low = line.lower()
+    if low.startswith("cracked"):
+        return "FOUND IT", GREEN
+    if "no match" in low:
+        return "no match", DIM
+    if "stopped by you" in low:
+        return "you stopped this one", YELLOW
+    if low.startswith("stopped"):
+        return "hashcat stopped early", YELLOW
+    return line, DIM
+
+
 def _show_history():
     rule()
     body = _runlog_text()
     if not body.strip():
         say("  Nothing run yet.")
         return
-    say(paint("  Recent runs (newest last):", BOLD))
-    for ln in [ln for ln in body.splitlines() if ln.strip()][-16:]:
-        say("    " + ln)
+    say(paint("  What you've tried so far (newest last):", BOLD))
+    say()
+    for when, sig, outcome in _parse_runlog(body)[-12:]:
+        english, example = explain_run(sig)
+        phrase, colour = _outcome_phrase(outcome)
+        say("  " + paint("•", CYAN) + " " + english)
+        if example:
+            say(paint(f"      like:  {example}", DIM))
+        say(paint(f"      {when}   {phrase}", colour))
 
 
 def workshop(hashcat, frags, wordlist):

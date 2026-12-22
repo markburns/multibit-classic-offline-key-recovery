@@ -176,6 +176,25 @@ class CompileBuiltTests(unittest.TestCase):
             recover_ui._compile_built(
                 [("list",), ("set", "d", 1, 1), ("list",)], None, "w.txt")
 
+    def test_common_word_slot_uses_the_bundled_list(self):
+        self._in_tmp()
+        built = recover_ui._compile_built([("common",), ("set", "d", 2, 2)], None, None)
+        self.assertEqual(built["kind"], "shape")
+        n = recover_core.count_lines(recover_ui._common_words_path())
+        self.assertEqual(built["size"], n * 100)
+
+    def test_common_word_next_to_a_big_word_combines(self):
+        self._in_tmp()
+        wl = self._f("words.txt", [f"w{i}" for i in range(5)])
+        built = recover_ui._compile_built([("common",), ("list",)], None, wl)
+        self.assertEqual(built["kind"], "two")
+
+    def test_two_dictionary_words_with_a_gap_is_refused(self):
+        self._in_tmp()
+        with self.assertRaises(ValueError):
+            recover_ui._compile_built(
+                [("common",), ("set", "d", 1, 1), ("list",)], None, "w.txt")
+
 
 class CustomRunArgvTests(unittest.TestCase):
     def test_takes_everything_after_the_double_dash(self):

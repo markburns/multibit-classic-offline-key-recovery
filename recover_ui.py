@@ -964,6 +964,11 @@ def run_custom(argv):
 # the workshop: compose attempts interactively, see sizes, never repeat one
 # ----------------------------------------------------------------------------
 
+def _common_words_path():
+    p = HERE / "common-words.txt"
+    return str(p) if p.is_file() else None
+
+
 def _describe_built(segments, colour=False):
     names = []
     for s in segments:
@@ -971,6 +976,8 @@ def _describe_built(segments, colour=False):
             label = "your chunk"
         elif s[0] == "list":
             label = "a word from the list"
+        elif s[0] == "common":
+            label = "a common word"
         elif s[0] == "lit":
             label = f"'{s[1]}'"
         else:                                   # ("set", cls, lo, hi)
@@ -981,15 +988,22 @@ def _describe_built(segments, colour=False):
     return ", then ".join(names)
 
 
-_TWO_BIG_WORDS = (
-    "You've asked for two words from the big list, and hashcat can only draw "
-    "from one big list per run. Keep one as 'a word from the list', and if you "
-    "know the other, type it with option 7 (exact text).")
+_WORD_KINDS = ("chunks", "list", "common")
 
-_CHUNKS_TWO_SPOTS = (
-    "Your chunks are used in two separate spots with other parts between them. "
-    "I can wrap your chunks around ONE word (or one brute-forced part), but not "
-    "in two places at once. Put your chunks in a single spot.")
+_WORDS_NOT_ADJACENT = (
+    "This shape has two separate word slots with other parts between them. I can "
+    "wrap your CHUNKS around a single word, but I can't weave two dictionary words "
+    "apart like that. Put the two words right next to each other, or turn one of "
+    "them into chunks or exact text (option 7).")
+
+
+def _slot_source(seg, frags, wordlist, common):
+    return {"chunks": frags, "list": wordlist, "common": common}[seg[0]]
+
+
+def _slot_label(seg):
+    return {"chunks": "your chunk", "list": "a word from the list",
+            "common": "a common word"}[seg[0]]
 
 
 def _affix_chunk_words(frags):
@@ -1016,44 +1030,36 @@ def _affix_compile(segments, big_index, frags, wordlist):
 
 def _compile_built(segments, frags, wordlist):
     """Compile a built-up pattern into a runnable plan. Returns either
-    {"kind":"two", args, size, label} for an attempt built from rules, or
-    {"kind":"shape", plans, source, size} for one word with masks/text around it.
-    Raises ValueError(reason) for shapes hashcat can't run."""
+    {"kind":"two", args, size, label} for an attempt built from two lists or
+    baked rules, or {"kind":"shape", plans, source, size} for one word with
+    masks/text around it. Raises ValueError(reason) for shapes hashcat can't run."""
+    common = _common_words_path()
+    wordslots = [i for i, s in enumerate(segments) if s[0] in _WORD_KINDS]
     big = [i for i, s in enumerate(segments) if s[0] == "list"]
     chunk = [i for i, s in enumerate(segments) if s[0] == "chunks"]
-    words = big + chunk
 
-    # two whole words, nothing else: prepend/append one onto the other directly
-    if len(words) == 2 and len(segments) == 2:
-        def side(seg):
-            if seg[0] == "chunks":
-                return list_part(frags, "your chunk")
-            return list_part(wordlist, "a word from the list")
-        args, size, label = compile_attempt(side(segments[0]), side(segments[1]))
+    # two whole words, nothing else: combine them directly (bake the smaller as
+    # rules onto the larger, or the combinator when both are big)
+    if len(wordslots) == 2 and len(segments) == 2:
+        def part(seg):
+            return list_part(_slot_source(seg, frags, wordlist, common), _slot_label(seg))
+        args, size, label = compile_attempt(part(segments[0]), part(segments[1]))
         return {"kind": "two", "args": args, "size": size, "label": label}
 
-    if len(big) >= 2:
-        raise ValueError(_TWO_BIG_WORDS)
-
-    # one word from the big list, with chunks (and maybe symbols/text) around it:
-    # keep the big list as the word source and bake the wrap into rules
-    if len(big) == 1 and chunk:
+    # one big word wrapped by chunks (+ symbols / text): keep the big list as the
+    # word source and bake the wrap into rules
+    if len(big) == 1 and chunk and len(wordslots) == 1 + len(chunk):
         return _affix_compile(segments, big[0], frags, wordlist)
 
-    if len(chunk) >= 2:
-        if len(segments) == 2:
-            def side(seg):
-                return list_part(frags, "your chunk")
-            args, size, label = compile_attempt(side(segments[0]), side(segments[1]))
-            return {"kind": "two", "args": args, "size": size, "label": label}
-        raise ValueError(_CHUNKS_TWO_SPOTS)
+    if len(wordslots) >= 2:
+        raise ValueError(_WORDS_NOT_ADJACENT)
 
     # 0 or 1 word slot, plus masks/literals: the shape compiler (hybrid / bake)
     source = None
     converted = []
     for s in segments:
-        if s[0] in ("chunks", "list"):
-            source = frags if s[0] == "chunks" else wordlist
+        if s[0] in _WORD_KINDS:
+            source = _slot_source(s, frags, wordlist, common)
             converted.append(("word",))
         else:
             converted.append(s)
@@ -1072,6 +1078,8 @@ def _ask_part(frags, wordlist):
         opts.append(("one of your chunks  (I try each - you don't type it)", ("chunks",)))
     if wordlist:
         opts.append(("a word from the list  (I try each)", ("list",)))
+    if _common_words_path():
+        opts.append(("a common word  (from a short built-in list of ~10k)", ("common",)))
     opts.append(("digits", ("set", "d")))
     opts.append(("symbols", ("set", "s")))
     opts.append(("letters", ("set", "L")))
@@ -1087,7 +1095,7 @@ def _ask_part(frags, wordlist):
         say("  Type one of the numbers above.")
         return _ask_part(frags, wordlist)
     tag = opts[int(raw) - 1][1]
-    if tag[0] in ("chunks", "list"):
+    if tag[0] in _WORD_KINDS:
         return (tag[0],)
     if tag == ("lit",):
         text_in = ask("    type the exact text: ").strip()

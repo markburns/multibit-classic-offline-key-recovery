@@ -429,16 +429,16 @@ class CompileAttemptTests(unittest.TestCase):
                          recover._prepend_rule("pre"))        # the small one, prepended
         self.assertEqual(size, 1 * 3)
 
-    def test_two_big_lists_are_refused(self):
-        import tempfile
+    def test_two_big_lists_use_the_combinator(self):
         a = recover.list_part(self._list([str(i) for i in range(5)]))
         b = recover.list_part(self._list([str(i) for i in range(5)]))
         # force both "big" by lowering the cap
         old = recover.WORKSHOP_RULE_CAP
         recover.WORKSHOP_RULE_CAP = 3
         self.addCleanup(setattr, recover, "WORKSHOP_RULE_CAP", old)
-        with self.assertRaises(ValueError):
-            recover.compile_attempt(a, b)
+        args, size, _label = recover.compile_attempt(a, b)
+        self.assertEqual(args[:2], ["-a", "1"])
+        self.assertEqual(size, 25)
 
 
 class CleanPathTests(unittest.TestCase):

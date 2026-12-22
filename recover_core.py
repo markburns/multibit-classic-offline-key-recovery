@@ -524,8 +524,9 @@ def compile_attempt(left, right):
     if ak == "mask" and bk == "mask":
         return (["-a", "3", av + bv], size, label)
     if min(asz, bsz) > WORKSHOP_RULE_CAP:
-        raise ValueError("both sides are large lists - give one side a mask "
-                         "or a smaller list")
+        # both sides are big word lists: the combinator glues every word of one
+        # to every word of the other. The caller shows the (large) size first.
+        return (["-a", "1", av, bv], size, label)
     if asz <= bsz:
         write_prepend_rules(av, WORKSHOP_RULE_FILE)      # av in front of each bv word
         return (["-a", "0", bv, "-r", WORKSHOP_RULE_FILE], size, label)

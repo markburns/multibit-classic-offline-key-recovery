@@ -1070,7 +1070,7 @@ def _compile_built(segments, frags, wordlist):
             "size": sum(p["count"] for p in plans)}
 
 
-def _ask_part(frags, wordlist):
+def _ask_part(frags, wordlist, segments=()):
     rule()
     say("  Add the next part of the password (left to right). What is it?")
     opts = []
@@ -1088,18 +1088,21 @@ def _ask_part(frags, wordlist):
     for i, (label, _t) in enumerate(opts, 1):
         say("    " + paint(str(i), BOLD, CYAN) + "  " + label)
     say("    " + paint("Enter", BOLD) + "  that's the whole password - done")
+    if segments:
+        say()
+        say("    so far: " + _describe_built(list(segments), colour=True))
     raw = ask("  number (or Enter to finish): ").strip()
     if not raw:
         return None
     if not (raw.isdigit() and 1 <= int(raw) <= len(opts)):
         say("  Type one of the numbers above.")
-        return _ask_part(frags, wordlist)
+        return _ask_part(frags, wordlist, segments)
     tag = opts[int(raw) - 1][1]
     if tag[0] in _WORD_KINDS:
         return (tag[0],)
     if tag == ("lit",):
         text_in = ask("    type the exact text: ").strip()
-        return ("lit", text_in) if text_in else _ask_part(frags, wordlist)
+        return ("lit", text_in) if text_in else _ask_part(frags, wordlist, segments)
     cls = tag[1]
     count = ask(f"    how many {SET_NAME[cls]}?  (a number, or a range like 2-4): ")
     try:
@@ -1111,7 +1114,7 @@ def _ask_part(frags, wordlist):
             raise ValueError
     except ValueError:
         say("    Give a whole number like 3, or a range like 2-4.")
-        return _ask_part(frags, wordlist)
+        return _ask_part(frags, wordlist, segments)
     return ("set", cls, lo, hi)
 
 
@@ -1120,11 +1123,10 @@ def build_attempt(hashcat, frags, wordlist):
     say(text("shape-intro"))
     segments = []
     while True:
-        seg = _ask_part(frags, wordlist)
+        seg = _ask_part(frags, wordlist, segments)
         if seg is None:
             break
         segments.append(seg)
-        say("    so far: " + _describe_built(segments, colour=True))
     if not segments:
         say("  Nothing to build. Back to the menu.")
         return None

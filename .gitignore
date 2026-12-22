@@ -21,6 +21,8 @@
 /my-attacks.bat
 /workshop.rule
 /shape.rule
+/.recover-runs/
+/.recover-delta
 
 # A wallet key must never be committed, wherever it sits.
 *.key

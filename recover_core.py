@@ -93,6 +93,8 @@ __all__ = [
     "NO_PART", "list_part", "mask_part", "write_append_rules", "compile_attempt",
     "WORKSHOP_RULE_FILE", "WORKSHOP_RULE_CAP", "AFFIX_RULE_FILE",
     "write_affix_rules", "_side_count",
+    "RUNS_DIR", "DELTA_FILE", "plan_incremental", "mark_completed",
+    "completed_hashes",
 ]
 
 
@@ -671,6 +673,160 @@ def _args_seen(args):
         if i != -1 and line[i + len(marker):].strip() == sig:
             return True
     return False
+
+
+# ----------------------------------------------------------------------------
+# resuming a batch: run only the lines not already searched
+#
+# The dedup above skips a batch only when it is byte-for-byte identical to one
+# already run. But people EDIT their fragments - add a word, fix a typo - and
+# then the whole list would start again from the top. This layer tracks, per
+# wallet and per attack, the individual lines of the one file that grows when
+# you add a fragment: the wordlist itself, or the rule file the chunks get baked
+# into. Appending a word then runs only the new word, not the millions already
+# tried. Lines are tracked by a short hash of their text, so reordering or
+# removing a line never loses progress. A line counts as done only once the run
+# that covered it finished - an interrupted run marks nothing.
+
+RUNS_DIR = ".recover-runs"
+DELTA_FILE = ".recover-delta"
+_FLAG_TAKES_VALUE = {"-a", "-r", "-1", "-2", "-3", "-4", "-m", "-j", "-k"}
+
+
+def _parse_attack(args):
+    """Pull the mode, the positional operands' indices, and the -r rule index
+    out of a hashcat attack's args."""
+    mode, positionals, rules_idx = None, [], None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "-a" and i + 1 < len(args):
+            mode, i = args[i + 1], i + 2
+            continue
+        if a == "-r" and i + 1 < len(args):
+            rules_idx, i = i + 1, i + 2
+            continue
+        if a in _FLAG_TAKES_VALUE:
+            i += 2
+            continue
+        if a.startswith("-"):
+            i += 1
+            continue
+        positionals.append(i)
+        i += 1
+    return mode, positionals, rules_idx
+
+
+def _delta_arg_index(args):
+    """Index in args of the file that grows when you add a fragment - the one we
+    track line by line. That's the rule file when chunks are baked into rules,
+    otherwise the wordlist (modes 0/6/7). A pure mask (-a 3) and the combinator
+    (-a 1) have no such file and fall back to whole-batch dedup."""
+    mode, positionals, rules_idx = _parse_attack(args)
+    if rules_idx is not None:
+        return rules_idx
+    if mode in ("0", "6") and positionals:
+        return positionals[0]
+    if mode == "7" and len(positionals) >= 2:
+        return positionals[1]
+    return None
+
+
+def _line_entries(path):
+    """[(line, short_hash)] for each non-blank line, order preserved."""
+    out = []
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                s = line.rstrip("\n")
+                if s:
+                    digest = hashlib.sha256(s.encode("utf-8", "ignore")).hexdigest()
+                    out.append((s, digest[:12]))
+    except OSError:
+        pass
+    return out
+
+
+def _run_key(args):
+    """An id for this attack that ignores the CONTENTS of the tracked file but
+    changes if anything else does: the wallet, the mode, the static list, the
+    mask, or the rules when it's the list being tracked. A changed key means a
+    different search, so progress starts fresh."""
+    delta = _delta_arg_index(args)
+    parts = [_current_hash_id()]
+    for i, a in enumerate(args):
+        if i == delta:
+            parts.append("delta:" + Path(a).name)
+        elif Path(a).is_file():
+            parts.append(_file_fingerprint(a) or a)
+        else:
+            parts.append(a)
+    return hashlib.sha256(" ".join(parts).encode()).hexdigest()[:16]
+
+
+def _done_path(run_key):
+    return Path(RUNS_DIR) / f"{run_key}.done"
+
+
+def completed_hashes(run_key):
+    """The line hashes already searched for this attack against this wallet."""
+    if not run_key:
+        return set()
+    p = _done_path(run_key)
+    if not p.exists():
+        return set()
+    return {ln.strip() for ln in p.read_text().splitlines()
+            if ln.strip() and not ln.startswith("#")}
+
+
+def mark_completed(run_key, hashes, header=None):
+    """Record that these line hashes have now been fully searched. Call only
+    after the run that covered them finished, never mid-run."""
+    if not run_key or not hashes:
+        return
+    Path(RUNS_DIR).mkdir(exist_ok=True)
+    p = _done_path(run_key)
+    is_new = not p.exists()
+    existing = completed_hashes(run_key)
+    fresh = [h for h in hashes if h not in existing]
+    if not fresh:
+        return
+    with open(p, "a") as f:
+        if is_new and header:
+            f.write(f"# {header}\n")
+        f.write("\n".join(fresh) + "\n")
+
+
+def plan_incremental(args):
+    """Work out what actually needs running, given what's already been searched
+    against this wallet. Returns (kind, run_args, run_key, hashes):
+
+        ("full",  args,     key,  all_hashes)  run the whole thing, then mark
+        ("full",  args,     None, [])          not trackable (mask / combinator)
+        ("delta", new_args, key,  new_hashes)  run only the new lines, then mark
+        ("skip",  None,     key,  [])          already fully searched
+
+    For a delta run, new_args points the tracked file at DELTA_FILE, which holds
+    just the lines not yet searched. On a completed run the caller passes the
+    returned hashes to mark_completed.
+    """
+    delta = _delta_arg_index(args)
+    if delta is None:
+        return ("full", args, None, [])
+    run_key = _run_key(args)
+    done = completed_hashes(run_key)
+    entries = _line_entries(args[delta])
+    if not entries:
+        return ("full", args, run_key, [])
+    todo = [(ln, h) for ln, h in entries if h not in done]
+    if not todo:
+        return ("skip", None, run_key, [])
+    if len(todo) == len(entries):
+        return ("full", args, run_key, [h for _, h in entries])
+    Path(DELTA_FILE).write_text("\n".join(ln for ln, _ in todo) + "\n")
+    new_args = list(args)
+    new_args[delta] = DELTA_FILE
+    return ("delta", new_args, run_key, [h for _, h in todo])
 
 
 # ----------------------------------------------------------------------------

@@ -562,5 +562,117 @@ class AffixRulesTests(unittest.TestCase):
             recover.write_affix_rules([("set", "a", 3, 3)], [], [], "x.rule", 1000)
 
 
+class IncrementalRunTests(unittest.TestCase):
+    """Part B: run only the lines not already searched when a list/rule file grows."""
+
+    def _dir(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        old = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, old)
+        Path("hash.txt").write_text("$multibit$1*aaaa*bbbb")
+        return d
+
+    def _write(self, name, lines):
+        Path(name).write_text("\n".join(lines) + "\n")
+        return name
+
+    def test_a_fresh_list_runs_in_full(self):
+        self._dir()
+        self._write("w.txt", ["a", "b", "c"])
+        kind, run_args, _key, _h = recover.plan_incremental(["-a", "0", "w.txt"])
+        self.assertEqual(kind, "full")
+        self.assertEqual(run_args, ["-a", "0", "w.txt"])
+
+    def test_after_completion_the_same_list_is_skipped(self):
+        self._dir()
+        self._write("w.txt", ["a", "b", "c"])
+        _kind, _ra, key, hashes = recover.plan_incremental(["-a", "0", "w.txt"])
+        recover.mark_completed(key, hashes)
+        kind2, run_args2, _k2, _h2 = recover.plan_incremental(["-a", "0", "w.txt"])
+        self.assertEqual(kind2, "skip")
+        self.assertIsNone(run_args2)
+
+    def test_appending_a_word_runs_only_the_new_word(self):
+        self._dir()
+        self._write("w.txt", ["a", "b", "c"])
+        _k, _ra, key, hashes = recover.plan_incremental(["-a", "0", "w.txt"])
+        recover.mark_completed(key, hashes)
+        self._write("w.txt", ["a", "b", "c", "d"])
+        kind2, run_args2, _k2, _h2 = recover.plan_incremental(["-a", "0", "w.txt"])
+        self.assertEqual(kind2, "delta")
+        self.assertEqual(run_args2, ["-a", "0", recover.DELTA_FILE])
+        self.assertEqual(Path(recover.DELTA_FILE).read_text().split(), ["d"])
+
+    def test_reordering_the_same_words_is_still_skipped(self):
+        self._dir()
+        self._write("w.txt", ["a", "b", "c"])
+        _k, _ra, key, hashes = recover.plan_incremental(["-a", "0", "w.txt"])
+        recover.mark_completed(key, hashes)
+        self._write("w.txt", ["c", "a", "b"])
+        kind2, _ra2, _k2, _h2 = recover.plan_incremental(["-a", "0", "w.txt"])
+        self.assertEqual(kind2, "skip")
+
+    def test_removing_a_word_leaves_nothing_new_to_run(self):
+        self._dir()
+        self._write("w.txt", ["a", "b", "c"])
+        _k, _ra, key, hashes = recover.plan_incremental(["-a", "0", "w.txt"])
+        recover.mark_completed(key, hashes)
+        self._write("w.txt", ["a", "c"])
+        kind2, _ra2, _k2, _h2 = recover.plan_incremental(["-a", "0", "w.txt"])
+        self.assertEqual(kind2, "skip")
+
+    def test_new_rule_lines_run_over_the_full_list(self):
+        self._dir()
+        self._write("big.txt", ["aa", "bb"])
+        self._write("r.rule", [":", "$1"])
+        _k, _ra, key, h = recover.plan_incremental(["-a", "0", "big.txt", "-r", "r.rule"])
+        recover.mark_completed(key, h)
+        self._write("r.rule", [":", "$1", "$2"])
+        kind2, run_args2, _k2, _h2 = recover.plan_incremental(
+            ["-a", "0", "big.txt", "-r", "r.rule"])
+        self.assertEqual(kind2, "delta")
+        self.assertEqual(run_args2[run_args2.index("-r") + 1], recover.DELTA_FILE)
+        self.assertIn("big.txt", run_args2)                 # the static list is untouched
+        self.assertEqual(Path(recover.DELTA_FILE).read_text().split(), ["$2"])
+
+    def test_changing_the_static_list_reruns_everything(self):
+        self._dir()
+        self._write("big.txt", ["aa", "bb"])
+        self._write("r.rule", [":", "$1"])
+        _k, _ra, key, h = recover.plan_incremental(["-a", "0", "big.txt", "-r", "r.rule"])
+        recover.mark_completed(key, h)
+        self._write("big.txt", ["aa", "bb", "cc"])          # the tracked file is the rule
+        kind2, _ra2, _k2, _h2 = recover.plan_incremental(
+            ["-a", "0", "big.txt", "-r", "r.rule"])
+        self.assertEqual(kind2, "full")
+
+    def test_a_pure_mask_is_not_tracked_incrementally(self):
+        self._dir()
+        kind, run_args, key, _h = recover.plan_incremental(["-a", "3", "?d?d"])
+        self.assertEqual(kind, "full")
+        self.assertIsNone(key)
+        self.assertEqual(run_args, ["-a", "3", "?d?d"])
+
+    def test_completion_is_scoped_to_the_wallet(self):
+        self._dir()
+        self._write("w.txt", ["a", "b"])
+        _k, _ra, key, hashes = recover.plan_incremental(["-a", "0", "w.txt"])
+        recover.mark_completed(key, hashes)
+        Path("hash.txt").write_text("$multibit$1*cccc*dddd")     # a different wallet
+        kind2, _ra2, _k2, _h2 = recover.plan_incremental(["-a", "0", "w.txt"])
+        self.assertEqual(kind2, "full")
+
+    def test_an_interrupted_run_marks_nothing(self):
+        self._dir()
+        self._write("w.txt", ["a", "b", "c"])
+        kind, _ra, _key, _hashes = recover.plan_incremental(["-a", "0", "w.txt"])
+        self.assertEqual(kind, "full")
+        # no mark_completed: the run was interrupted
+        kind2, _ra2, _k2, _h2 = recover.plan_incremental(["-a", "0", "w.txt"])
+        self.assertEqual(kind2, "full")
+
+
 if __name__ == "__main__":
     unittest.main()

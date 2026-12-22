@@ -607,8 +607,10 @@ def _mask_or_file(token):
     """A mode-3 argument is either a mask string or a .hcmask file of masks."""
     if token.endswith(".hcmask"):
         if "chunk" in Path(token).name.lower():
-            return "each of your chunks followed by a brute-forced ending", ""
-        return f"a set of brute-force patterns from {Path(token).name}", ""
+            return ("each of your chunks, then every possible short ending - the "
+                    "computer tries each combination of a few characters in turn"), ""
+        return (f"every combination from the patterns in {Path(token).name}, "
+                f"tried one by one"), ""
     return _describe_mask(token)
 
 

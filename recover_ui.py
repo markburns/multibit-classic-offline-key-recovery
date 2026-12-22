@@ -996,9 +996,15 @@ def _compile_built(segments, frags, wordlist):
             args, size, label = compile_attempt(side(segments[0]), side(segments[1]))
             return {"kind": "two", "args": args, "size": size, "label": label}
         raise ValueError(
-            "I can only join two whole words when they sit right next to each "
-            "other with nothing between. Try one word with digits or symbols "
-            "around it, or two words side by side.")
+            "This shape has two 'word' slots - your chunks AND a word from the "
+            "list. hashcat can try two whole word-lists together only when they "
+            "are the entire password, right next to each other with nothing else.\n"
+            "  Your shape has other parts too, so pick one of these instead:\n"
+            "    - make it just the two words, side by side; or\n"
+            "    - keep ONE word slot and describe the rest with digits / symbols "
+            "/ exact text; or\n"
+            "    - if you actually know that word, type it with option 7 (exact "
+            "text) rather than 'a word from the list'.")
     source = None
     converted = []
     for s in segments:

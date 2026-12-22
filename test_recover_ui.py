@@ -148,12 +148,33 @@ class CompileBuiltTests(unittest.TestCase):
         self.assertEqual(built["kind"], "shape")
         self.assertEqual(built["size"], 1000)
 
-    def test_two_words_with_stuff_between_is_refused(self):
+    def test_chunk_symbols_word_bakes_affix_rules(self):
         self._in_tmp()
-        fr = self._f("frags.txt", ["a"])
-        wl = self._f("w.txt", ["x"])
+        Path("frags-bases.txt").write_text("ab\n")
+        fr = self._f("frags.txt", ["ab"])
+        wl = self._f("words.txt", ["x", "y", "z"])
+        built = recover_ui._compile_built(
+            [("chunks",), ("set", "s", 1, 1), ("list",)], fr, wl)
+        self.assertEqual(built["kind"], "two")
+        self.assertIn("-r", built["args"])
+        chunks = len(recover_core.expand_fragments(["ab"], [""]))
+        self.assertEqual(built["size"], chunks * 32 * 3)   # chunk forms x symbols x words
+
+    def test_word_in_the_middle_bakes_prefix_and_suffix(self):
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("12\n")
+        fr = self._f("frags.txt", ["12"])
+        wl = self._f("words.txt", ["x", "y"])
+        built = recover_ui._compile_built(
+            [("chunks",), ("list",), ("set", "d", 1, 1)], fr, wl)
+        self.assertEqual(built["kind"], "two")
+        self.assertIn("-r", built["args"])
+
+    def test_two_big_words_with_a_gap_is_refused(self):
+        self._in_tmp()
         with self.assertRaises(ValueError):
-            recover_ui._compile_built([("chunks",), ("set", "d", 1, 1), ("list",)], fr, wl)
+            recover_ui._compile_built(
+                [("list",), ("set", "d", 1, 1), ("list",)], None, "w.txt")
 
 
 class CustomRunArgvTests(unittest.TestCase):

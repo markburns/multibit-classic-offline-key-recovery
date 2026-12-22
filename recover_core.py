@@ -91,7 +91,8 @@ __all__ = [
     "compile_shape", "decrypt_to_wif", "build_cmd", "clean_path",
     "_append_rule", "affix_stats", "cumulative_tried", "explain_run",
     "NO_PART", "list_part", "mask_part", "write_append_rules", "compile_attempt",
-    "WORKSHOP_RULE_FILE", "WORKSHOP_RULE_CAP",
+    "WORKSHOP_RULE_FILE", "WORKSHOP_RULE_CAP", "AFFIX_RULE_FILE",
+    "write_affix_rules", "_side_count",
 ]
 
 
@@ -340,6 +341,108 @@ def _prepend_rule(word):
 def _append_rule(word):
     """A hashcat rule that appends `word` to each candidate."""
     return "".join("$" + c for c in word)
+
+
+# ----------------------------------------------------------------------------
+# baking a "wrap" around a big word into a rule file
+#
+# hashcat draws from one word list per run. To search e.g. a chunk, then "!@",
+# then a rockyou word, we keep rockyou as the list and bake everything around
+# the word (the chunk and the symbols) into rules - one rule per combination,
+# prepending what comes before the word and appending what comes after. This is
+# the same mechanism that recovered the real wallet.
+
+AFFIX_RULE_FILE = "shape.rule"
+# the 32 printable ASCII punctuation marks, minus space (a space in a rule file
+# would be read as a separator, so we leave it out of what we bake)
+_SYMBOLS = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+_CHARSETS = {
+    "d": string.digits,
+    "l": string.ascii_lowercase,
+    "u": string.ascii_uppercase,
+    "s": _SYMBOLS,
+}
+_CHARSETS["a"] = _CHARSETS["l"] + _CHARSETS["u"] + _CHARSETS["d"] + _CHARSETS["s"]
+
+
+def _segment_count(seg, chunk_words):
+    """How many concrete strings a wrap segment stands for, or None if it isn't
+    a kind we can bake (anything but the big word)."""
+    kind = seg[0]
+    if kind == "lit":
+        return 1
+    if kind == "chunks":
+        return len(chunk_words)
+    if kind == "set":
+        _cls, lo, hi = seg[1], seg[2], seg[3]
+        chars = _CHARSETS.get(seg[1])
+        if chars is None:
+            return None
+        return sum(len(chars) ** length for length in range(lo, hi + 1))
+    return None
+
+
+def _segment_strings(seg, chunk_words):
+    kind = seg[0]
+    if kind == "lit":
+        return [seg[1]]
+    if kind == "chunks":
+        return list(chunk_words)
+    _cls, lo, hi = seg[1], seg[2], seg[3]
+    chars = _CHARSETS[seg[1]]
+    out = []
+    for length in range(lo, hi + 1):
+        out.extend("".join(combo) for combo in itertools.product(chars, repeat=length))
+    return out
+
+
+def _side_count(segments, chunk_words):
+    """Concrete strings one side of the word expands to, or None if unbakeable.
+    An empty side is one empty string."""
+    total = 1
+    for seg in segments:
+        n = _segment_count(seg, chunk_words)
+        if n is None:
+            return None
+        total *= n
+    return total
+
+
+def _side_strings(segments, chunk_words):
+    options = [_segment_strings(seg, chunk_words) for seg in segments]
+    return ["".join(combo) for combo in itertools.product(*options)]
+
+
+def write_affix_rules(prefix_segs, suffix_segs, chunk_words, out_path, cap):
+    """Bake the parts before and after the word into a rule file: one rule per
+    (prefix, suffix) pair, prepending the prefix and appending the suffix.
+    Returns the number of rules. Raises ValueError if a part can't be baked or
+    the combination count exceeds cap."""
+    before = _side_count(prefix_segs, chunk_words)
+    after = _side_count(suffix_segs, chunk_words)
+    if before is None or after is None:
+        raise ValueError(
+            "I can't bake that kind of part around a word. Use your chunks, "
+            "digits, symbols, letters, or exact text around 'a word from the list'.")
+    total = before * after
+    if total == 0:
+        raise ValueError("there's nothing to wrap around the word (did you add any chunks?)")
+    if total > cap:
+        raise ValueError(
+            f"that would make {total:,} ways to wrap the word, too many to bake in "
+            f"(limit {cap:,}). Narrow it: fewer symbols or letters, a known length "
+            f"instead of a range, or exact text if you remember it.")
+    prefixes = _side_strings(prefix_segs, chunk_words)
+    suffixes = _side_strings(suffix_segs, chunk_words)
+    lines = []
+    for pre in prefixes:
+        pre_rule = _prepend_rule(pre)
+        for suf in suffixes:
+            suf_rule = _append_rule(suf)
+            rule = " ".join(part for part in (pre_rule, suf_rule) if part)
+            lines.append(rule or ":")
+    Path(out_path).write_text("\n".join(lines) + "\n")
+    return total
 
 
 def affix_stats(path, side="suffix", top_n=12, limit=2_000_000):

@@ -981,30 +981,74 @@ def _describe_built(segments, colour=False):
     return ", then ".join(names)
 
 
+_TWO_BIG_WORDS = (
+    "You've asked for two words from the big list, and hashcat can only draw "
+    "from one big list per run. Keep one as 'a word from the list', and if you "
+    "know the other, type it with option 7 (exact text).")
+
+_CHUNKS_TWO_SPOTS = (
+    "Your chunks are used in two separate spots with other parts between them. "
+    "I can wrap your chunks around ONE word (or one brute-forced part), but not "
+    "in two places at once. Put your chunks in a single spot.")
+
+
+def _affix_chunk_words(frags):
+    """The chunk strings to bake around a word: each base chunk in its case and
+    o-to-0 forms, but WITHOUT the auto-endings - the person is spelling out what
+    goes around the word themselves."""
+    bases = _load_bases()
+    if bases:
+        return expand_fragments(bases, [""])
+    if frags and Path(frags).is_file():
+        return [ln for ln in Path(frags).read_text().splitlines() if ln]
+    return []
+
+
+def _affix_compile(segments, big_index, frags, wordlist):
+    prefix, suffix = segments[:big_index], segments[big_index + 1:]
+    count = write_affix_rules(prefix, suffix, _affix_chunk_words(frags),
+                              AFFIX_RULE_FILE, WORKSHOP_RULE_CAP)
+    return {"kind": "two",
+            "args": ["-a", "0", wordlist, "-r", AFFIX_RULE_FILE],
+            "size": count * count_lines(wordlist),
+            "label": _describe_built(segments)}
+
+
 def _compile_built(segments, frags, wordlist):
     """Compile a built-up pattern into a runnable plan. Returns either
-    {"kind":"two", args, size, label} for two whole words side by side, or
+    {"kind":"two", args, size, label} for an attempt built from rules, or
     {"kind":"shape", plans, source, size} for one word with masks/text around it.
-    Raises ValueError(reason) for shapes hashcat can't run in one pass."""
-    words = [i for i, s in enumerate(segments) if s[0] in ("chunks", "list")]
-    if len(words) >= 2:
+    Raises ValueError(reason) for shapes hashcat can't run."""
+    big = [i for i, s in enumerate(segments) if s[0] == "list"]
+    chunk = [i for i, s in enumerate(segments) if s[0] == "chunks"]
+    words = big + chunk
+
+    # two whole words, nothing else: prepend/append one onto the other directly
+    if len(words) == 2 and len(segments) == 2:
+        def side(seg):
+            if seg[0] == "chunks":
+                return list_part(frags, "your chunk")
+            return list_part(wordlist, "a word from the list")
+        args, size, label = compile_attempt(side(segments[0]), side(segments[1]))
+        return {"kind": "two", "args": args, "size": size, "label": label}
+
+    if len(big) >= 2:
+        raise ValueError(_TWO_BIG_WORDS)
+
+    # one word from the big list, with chunks (and maybe symbols/text) around it:
+    # keep the big list as the word source and bake the wrap into rules
+    if len(big) == 1 and chunk:
+        return _affix_compile(segments, big[0], frags, wordlist)
+
+    if len(chunk) >= 2:
         if len(segments) == 2:
             def side(seg):
-                if seg[0] == "chunks":
-                    return list_part(frags, "your chunk")
-                return list_part(wordlist, "a word from the list")
+                return list_part(frags, "your chunk")
             args, size, label = compile_attempt(side(segments[0]), side(segments[1]))
             return {"kind": "two", "args": args, "size": size, "label": label}
-        raise ValueError(
-            "This shape has two 'word' slots - your chunks AND a word from the "
-            "list. hashcat can try two whole word-lists together only when they "
-            "are the entire password, right next to each other with nothing else.\n"
-            "  Your shape has other parts too, so pick one of these instead:\n"
-            "    - make it just the two words, side by side; or\n"
-            "    - keep ONE word slot and describe the rest with digits / symbols "
-            "/ exact text; or\n"
-            "    - if you actually know that word, type it with option 7 (exact "
-            "text) rather than 'a word from the list'.")
+        raise ValueError(_CHUNKS_TWO_SPOTS)
+
+    # 0 or 1 word slot, plus masks/literals: the shape compiler (hybrid / bake)
     source = None
     converted = []
     for s in segments:

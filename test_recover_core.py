@@ -507,5 +507,45 @@ class ExplainRunTests(unittest.TestCase):
         self.assertLess(english.index("2 digits"), english.index("every word"))
 
 
+class AffixRulesTests(unittest.TestCase):
+    def _tmp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        return d
+
+    def test_symbol_pool_has_32_marks_so_two_symbols_is_1024(self):
+        self.assertEqual(recover._side_count([("set", "s", 2, 2)], []), 1024)
+
+    def test_chunk_then_symbol_counts_multiply(self):
+        self.assertEqual(recover._side_count([("chunks",), ("set", "s", 1, 1)],
+                                             ["a", "b", "c"]), 3 * 32)
+
+    def test_suffix_only_writes_append_rules(self):
+        out = Path(self._tmp()) / "r.rule"
+        n = recover.write_affix_rules([], [("lit", "xy")], [], str(out), 100)
+        self.assertEqual(n, 1)
+        self.assertEqual(out.read_text().strip(), "$x$y")
+
+    def test_prefix_chunk_bakes_a_reversed_prepend_rule(self):
+        out = Path(self._tmp()) / "r.rule"
+        recover.write_affix_rules([("chunks",), ("lit", "!@")], [], ["ab"], str(out), 100)
+        # prepend "ab!@" -> insert last char first: ^@ ^! ^b ^a
+        self.assertEqual(out.read_text().strip(), "^@^!^b^a")
+
+    def test_prefix_and_suffix_share_one_rule_line(self):
+        out = Path(self._tmp()) / "r.rule"
+        recover.write_affix_rules([("lit", "ab")], [("lit", "xy")], [], str(out), 100)
+        line = out.read_text().strip()
+        self.assertEqual(line, "^b^a $x$y")
+
+    def test_unbakeable_part_raises(self):
+        with self.assertRaises(ValueError):
+            recover.write_affix_rules([("list",)], [], [], "x.rule", 100)
+
+    def test_over_cap_raises(self):
+        with self.assertRaises(ValueError):
+            recover.write_affix_rules([("set", "a", 3, 3)], [], [], "x.rule", 1000)
+
+
 if __name__ == "__main__":
     unittest.main()

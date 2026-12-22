@@ -964,19 +964,20 @@ def run_custom(argv):
 # the workshop: compose attempts interactively, see sizes, never repeat one
 # ----------------------------------------------------------------------------
 
-def _describe_built(segments):
+def _describe_built(segments, colour=False):
     names = []
     for s in segments:
         if s[0] == "chunks":
-            names.append("your chunk")
+            label = "your chunk"
         elif s[0] == "list":
-            names.append("a word from the list")
+            label = "a word from the list"
         elif s[0] == "lit":
-            names.append(f"'{s[1]}'")
+            label = f"'{s[1]}'"
         else:                                   # ("set", cls, lo, hi)
             cls, lo, hi = s[1], s[2], s[3]
             amount = f"{lo}" if lo == hi else f"{lo}-{hi}"
-            names.append(f"{amount} {SET_NAME[cls]}")
+            label = f"{amount} {SET_NAME[cls]}"
+        names.append(paint(label, BOLD, BLUE) if colour else label)
     return ", then ".join(names)
 
 
@@ -1065,7 +1066,7 @@ def build_attempt(hashcat, frags, wordlist):
         if seg is None:
             break
         segments.append(seg)
-        say("    so far: " + paint(_describe_built(segments), BOLD))
+        say("    so far: " + _describe_built(segments, colour=True))
     if not segments:
         say("  Nothing to build. Back to the menu.")
         return None
@@ -1076,7 +1077,7 @@ def build_attempt(hashcat, frags, wordlist):
         say(paint("  " + str(e), YELLOW))
         return None
     rule()
-    say("  Your attempt: " + paint(_describe_built(segments), BOLD))
+    say("  Your attempt: " + _describe_built(segments, colour=True))
     _say_estimate(built["size"])
     if not yesno("  Run it?", default_yes=True):
         return None

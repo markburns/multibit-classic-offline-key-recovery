@@ -95,6 +95,8 @@ __all__ = [
     "write_affix_rules", "_side_count",
     "RUNS_DIR", "DELTA_FILE", "plan_incremental", "mark_completed",
     "completed_hashes",
+    "DEFAULT_RATES", "PARK_CEILING_DEFAULT", "attack_class", "class_rate",
+    "estimate_seconds", "is_parked", "parse_speed", "remember_rate", "probe_speed",
 ]
 
 
@@ -827,6 +829,111 @@ def plan_incremental(args):
     new_args = list(args)
     new_args[delta] = DELTA_FILE
     return ("delta", new_args, run_key, [h for _, h in todo])
+
+
+# ----------------------------------------------------------------------------
+# how long a batch will take, measured on THIS machine
+#
+# A keyspace size only becomes an ETA once you know how fast the machine hashes,
+# and that rate varies about 7x by attack kind: a pure mask runs the GPU flat
+# out, a plain wordlist starves it. So we keep a rate per kind. Until a machine
+# has run a given kind we estimate from the measured defaults below; the moment
+# one real batch of that kind finishes we replace the default with its real
+# rate. The time estimate is what decides whether a batch runs unattended or
+# gets parked for you to approve.
+
+# Guesses/sec measured on an M4 Pro, by attack kind. Starting points only.
+DEFAULT_RATES = {
+    "mask": 340_000_000,        # -a 3, generated on the GPU
+    "combinator": 230_000_000,  # -a 1
+    "hybrid": 150_000_000,      # -a 6 / -a 7, wordlist + mask
+    "rules": 99_000_000,        # -a 0 with -r, the amplifier keeps the GPU busy
+    "wordlist": 50_000_000,     # -a 0 bare, GPU starved by the host feed
+}
+PARK_CEILING_DEFAULT = 3600     # a batch past this many seconds isn't run unattended
+
+
+def attack_class(args):
+    """Which speed class a batch falls in, for estimating its rate."""
+    mode, _positionals, rules_idx = _parse_attack(args)
+    if mode == "3":
+        return "mask"
+    if mode == "1":
+        return "combinator"
+    if mode in ("6", "7"):
+        return "hybrid"
+    if mode == "0" and rules_idx is not None:
+        return "rules"
+    return "wordlist"
+
+
+def class_rate(args, learned=None):
+    """The guesses/sec to estimate this batch at: the real rate measured for its
+    class if we have one, otherwise the measured default."""
+    cls = attack_class(args)
+    if learned and learned.get(cls):
+        return learned[cls]
+    return DEFAULT_RATES.get(cls, DEFAULT_RATES["wordlist"])
+
+
+def estimate_seconds(size, rate):
+    if rate <= 0:
+        return float("inf")
+    return size / rate
+
+
+def is_parked(seconds, ceiling=PARK_CEILING_DEFAULT):
+    """True if a batch is too long to run unattended without being asked."""
+    return seconds > ceiling
+
+
+_SPEED_RE = re.compile(r"Speed\.#(\d+|\*)\.+:\s+([\d.]+)\s*([kMGT]?)H/s")
+_SPEED_MULT = {"": 1, "k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12}
+
+
+def parse_speed(text):
+    """Guesses/sec from hashcat's Speed lines (e.g. '--speed-only' output). Uses
+    the combined '#*' total when present, otherwise sums the per-device lines.
+    Returns None if there's no speed line."""
+    total_star, per_device = None, 0.0
+    for dev, num, unit in _SPEED_RE.findall(text):
+        value = float(num) * _SPEED_MULT[unit]
+        if dev == "*":
+            total_star = value
+        else:
+            per_device += value
+    if total_star is not None:
+        return total_star
+    return per_device if per_device > 0 else None
+
+
+def remember_rate(prefs, args, hs):
+    """Store the fastest guesses/sec seen for this batch's class, so the next
+    estimate for a like batch uses the real rate. Returns updated prefs."""
+    if not hs or hs <= 0:
+        return prefs
+    cls = attack_class(args)
+    rates = dict(prefs.get("rates", {}))
+    if rates.get(cls, 0) < hs:
+        rates[cls] = hs
+    out = dict(prefs)
+    out["rates"] = rates
+    return out
+
+
+def probe_speed(hashcat, args, timeout=90):
+    """Measure this batch's real rate with hashcat --speed-only, without running
+    the search. Returns guesses/sec, or None if hashcat couldn't be measured."""
+    try:
+        out = subprocess.run(
+            [hashcat, "-m", MODE, "hash.txt", *args, "--speed-only",
+             *backend_flags(hashcat)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout,
+        ).stdout
+    except Exception:
+        return None
+    return parse_speed(out)
 
 
 # ----------------------------------------------------------------------------

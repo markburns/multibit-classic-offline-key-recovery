@@ -674,5 +674,82 @@ class IncrementalRunTests(unittest.TestCase):
         self.assertEqual(kind2, "full")
 
 
+class AttackClassTests(unittest.TestCase):
+    def test_maps_each_mode_to_a_speed_class(self):
+        self.assertEqual(recover.attack_class(["-a", "3", "?d?d"]), "mask")
+        self.assertEqual(recover.attack_class(["-a", "1", "a.txt", "b.txt"]), "combinator")
+        self.assertEqual(recover.attack_class(["-a", "6", "w.txt", "?d"]), "hybrid")
+        self.assertEqual(recover.attack_class(["-a", "7", "?d", "w.txt"]), "hybrid")
+        self.assertEqual(recover.attack_class(["-a", "0", "w.txt"]), "wordlist")
+        self.assertEqual(recover.attack_class(["-a", "0", "w.txt", "-r", "x.rule"]), "rules")
+
+
+class RateEstimateTests(unittest.TestCase):
+    def test_time_is_size_over_rate(self):
+        self.assertAlmostEqual(recover.estimate_seconds(1_000_000_000, 100_000_000), 10.0)
+
+    def test_a_zero_rate_is_effectively_forever(self):
+        self.assertEqual(recover.estimate_seconds(1000, 0), float("inf"))
+
+    def test_every_class_has_a_default_rate(self):
+        for cls in ("mask", "combinator", "hybrid", "rules", "wordlist"):
+            self.assertGreater(recover.DEFAULT_RATES[cls], 0)
+
+    def test_a_learned_rate_overrides_the_default(self):
+        args = ["-a", "0", "w.txt"]                 # wordlist class
+        learned = {"wordlist": 12_345_678}
+        self.assertEqual(recover.class_rate(args, learned), 12_345_678)
+
+    def test_falls_back_to_the_default_when_unlearned(self):
+        args = ["-a", "3", "?d?d"]
+        self.assertEqual(recover.class_rate(args, {}), recover.DEFAULT_RATES["mask"])
+
+
+class SpeedParseTests(unittest.TestCase):
+    def test_reads_a_total_line_in_megahashes(self):
+        text = "Speed.#01.........:   340.2 MH/s (49.00ms)\n"
+        self.assertAlmostEqual(recover.parse_speed(text), 340_200_000, delta=1)
+
+    def test_prefers_the_combined_star_line_over_per_device(self):
+        text = ("Speed.#01.........:   100.0 MH/s\n"
+                "Speed.#02.........:   120.0 MH/s\n"
+                "Speed.#*..........:   220.0 MH/s\n")
+        self.assertAlmostEqual(recover.parse_speed(text), 220_000_000, delta=1)
+
+    def test_sums_devices_when_there_is_no_star_line(self):
+        text = ("Speed.#01.........:   100.0 MH/s\n"
+                "Speed.#02.........:   120.0 MH/s\n")
+        self.assertAlmostEqual(recover.parse_speed(text), 220_000_000, delta=1)
+
+    def test_understands_kilo_and_giga_units(self):
+        self.assertAlmostEqual(recover.parse_speed("Speed.#1...: 49888.8 kH/s\n"),
+                               49_888_800, delta=1)
+        self.assertAlmostEqual(recover.parse_speed("Speed.#1...: 1.5 GH/s\n"),
+                               1_500_000_000, delta=1)
+
+    def test_returns_none_without_a_speed_line(self):
+        self.assertIsNone(recover.parse_speed("Started: now\nStopped: later\n"))
+
+
+class ParkTests(unittest.TestCase):
+    def test_over_the_ceiling_is_parked(self):
+        self.assertTrue(recover.is_parked(7200, ceiling=3600))
+
+    def test_under_the_ceiling_is_not(self):
+        self.assertFalse(recover.is_parked(60, ceiling=3600))
+
+
+class RememberRateTests(unittest.TestCase):
+    def test_keeps_the_fastest_rate_seen_per_class(self):
+        prefs = {}
+        prefs = recover.remember_rate(prefs, ["-a", "0", "w.txt"], 40_000_000)
+        prefs = recover.remember_rate(prefs, ["-a", "0", "w.txt"], 55_000_000)
+        prefs = recover.remember_rate(prefs, ["-a", "0", "w.txt"], 50_000_000)
+        self.assertEqual(prefs["rates"]["wordlist"], 55_000_000)
+
+    def test_ignores_a_zero_or_missing_rate(self):
+        self.assertEqual(recover.remember_rate({}, ["-a", "3", "?d"], 0), {})
+
+
 if __name__ == "__main__":
     unittest.main()

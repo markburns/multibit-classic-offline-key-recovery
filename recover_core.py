@@ -972,20 +972,27 @@ class Frontier:
         self._open = []                 # heap of (ring, seconds, order, node)
         self._seen = set()              # canonical keys ever added
         self._ring = {}                 # key -> ring it entered at
+        self._node = {}                 # key -> node (runnable or parked, not dropped)
+        self._parent = {}               # key -> the node it was spawned from
+        self._secs = {}                 # key -> estimated seconds
+        self._done = set()              # keys that have been run
         self._parked = {}               # key -> (node, ring, seconds)
         self._order = itertools.count()
         for seed in seeds:
-            self._add(seed, 0)
+            self._add(seed, 0, None)
 
-    def _add(self, node, ring):
+    def _add(self, node, ring, parent):
         k = self._key(node)
         if k in self._seen:
             return
         self._seen.add(k)
-        self._ring[k] = ring
         seconds = self._est(node)
         if seconds == float("inf"):
             return                      # a shape that can't be run at all: drop it
+        self._ring[k] = ring
+        self._node[k] = node
+        self._parent[k] = parent
+        self._secs[k] = seconds
         if seconds > self._ceiling:
             self._parked[k] = (node, ring, seconds)
             return
@@ -1008,11 +1015,24 @@ class Frontier:
         ceiling - rather than a fixed limit deciding for you. max_ring is an
         optional safety stop, off by default; the real bounds are the ceiling,
         your budget, and stopping it."""
+        self._done.add(self._key(node))
         ring = self._ring.get(self._key(node), 0)
         if self._max_ring is not None and ring >= self._max_ring:
             return
         for nb in self._neighbours(node):
-            self._add(nb, ring + 1)
+            self._add(nb, ring + 1, node)
+
+    def snapshot(self):
+        """The whole search as the view needs it: one entry per shape with its
+        node, ring (depth from the seed), parent node, estimated seconds, and
+        status - done, parked, or pending. Dropped (unrunnable) shapes are not
+        included."""
+        out = []
+        for k, node in self._node.items():
+            status = "parked" if k in self._parked else "done" if k in self._done else "pending"
+            out.append({"node": node, "ring": self._ring[k], "parent": self._parent.get(k),
+                        "seconds": self._secs[k], "status": status})
+        return out
 
     def parked(self):
         """The shapes held back for being over the time ceiling:

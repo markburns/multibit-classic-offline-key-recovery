@@ -836,6 +836,21 @@ class FrontierTests(unittest.TestCase):
         self.assertEqual(order, ["x", "xx", "xxx", "xxxx", "xxxxx", "xxxxxx"])
         self.assertEqual([k for k, _n, _s in f.parked()], ["xxxxxxx"])
 
+    def test_snapshot_reports_status_parent_and_ring(self):
+        est = {"": 1, "a": 1, "big": 10000}
+        nb = lambda n: ["a", "big"] if n == "" else []
+        f = recover.Frontier([""], nb, lambda n: est[n], ceiling=100)
+        f.next(); f.ran("")          # run the seed: spawns a (open) and big (parked)
+        f.next(); f.ran("a")         # run a
+        snap = {e["node"]: e for e in f.snapshot()}
+        self.assertEqual(snap[""]["status"], "done")
+        self.assertEqual(snap[""]["ring"], 0)
+        self.assertEqual(snap["a"]["status"], "done")
+        self.assertEqual(snap["a"]["parent"], "")
+        self.assertEqual(snap["a"]["ring"], 1)
+        self.assertEqual(snap["big"]["status"], "parked")
+        self.assertEqual(snap["big"]["parent"], "")
+
     def test_a_canonical_key_collapses_equivalent_shapes(self):
         # two distinct nodes that mean the same shape share a key -> run once
         nb = lambda n: ["A", "a"] if n == "seed" else []

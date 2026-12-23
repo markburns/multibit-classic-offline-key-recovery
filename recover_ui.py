@@ -1075,6 +1075,46 @@ def _compile_built(segments, frags, wordlist, chunk_bases=None):
             "size": sum(p["count"] for p in plans)}
 
 
+def _node_plan(node, frags, wordlist):
+    """Compile a frontier node (segments + typo radius) to a runnable plan,
+    widening the chunk to its typo pool for a non-zero radius."""
+    segments, radius = node
+    bases = _load_bases()
+    pool = chunk_pool(bases, radius) if radius and bases else None
+    return _compile_built(list(segments), frags, wordlist, chunk_bases=pool)
+
+
+def _built_class(built):
+    """The speed class of a compiled plan, for estimating its rate."""
+    if built["kind"] == "two":
+        args = built["args"]
+        if "-a" in args:
+            mode = args[args.index("-a") + 1]
+            if mode == "1":
+                return "combinator"
+        return "rules" if "-r" in args else "wordlist"
+    for plan in built.get("plans", []):
+        args = plan.get("args")
+        if args and "-a" in args:
+            return {"3": "mask", "6": "hybrid", "7": "hybrid",
+                    "0": "wordlist"}.get(args[args.index("-a") + 1], "wordlist")
+        if "bake" in plan:
+            return "hybrid"
+    return "wordlist"
+
+
+def _node_seconds(node, frags, wordlist, rates=None):
+    """Estimated run time of a node on this machine, or infinity for a shape
+    hashcat can't run (so the frontier leaves it be)."""
+    try:
+        built = _node_plan(node, frags, wordlist)
+    except ValueError:
+        return float("inf")
+    cls = _built_class(built)
+    rate = (rates or {}).get(cls) or DEFAULT_RATES[cls]
+    return estimate_seconds(built["size"], rate)
+
+
 def _ask_part(frags, wordlist, segments=()):
     rule()
     say("  Add the next part of the password (left to right). What is it?")

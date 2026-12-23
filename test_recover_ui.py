@@ -183,6 +183,30 @@ class CompileBuiltTests(unittest.TestCase):
         self.assertEqual(built["kind"], "two")
         self.assertIn("-r", built["args"])
 
+    def test_node_plan_widens_the_chunk_by_its_radius(self):
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("ab\n")
+        fr = self._f("frags.txt", ["ab"])
+        wl = self._f("words.txt", ["x", "y", "z"])
+        shape = (("chunks",), ("set", "s", 1, 1), ("list",))
+        base = recover_ui._node_plan((shape, 0), fr, wl)
+        wider = recover_ui._node_plan((shape, 1), fr, wl)
+        self.assertGreater(wider["size"], base["size"])
+
+    def test_node_seconds_is_size_over_the_class_rate(self):
+        self._in_tmp()
+        fr = self._f("frags.txt", ["monkey"])
+        node = ((("chunks",), ("set", "d", 2, 2)), 0)
+        built = recover_ui._node_plan(node, fr, None)
+        rate = recover_core.DEFAULT_RATES[recover_ui._built_class(built)]
+        self.assertAlmostEqual(recover_ui._node_seconds(node, fr, None, {}),
+                               built["size"] / rate)
+
+    def test_a_shape_hashcat_cannot_run_is_forever(self):
+        self._in_tmp()
+        node = ((("list",), ("set", "d", 1, 1), ("list",)), 0)   # two words, a gap
+        self.assertEqual(recover_ui._node_seconds(node, None, "w.txt", {}), float("inf"))
+
     def test_two_big_words_with_a_gap_is_refused(self):
         self._in_tmp()
         with self.assertRaises(ValueError):

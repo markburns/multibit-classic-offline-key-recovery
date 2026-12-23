@@ -957,7 +957,7 @@ def probe_speed(hashcat, args, timeout=90):
 
 class Frontier:
     def __init__(self, seeds, neighbours, est_seconds, *,
-                 max_ring=2, ceiling=PARK_CEILING_DEFAULT, key=None):
+                 max_ring=None, ceiling=PARK_CEILING_DEFAULT, key=None):
         self._neighbours = neighbours
         self._est = est_seconds
         self._max_ring = max_ring
@@ -992,10 +992,16 @@ class Frontier:
         return node
 
     def ran(self, node):
-        """Record that `node` ran and missed; push its neighbours one ring out
-        (unless that would pass the maximum ring)."""
+        """Record that `node` ran and missed; push its neighbours one ring out.
+
+        Depth is unbounded by default: how many mutations deep a shape can go
+        (five typos, say) can't be known up front, so the queue keeps throwing
+        deeper shapes in - ranked lower and parked once they pass the time
+        ceiling - rather than a fixed limit deciding for you. max_ring is an
+        optional safety stop, off by default; the real bounds are the ceiling,
+        your budget, and stopping it."""
         ring = self._ring.get(self._key(node), 0)
-        if ring >= self._max_ring:
+        if self._max_ring is not None and ring >= self._max_ring:
             return
         for nb in self._neighbours(node):
             self._add(nb, ring + 1)

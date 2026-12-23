@@ -805,6 +805,15 @@ class FrontierTests(unittest.TestCase):
         self.assertTrue(f.unpark("big"))
         self.assertEqual(f.next(), "big")        # now it runs despite the ceiling
 
+    def test_depth_is_unbounded_and_the_ceiling_is_what_stops_it(self):
+        # no ring cap: each step costs more, and the ceiling (not a depth limit)
+        # is what ends the run - the deeper shapes park themselves
+        f = recover.Frontier(["x"], neighbours=lambda n: [n + "x"],
+                             est_seconds=lambda n: 2 ** len(n), ceiling=100)
+        order = self._drain(f)
+        self.assertEqual(order, ["x", "xx", "xxx", "xxxx", "xxxxx", "xxxxxx"])
+        self.assertEqual([k for k, _n, _s in f.parked()], ["xxxxxxx"])
+
     def test_a_canonical_key_collapses_equivalent_shapes(self):
         # two distinct nodes that mean the same shape share a key -> run once
         nb = lambda n: ["A", "a"] if n == "seed" else []

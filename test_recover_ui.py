@@ -160,6 +160,19 @@ class CompileBuiltTests(unittest.TestCase):
         chunks = len(recover_core.expand_fragments(["ab"], [""]))
         self.assertEqual(built["size"], chunks * 32 * 3)   # chunk forms x symbols x words
 
+    def test_injected_typo_pool_widens_the_baked_chunks(self):
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("ab\n")
+        fr = self._f("frags.txt", ["ab"])
+        wl = self._f("words.txt", ["x", "y", "z"])
+        shape = [("chunks",), ("set", "s", 1, 1), ("list",)]
+        base = recover_ui._compile_built(shape, fr, wl)
+        pool = recover_core.chunk_pool(["ab"], 1)                 # ab + its typos
+        widened = recover_ui._compile_built(shape, fr, wl, chunk_bases=pool)
+        self.assertGreater(widened["size"], base["size"])        # more chunks baked
+        expected = len(recover_core.expand_fragments(sorted(pool), [""])) * 32 * 3
+        self.assertEqual(widened["size"], expected)
+
     def test_word_in_the_middle_bakes_prefix_and_suffix(self):
         self._in_tmp()
         Path("frags-bases.txt").write_text("12\n")

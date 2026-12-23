@@ -1006,11 +1006,13 @@ def _slot_label(seg):
             "common": "a common word"}[seg[0]]
 
 
-def _affix_chunk_words(frags):
+def _affix_chunk_words(frags, bases=None):
     """The chunk strings to bake around a word: each base chunk in its case and
     o-to-0 forms, but WITHOUT the auto-endings - the person is spelling out what
-    goes around the word themselves."""
-    bases = _load_bases()
+    goes around the word themselves. The unattended driver passes an explicit
+    `bases` (a chunk + its typo variants) to search a wider pool."""
+    if bases is None:
+        bases = _load_bases()
     if bases:
         return expand_fragments(bases, [""])
     if frags and Path(frags).is_file():
@@ -1018,9 +1020,9 @@ def _affix_chunk_words(frags):
     return []
 
 
-def _affix_compile(segments, big_index, frags, wordlist):
+def _affix_compile(segments, big_index, frags, wordlist, chunk_bases=None):
     prefix, suffix = segments[:big_index], segments[big_index + 1:]
-    count = write_affix_rules(prefix, suffix, _affix_chunk_words(frags),
+    count = write_affix_rules(prefix, suffix, _affix_chunk_words(frags, chunk_bases),
                               AFFIX_RULE_FILE, WORKSHOP_RULE_CAP)
     return {"kind": "two",
             "args": ["-a", "0", wordlist, "-r", AFFIX_RULE_FILE],
@@ -1028,11 +1030,14 @@ def _affix_compile(segments, big_index, frags, wordlist):
             "label": _describe_built(segments)}
 
 
-def _compile_built(segments, frags, wordlist):
+def _compile_built(segments, frags, wordlist, chunk_bases=None):
     """Compile a built-up pattern into a runnable plan. Returns either
     {"kind":"two", args, size, label} for an attempt built from two lists or
     baked rules, or {"kind":"shape", plans, source, size} for one word with
-    masks/text around it. Raises ValueError(reason) for shapes hashcat can't run."""
+    masks/text around it. Raises ValueError(reason) for shapes hashcat can't run.
+
+    chunk_bases, when given, overrides the chunks baked around a word - the
+    unattended driver passes a chunk plus its typo variants for a wider search."""
     common = _common_words_path()
     wordslots = [i for i, s in enumerate(segments) if s[0] in _WORD_KINDS]
     big = [i for i, s in enumerate(segments) if s[0] == "list"]
@@ -1049,7 +1054,7 @@ def _compile_built(segments, frags, wordlist):
     # one big word wrapped by chunks (+ symbols / text): keep the big list as the
     # word source and bake the wrap into rules
     if len(big) == 1 and chunk and len(wordslots) == 1 + len(chunk):
-        return _affix_compile(segments, big[0], frags, wordlist)
+        return _affix_compile(segments, big[0], frags, wordlist, chunk_bases)
 
     if len(wordslots) >= 2:
         raise ValueError(_WORDS_NOT_ADJACENT)

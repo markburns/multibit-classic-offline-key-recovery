@@ -23,6 +23,7 @@ it writes stay in the folder you run from. The things worth checking first:
 
 import base64
 import hashlib
+import heapq
 import itertools
 import json
 import os
@@ -97,6 +98,7 @@ __all__ = [
     "completed_hashes",
     "DEFAULT_RATES", "PARK_CEILING_DEFAULT", "attack_class", "class_rate",
     "estimate_seconds", "is_parked", "parse_speed", "remember_rate", "probe_speed",
+    "Frontier",
 ]
 
 
@@ -934,6 +936,85 @@ def probe_speed(hashcat, args, timeout=90):
     except Exception:
         return None
     return parse_speed(out)
+
+
+# ----------------------------------------------------------------------------
+# the frontier: search shapes outward from the ones you know
+#
+# Unattended mode is a best-first search over SHAPES (not password strings - the
+# string space is infinite, the shape space is small). Each shape you've run can
+# spawn neighbours one step out - the `neighbours` function decides how. The
+# frontier runs the closest, cheapest shape first, and when it misses, pushes
+# that shape's neighbours. The "gaps" are just the open set: every shape reached
+# but not yet run. Two mechanics keep "outward" from exploding: a canonical key
+# so a shape reached by two different paths runs once, and bounds - a maximum
+# ring (steps from the seed) and a time ceiling. A shape past the ceiling is
+# PARKED, not run, but kept so you can choose to run it anyway (the long-shot,
+# leave-it-a-month case). Pure and deterministic: this decides order and park
+# status, it doesn't run hashcat - the driver does that and feeds results back.
+# ----------------------------------------------------------------------------
+
+
+class Frontier:
+    def __init__(self, seeds, neighbours, est_seconds, *,
+                 max_ring=2, ceiling=PARK_CEILING_DEFAULT, key=None):
+        self._neighbours = neighbours
+        self._est = est_seconds
+        self._max_ring = max_ring
+        self._ceiling = ceiling
+        self._key = key or (lambda node: node)
+        self._open = []                 # heap of (ring, seconds, order, node)
+        self._seen = set()              # canonical keys ever added
+        self._ring = {}                 # key -> ring it entered at
+        self._parked = {}               # key -> (node, ring, seconds)
+        self._order = itertools.count()
+        for seed in seeds:
+            self._add(seed, 0)
+
+    def _add(self, node, ring):
+        k = self._key(node)
+        if k in self._seen:
+            return
+        self._seen.add(k)
+        self._ring[k] = ring
+        seconds = self._est(node)
+        if seconds > self._ceiling:
+            self._parked[k] = (node, ring, seconds)
+            return
+        heapq.heappush(self._open, (ring, seconds, next(self._order), node))
+
+    def next(self):
+        """The next shape to run, or None when the open set is exhausted. Parked
+        shapes are not returned here - they wait in parked() until unparked."""
+        if not self._open:
+            return None
+        _ring, _secs, _ord, node = heapq.heappop(self._open)
+        return node
+
+    def ran(self, node):
+        """Record that `node` ran and missed; push its neighbours one ring out
+        (unless that would pass the maximum ring)."""
+        ring = self._ring.get(self._key(node), 0)
+        if ring >= self._max_ring:
+            return
+        for nb in self._neighbours(node):
+            self._add(nb, ring + 1)
+
+    def parked(self):
+        """The shapes held back for being over the time ceiling:
+        [(key, node, seconds)], longest-shot (biggest) last."""
+        return [(k, n, s) for k, (n, _r, s) in
+                sorted(self._parked.items(), key=lambda kv: kv[1][2])]
+
+    def unpark(self, key):
+        """Promote a parked shape into the run queue regardless of the ceiling
+        (the 'run it for a month anyway' choice). Returns True if it was parked."""
+        entry = self._parked.pop(key, None)
+        if entry is None:
+            return False
+        node, ring, seconds = entry
+        heapq.heappush(self._open, (ring, seconds, next(self._order), node))
+        return True
 
 
 # ----------------------------------------------------------------------------

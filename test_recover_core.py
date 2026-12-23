@@ -751,5 +751,71 @@ class RememberRateTests(unittest.TestCase):
         self.assertEqual(recover.remember_rate({}, ["-a", "3", "?d"], 0), {})
 
 
+class FrontierTests(unittest.TestCase):
+    """The best-first search mechanics, independent of the real shape operators."""
+
+    def _drain(self, f):
+        order = []
+        while True:
+            node = f.next()
+            if node is None:
+                return order
+            order.append(node)
+            f.ran(node)
+
+    def test_runs_the_seed_then_cheapest_neighbour_first(self):
+        est = {"": 0, "a": 5, "b": 1}
+        f = recover.Frontier(
+            [""], neighbours=lambda n: ["a", "b"] if n == "" else [],
+            est_seconds=lambda n: est[n], max_ring=1, ceiling=100)
+        self.assertEqual(f.next(), "")           # the seed (ring 0) runs first
+        f.ran("")
+        self.assertEqual(f.next(), "b")          # within ring 1, cheapest first
+        self.assertEqual(f.next(), "a")
+        self.assertIsNone(f.next())
+
+    def test_a_shape_reached_two_ways_runs_once(self):
+        nb = lambda n: ["x"] if n in ("a", "b") else (["a", "b"] if n == "" else [])
+        f = recover.Frontier([""], nb, lambda n: 1, max_ring=3, ceiling=100)
+        order = self._drain(f)
+        self.assertEqual(order.count("x"), 1)
+
+    def test_stops_expanding_past_the_maximum_ring(self):
+        f = recover.Frontier([""], lambda n: [n + "a"], lambda n: 1,
+                             max_ring=2, ceiling=100)
+        self.assertEqual(self._drain(f), ["", "a", "aa"])    # rings 0,1,2 then stop
+
+    def test_shallower_shapes_run_before_deeper_cheaper_ones(self):
+        # a ring-1 node that is slow should still precede a ring-2 node that is fast
+        est = {"": 0, "slow": 50, "slow-fast": 1}
+        nb = lambda n: ["slow"] if n == "" else (["slow-fast"] if n == "slow" else [])
+        f = recover.Frontier([""], nb, lambda n: est[n], max_ring=2, ceiling=100)
+        self.assertEqual(self._drain(f), ["", "slow", "slow-fast"])
+
+    def test_parks_shapes_over_the_ceiling_and_can_unpark_them(self):
+        est = {"": 1, "big": 1000, "small": 1}
+        nb = lambda n: ["big", "small"] if n == "" else []
+        f = recover.Frontier([""], nb, lambda n: est[n], max_ring=1, ceiling=100)
+        f.next()                                 # pop the seed
+        f.ran("")                                # expand: big is parked, small is not
+        self.assertEqual(f.next(), "small")
+        self.assertIsNone(f.next())
+        parked_keys = [k for k, _n, _s in f.parked()]
+        self.assertEqual(parked_keys, ["big"])
+        self.assertTrue(f.unpark("big"))
+        self.assertEqual(f.next(), "big")        # now it runs despite the ceiling
+
+    def test_a_canonical_key_collapses_equivalent_shapes(self):
+        # two distinct nodes that mean the same shape share a key -> run once
+        nb = lambda n: ["A", "a"] if n == "seed" else []
+        f = recover.Frontier(["seed"], nb, lambda n: 1, max_ring=1, ceiling=100,
+                             key=lambda n: n.lower())
+        f.next(); f.ran("seed")
+        drained = []
+        while (node := f.next()) is not None:
+            drained.append(node)
+        self.assertEqual(len(drained), 1)        # "A" and "a" collapse to one
+
+
 if __name__ == "__main__":
     unittest.main()

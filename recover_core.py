@@ -98,7 +98,7 @@ __all__ = [
     "completed_hashes",
     "DEFAULT_RATES", "PARK_CEILING_DEFAULT", "attack_class", "class_rate",
     "estimate_seconds", "is_parked", "parse_speed", "remember_rate", "probe_speed",
-    "Frontier", "shape_neighbours", "_edits1",
+    "Frontier", "shape_neighbours", "_edits1", "chunk_pool", "CHUNK_POOL_CAP",
 ]
 
 
@@ -1057,6 +1057,28 @@ def _edits1(word, alphabet=_EDIT_ALPHABET):
     replaces = [a + c + b[1:] for a, b in splits if b for c in alphabet]
     inserts = [a + c + b for a, b in splits for c in alphabet]
     return set(deletes + transposes + replaces + inserts) - {word}
+
+
+CHUNK_POOL_CAP = 500_000
+
+
+def chunk_pool(bases, radius, cap=CHUNK_POOL_CAP):
+    """The chunk strings within `radius` typos of the bases, inclusive - built by
+    applying the one-edit operator `radius` times. Stops once it passes `cap`:
+    beyond that the shape is so large it parks anyway, so there's no point
+    enumerating the rest. Radius 0 is just the bases (whose case and leet forms
+    the compile layer adds on top)."""
+    pool = set(bases)
+    frontier = set(bases)
+    for _ in range(max(0, radius)):
+        nxt = set()
+        for word in frontier:
+            nxt |= _edits1(word)
+        frontier = nxt - pool
+        pool |= frontier
+        if len(pool) >= cap:
+            break
+    return pool
 
 
 def _is_symbol_set(seg):

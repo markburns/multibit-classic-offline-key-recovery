@@ -856,6 +856,26 @@ class Edits1Tests(unittest.TestCase):
         self.assertIn("card", twice)   # cat -> car -> card, two edits
 
 
+class ChunkPoolTests(unittest.TestCase):
+    def test_radius_zero_is_just_the_bases(self):
+        self.assertEqual(recover.chunk_pool(["cat", "dog"], 0), {"cat", "dog"})
+
+    def test_radius_one_adds_single_edits(self):
+        pool = recover.chunk_pool(["cat"], 1)
+        self.assertIn("cat", pool)
+        self.assertIn("car", pool)       # substitution
+        self.assertIn("at", pool)        # deletion
+
+    def test_radius_two_reaches_two_edits(self):
+        self.assertIn("cars", recover.chunk_pool(["cat"], 2))   # cat->car->cars
+
+    def test_the_cap_stops_runaway_growth(self):
+        capped = recover.chunk_pool(["password"], 3, cap=100)
+        # one edit of an 8-char word already passes 100, so it stops there
+        self.assertGreater(len(capped), 100)
+        self.assertLess(len(capped), 5000)
+
+
 class ShapeNeighboursTests(unittest.TestCase):
     CHUNK = ("chunks",)
     COMMON = ("common",)

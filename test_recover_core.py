@@ -664,6 +664,18 @@ class IncrementalRunTests(unittest.TestCase):
         kind2, _ra2, _k2, _h2 = recover.plan_incremental(["-a", "0", "w.txt"])
         self.assertEqual(kind2, "full")
 
+    def test_a_big_static_list_is_not_tracked_line_by_line(self):
+        # tracking every line of a 14M-line list would store millions of hashes
+        self._dir()
+        old = recover.SMALL_BASE
+        recover.SMALL_BASE = 2
+        self.addCleanup(setattr, recover, "SMALL_BASE", old)
+        self._write("big.txt", ["a", "b", "c"])          # 3 lines > the cap of 2
+        kind, run_args, key, _h = recover.plan_incremental(["-a", "0", "big.txt"])
+        self.assertEqual(kind, "full")
+        self.assertIsNone(key)                            # no per-line state is kept
+        self.assertFalse(Path(recover.RUNS_DIR).exists())
+
     def test_an_interrupted_run_marks_nothing(self):
         self._dir()
         self._write("w.txt", ["a", "b", "c"])

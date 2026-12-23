@@ -817,6 +817,12 @@ def plan_incremental(args):
     delta = _delta_arg_index(args)
     if delta is None:
         return ("full", args, None, [])
+    if count_lines(args[delta]) > SMALL_BASE:
+        # a big static list (e.g. rockyou) is never edited, so tracking it line
+        # by line would store millions of hashes to no purpose. Leave it
+        # untracked: a completed shape is remembered by the frontier, and
+        # mid-run position by hashcat's own --restore.
+        return ("full", args, None, [])
     run_key = _run_key(args)
     done = completed_hashes(run_key)
     entries = _line_entries(args[delta])

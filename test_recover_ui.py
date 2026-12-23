@@ -207,6 +207,21 @@ class CompileBuiltTests(unittest.TestCase):
         node = ((("list",), ("set", "d", 1, 1), ("list",)), 0)   # two words, a gap
         self.assertEqual(recover_ui._node_seconds(node, None, "w.txt", {}), float("inf"))
 
+    def test_seed_shapes_from_chunks_and_a_wordlist(self):
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("ab\n")
+        self._f("frags.txt", ["ab"])
+        self._f("words.txt", ["x"])
+        seeds = recover_ui._seed_shapes("frags.txt", "words.txt")
+        self.assertIn(((("chunks",), ("list",)), 0), seeds)
+        self.assertIn(((("chunks",), ("set", "s", 1, 2), ("list",)), 0), seeds)
+
+    def test_seed_shapes_fall_back_to_the_wordlist_without_chunks(self):
+        self._in_tmp()
+        self._f("words.txt", ["x"])
+        self.assertEqual(recover_ui._seed_shapes(None, "words.txt"),
+                         [((("list",),), 0)])
+
     def test_two_big_words_with_a_gap_is_refused(self):
         self._in_tmp()
         with self.assertRaises(ValueError):

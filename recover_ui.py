@@ -1186,13 +1186,86 @@ def build_attempt(hashcat, frags, wordlist):
     _say_estimate(built["size"])
     if not yesno("  Run it?", default_yes=True):
         return None
+    return _run_built(hashcat, built, _describe_built(segments))
+
+
+def _run_built(hashcat, built, label):
+    """Run a compiled plan of any kind and return the cracked password or None."""
     if built["kind"] == "two":
-        return run_attack(hashcat, built["args"], _describe_built(segments),
-                          built["size"], confirm=False)
+        return run_attack(hashcat, built["args"], label, built["size"], confirm=False)
     for plan in built["plans"]:
         pw = _run_plan(hashcat, plan, built["source"])
         if pw:
             return pw
+    return None
+
+
+def _seed_shapes(frags, wordlist):
+    """The shapes the unattended search starts from, built from what's available:
+    the chunk next to a word, and the chunk wrapped around a word with a symbol
+    or two. The frontier widens and deepens these from there."""
+    have_chunks = bool(frags and Path(frags).is_file() and _load_bases())
+    common = _common_words_path()
+    seeds = []
+    if have_chunks and common:
+        seeds.append(((("chunks",), ("common",)), 0))
+    if have_chunks and wordlist:
+        seeds.append(((("chunks",), ("list",)), 0))
+        seeds.append(((("chunks",), ("set", "s", 1, 2), ("list",)), 0))
+    if not seeds and wordlist:
+        seeds.append(((("list",),), 0))
+    return seeds
+
+
+def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
+               max_shapes=200, budget_seconds=None):
+    """Search outward from the known shapes on its own: run the closest, cheapest
+    shape, and when it misses try its neighbours - wider and deeper - until it
+    finds the password, you stop it, or everything left is parked. Returns the
+    password or None. Already-run shapes are skipped (runlog), so stopping and
+    restarting picks up where it left off."""
+    seeds = _seed_shapes(frags, wordlist)
+    if not seeds:
+        rule()
+        say(paint("  I need your chunks (step 3) or a word list before I can "
+                  "search on my own.", YELLOW))
+        return None
+    rates = load_prefs().get("rates", {})
+    frontier = Frontier(seeds, shape_neighbours,
+                        lambda node: _node_seconds(node, frags, wordlist, rates),
+                        ceiling=ceiling)
+    banner("Searching on its own")
+    say("  I'll try shapes close to what you know, cheapest first, and work")
+    say("  outward. Anything that would take longer than " +
+        paint(human_duration(ceiling), BOLD) + " is parked, not run.")
+    say(paint("  Press Ctrl-C to stop - you can pick up where you left off.", DIM))
+    started = datetime.datetime.now()
+    ran = 0
+    while ran < max_shapes:
+        if budget_seconds and (datetime.datetime.now() - started).total_seconds() > budget_seconds:
+            rule()
+            say("  Reached the time budget. Run me again to carry on.")
+            break
+        node = frontier.next()
+        if node is None:
+            rule()
+            say(paint("  Searched every shape within the time limit.", BOLD))
+            parked = frontier.parked()
+            if parked:
+                say(f"  {len(parked)} long-shot shape(s) are parked - the biggest "
+                    f"would take {human_duration(parked[-1][2])}.")
+                say("  Nothing left is quick. Stopping here.")
+            break
+        try:
+            built = _node_plan(node, frags, wordlist)
+        except ValueError:
+            frontier.ran(node)                  # unrunnable shape: step past it
+            continue
+        pw = _run_built(hashcat, built, _describe_built(list(node[0])))
+        ran += 1
+        if pw:
+            return pw
+        frontier.ran(node)
     return None
 
 

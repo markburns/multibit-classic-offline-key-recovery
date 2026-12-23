@@ -984,6 +984,8 @@ class Frontier:
         self._seen.add(k)
         self._ring[k] = ring
         seconds = self._est(node)
+        if seconds == float("inf"):
+            return                      # a shape that can't be run at all: drop it
         if seconds > self._ceiling:
             self._parked[k] = (node, ring, seconds)
             return

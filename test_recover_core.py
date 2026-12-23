@@ -817,6 +817,16 @@ class FrontierTests(unittest.TestCase):
         self.assertTrue(f.unpark("big"))
         self.assertEqual(f.next(), "big")        # now it runs despite the ceiling
 
+    def test_an_unrunnable_shape_is_dropped_not_parked(self):
+        # infinity means "can't run at all" - neither queued nor parked
+        est = {"": 1, "ok": 1, "nope": float("inf")}
+        nb = lambda n: ["ok", "nope"] if n == "" else []
+        f = recover.Frontier([""], nb, lambda n: est[n], ceiling=100)
+        f.next(); f.ran("")
+        self.assertEqual(f.next(), "ok")
+        self.assertIsNone(f.next())
+        self.assertEqual(f.parked(), [])
+
     def test_depth_is_unbounded_and_the_ceiling_is_what_stops_it(self):
         # no ring cap: each step costs more, and the ceiling (not a depth limit)
         # is what ends the run - the deeper shapes park themselves

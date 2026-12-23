@@ -304,5 +304,39 @@ class AttackKitTests(unittest.TestCase):
             self.assertIn(" ?d?d?d?d", bat)       # bat needs no quoting
 
 
+class RenderTreeTests(unittest.TestCase):
+    def _in_tmp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        old = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, old)
+
+    def test_draws_lineage_status_and_typed_parts(self):
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("ab\n")
+        Path("frags.txt").write_text("ab\n")
+        Path("words.txt").write_text("x\ny\nz\n")
+        seed = ((("chunks",), ("list",)), 0)
+        child = ((("chunks",), ("list",), ("set", "d", 1, 2)), 0)
+        snap = [
+            {"node": seed, "ring": 0, "parent": None, "seconds": 2, "status": "done"},
+            {"node": child, "ring": 1, "parent": seed, "seconds": 40, "status": "pending"},
+        ]
+        out = recover_ui._render_tree(snap, "frags.txt", "words.txt")  # colour off under test
+        self.assertIn("chunk", out)
+        self.assertIn("word", out)
+        self.assertIn("digits", out)
+        self.assertIn("└─", out)             # the child hangs off the seed
+        self.assertIn("✓", out)              # seed is done
+        self.assertIn("·", out)              # child is pending
+
+    def test_size_in_words_and_short_eta(self):
+        self.assertEqual(recover_ui._size_words(41000), "41 thousand")
+        self.assertEqual(recover_ui._size_words(2_100_000), "2.1 million")
+        self.assertEqual(recover_ui._short_eta(5), "5s")
+        self.assertEqual(recover_ui._short_eta(180), "3m")
+
+
 if __name__ == "__main__":
     unittest.main()

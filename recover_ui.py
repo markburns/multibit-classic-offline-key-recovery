@@ -37,7 +37,8 @@ def _color_default():
 
 
 _USE_COLOR = _color_default()
-BOLD, DIM, RED, GREEN, YELLOW, BLUE, CYAN = "1", "2", "31", "32", "33", "34", "36"
+BOLD, DIM, RED, GREEN, YELLOW, BLUE, CYAN, MAGENTA = \
+    "1", "2", "31", "32", "33", "34", "36", "35"
 
 
 def paint(text, *codes):
@@ -1245,6 +1246,110 @@ def _run_built(hashcat, built, label):
     return None
 
 
+# ----------------------------------------------------------------------------
+# drawing the search as a tree: what's done, running, queued and parked
+# ----------------------------------------------------------------------------
+
+_GLYPH = {"done": ("✓", GREEN), "running": ("▶", YELLOW),
+          "pending": ("·", DIM), "parked": ("⏸", RED)}
+
+
+def _size_words(n):
+    """A keyspace in words: 41000 -> '41 thousand', 2.1e14 -> '210 trillion'."""
+    if n == float("inf"):
+        return "enormous"
+    for size, name in ((10**12, "trillion"), (10**9, "billion"),
+                       (10**6, "million"), (10**3, "thousand")):
+        if n >= size:
+            val = n / size
+            return f"{val:.0f} {name}" if val >= 10 else f"{val:.1f} {name}"
+    return str(int(n))
+
+
+def _short_eta(seconds):
+    s = int(seconds)
+    if s < 1:
+        return "<1s"
+    for cut, unit in ((60, "s"), (3600, "m"), (86400, "h"), (60 * 86400, "d")):
+        if s < cut:
+            return f"{s // (cut // 60) if unit != 's' else s}{unit}"
+    return f"{s // 2_592_000}mo"
+
+
+def _eta_band(seconds):
+    if seconds < 60:
+        return GREEN
+    if seconds < 3600:
+        return YELLOW
+    return RED
+
+
+def _log_bar(size, filled, band, width=14):
+    """A bar whose length is the order of magnitude of `size` (one cell per
+    decade), filled if the shape has run. Hue is the time band."""
+    cells = width if size == float("inf") else max(1, min(width, len(str(int(size)))))
+    done = cells if filled else 0
+    return paint("█" * done, band) + paint("░" * (cells - done), DIM) + " " * (width - cells)
+
+
+def _paint_shape(segments, radius):
+    """A shape coloured by part type: chunk cyan, word gold, symbols magenta,
+    digits blue, literals quoted. Structure (+, brackets) stays grey."""
+    parts = []
+    for s in segments:
+        if s[0] == "chunks":
+            parts.append(paint("chunk", CYAN))
+        elif s[0] == "list":
+            parts.append(paint("word", YELLOW) + paint(" (rockyou)", DIM))
+        elif s[0] == "common":
+            parts.append(paint("word", YELLOW) + paint(" (common)", DIM))
+        elif s[0] == "lit":
+            is_sym = bool(s[1]) and all(c in _SYMBOLS for c in s[1])
+            parts.append(paint(f'"{s[1]}"', MAGENTA if is_sym else BLUE))
+        else:
+            cls, lo, hi = s[1], s[2], s[3]
+            amount = f"{lo}" if lo == hi else f"{lo}-{hi}"
+            parts.append(paint(f"{amount} {SET_NAME[cls]}", MAGENTA if cls == "s" else BLUE))
+    line = paint(" + ", DIM).join(parts)
+    if radius:
+        line += paint(f"  (+ up to {radius} typo{'s' if radius > 1 else ''})", DIM)
+    return line
+
+
+def _render_tree(snapshot, frags, wordlist, current=None):
+    """The whole search as a coloured tree: a left gutter of ETA / size / bar /
+    status, then the lineage and the shape. current is the node running now."""
+    by_node = {e["node"]: e for e in snapshot}
+    children = {}
+    roots = []
+    for e in snapshot:
+        (roots if e["parent"] is None else children.setdefault(e["parent"], [])).append(e["node"])
+    order = lambda node: by_node[node]["seconds"]
+    lines = [paint(" ETA         SIZE  REGION          STATUS  SHAPE", BOLD)]
+
+    def emit(node, prefix, is_last, is_root):
+        e = by_node[node]
+        status = "running" if node == current else e["status"]
+        size, _cls = _node_cost(node, frags, wordlist)
+        glyph, gcolour = _GLYPH[status]
+        bar = _log_bar(size, status in ("done", "running"), _eta_band(e["seconds"]))
+        statword = {"parked": "PARK", "running": "now"}.get(status, "")
+        connector = "" if is_root else ("└─ " if is_last else "├─ ")
+        gutter = (f"{_short_eta(e['seconds']):>4}  {_size_words(size):>12}  {bar}  "
+                  + paint(f"{statword:<5}", RED if status == 'parked' else DIM) + " ")
+        lines.append(gutter + paint(prefix + connector, DIM)
+                     + paint(glyph, gcolour) + " " + _paint_shape(node[0], node[1]))
+        kids = sorted(children.get(node, []), key=order)
+        child_prefix = prefix + ("" if is_root else ("   " if is_last else "│  "))
+        for i, ch in enumerate(kids):
+            emit(ch, child_prefix, i == len(kids) - 1, False)
+
+    roots = sorted(roots, key=order)
+    for i, r in enumerate(roots):
+        emit(r, "", i == len(roots) - 1, True)
+    return "\n".join(lines)
+
+
 def _seed_shapes(frags, wordlist):
     """The shapes the unattended search starts from, built from what's available:
     the chunk next to a word, and the chunk wrapped around a word with a symbol
@@ -1306,11 +1411,20 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
         except ValueError:
             frontier.ran(node)                  # unrunnable shape: step past it
             continue
+        snap = frontier.snapshot()
+        tally = {"done": 0, "pending": 0, "parked": 0}
+        for e in snap:
+            tally[e["status"]] += 1
+        say(paint(f"  [{tally['done']} done · {tally['pending']} queued · "
+                  f"{tally['parked']} parked]", DIM))
         pw = _run_built(hashcat, built, _describe_built(list(node[0])))
         ran += 1
         if pw:
             return pw
         frontier.ran(node)
+    say()
+    say(paint("  Coverage so far:", BOLD))
+    say(_render_tree(frontier.snapshot(), frags, wordlist))
     return None
 
 

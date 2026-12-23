@@ -1356,6 +1356,7 @@ def workshop(hashcat, frags, wordlist):
         say()
         options = [
             ("build an attempt and run it", "build"),
+            ("let it search on its own (tries shapes close to your chunks)", "auto"),
             ("see or edit my chunks", "chunks"),
             ("show the common endings in my word list", "suggest"),
             ("see what I've already tried", "history"),
@@ -1378,6 +1379,10 @@ def workshop(hashcat, frags, wordlist):
         key = options[choice - 1][1]
         if key == "build":
             pw = build_attempt(hashcat, frags, wordlist)
+            if pw:
+                return pw
+        elif key == "auto":
+            pw = unattended(hashcat, frags, wordlist)
             if pw:
                 return pw
         elif key == "chunks":

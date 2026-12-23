@@ -98,7 +98,7 @@ __all__ = [
     "completed_hashes",
     "DEFAULT_RATES", "PARK_CEILING_DEFAULT", "attack_class", "class_rate",
     "estimate_seconds", "is_parked", "parse_speed", "remember_rate", "probe_speed",
-    "Frontier",
+    "Frontier", "shape_neighbours", "_edits1",
 ]
 
 
@@ -1021,6 +1021,85 @@ class Frontier:
         node, ring, seconds = entry
         heapq.heappush(self._open, (ring, seconds, next(self._order), node))
         return True
+
+
+# ----------------------------------------------------------------------------
+# the neighbour operators: what "one step out" means for a shape
+#
+# A frontier node is (segments, edit_radius): the shape read left to right, plus
+# how many typos we allow in the chunk. Each operator below makes the small,
+# finite set of shapes one step away - a different glue, a trailing number, the
+# word widened to a bigger list, the parts reversed, or one more allowed typo.
+# Case and leet forms aren't here: the compile layer already tries every case
+# and o-to-0 form of a chunk on every run, so they come free. These are pure:
+# they shuffle segment tuples and the radius, and the driver turns a node into
+# an actual hashcat batch (and the radius into a pool of typo'd chunks).
+
+_EDIT_ALPHABET = (string.ascii_lowercase + string.ascii_uppercase
+                  + string.digits + "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+_SOURCE_LADDER = {"common": "list"}     # widen a dictionary word one rung
+_WORD_SOURCES = ("chunks", "list", "common")
+
+
+def _edits1(word, alphabet=_EDIT_ALPHABET):
+    """Every string one edit from `word` - a deleted, swapped, substituted or
+    inserted character. The chunk-typo pool for edit radius 1; applied again for
+    radius 2, and so on."""
+    splits = [(word[:i], word[i:]) for i in range(len(word) + 1)]
+    deletes = [a + b[1:] for a, b in splits if b]
+    transposes = [a + b[1] + b[0] + b[2:] for a, b in splits if len(b) > 1]
+    replaces = [a + c + b[1:] for a, b in splits if b for c in alphabet]
+    inserts = [a + c + b for a, b in splits for c in alphabet]
+    return set(deletes + transposes + replaces + inserts) - {word}
+
+
+def _is_symbol_set(seg):
+    return seg[0] == "set" and seg[1] == "s"
+
+
+def _is_trailing_fill(seg):
+    return seg[0] == "set" and seg[1] in ("d", "a")
+
+
+def shape_neighbours(node):
+    """The shapes one step out from `node`, deduped, never the node itself."""
+    segments, radius = node
+    segs = list(segments)
+    out = []
+
+    def shape(new_segs, new_radius=radius):
+        out.append((tuple(new_segs), new_radius))
+
+    for i, s in enumerate(segs):
+        # widen a dictionary word to a bigger list (common -> rockyou)
+        if s[0] in _SOURCE_LADDER:
+            shape(segs[:i] + [(_SOURCE_LADDER[s[0]],)] + segs[i + 1:])
+        # one more symbol in a symbol run
+        if _is_symbol_set(s):
+            shape(segs[:i] + [("set", "s", s[3] + 1, s[3] + 1)] + segs[i + 1:])
+        # a fixed symbol glue -> any symbols of that length
+        if s[0] == "lit" and s[1] and all(c in _SYMBOLS for c in s[1]):
+            shape(segs[:i] + [("set", "s", len(s[1]), len(s[1]))] + segs[i + 1:])
+
+    # a trailing number or year, if there isn't already a trailing fill
+    if not segs or not _is_trailing_fill(segs[-1]):
+        shape(segs + [("set", "d", 1, 2)])
+        shape(segs + [("set", "d", 4, 4)])          # a year-ish run
+
+    # the parts in the other order
+    if len(segs) >= 2 and tuple(reversed(segs)) != tuple(segs):
+        shape(list(reversed(segs)))
+
+    # one more allowed typo in the chunk
+    if any(s[0] == "chunks" for s in segs):
+        shape(segs, radius + 1)
+
+    seen, uniq = set(), []
+    for nd in out:
+        if nd != node and nd not in seen:
+            seen.add(nd)
+            uniq.append(nd)
+    return uniq
 
 
 # ----------------------------------------------------------------------------

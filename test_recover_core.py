@@ -826,5 +826,78 @@ class FrontierTests(unittest.TestCase):
         self.assertEqual(len(drained), 1)        # "A" and "a" collapse to one
 
 
+class Edits1Tests(unittest.TestCase):
+    def test_covers_delete_substitute_transpose_and_insert(self):
+        out = recover._edits1("ab", alphabet="abc")
+        self.assertIn("b", out)        # delete a
+        self.assertIn("a", out)        # delete b
+        self.assertIn("cb", out)       # substitute a -> c
+        self.assertIn("ba", out)       # transpose
+        self.assertIn("cab", out)      # insert c at the front
+        self.assertNotIn("ab", out)    # the word itself is never a neighbour
+
+    def test_distance_two_is_the_operator_applied_twice(self):
+        once = recover._edits1("cat")
+        twice = set()
+        for w in once:
+            twice |= recover._edits1(w)
+        self.assertIn("card", twice)   # cat -> car -> card, two edits
+
+
+class ShapeNeighboursTests(unittest.TestCase):
+    CHUNK = ("chunks",)
+    COMMON = ("common",)
+    LIST = ("list",)
+
+    def _nodes(self, node):
+        return recover.shape_neighbours(node)
+
+    def test_widens_a_common_word_to_the_big_list(self):
+        node = ((self.CHUNK, ("lit", "!@"), self.COMMON), 0)
+        widened = ((self.CHUNK, ("lit", "!@"), self.LIST), 0)
+        self.assertIn(widened, self._nodes(node))
+
+    def test_bumps_a_symbol_run_by_one(self):
+        node = ((self.CHUNK, ("set", "s", 2, 2), self.COMMON), 0)
+        bigger = ((self.CHUNK, ("set", "s", 3, 3), self.COMMON), 0)
+        self.assertIn(bigger, self._nodes(node))
+
+    def test_generalises_a_fixed_symbol_glue_to_any_symbols(self):
+        node = ((self.CHUNK, ("lit", "!@"), self.COMMON), 0)
+        anysym = ((self.CHUNK, ("set", "s", 2, 2), self.COMMON), 0)
+        self.assertIn(anysym, self._nodes(node))
+
+    def test_adds_a_trailing_number_and_year(self):
+        node = ((self.CHUNK, self.COMMON), 0)
+        nodes = self._nodes(node)
+        self.assertIn(((self.CHUNK, self.COMMON, ("set", "d", 1, 2)), 0), nodes)
+        self.assertIn(((self.CHUNK, self.COMMON, ("set", "d", 4, 4)), 0), nodes)
+
+    def test_does_not_stack_a_second_trailing_fill(self):
+        node = ((self.CHUNK, self.COMMON, ("set", "d", 1, 2)), 0)
+        for nd in self._nodes(node):
+            segs = nd[0]
+            self.assertFalse(len(segs) >= 2 and recover._is_trailing_fill(segs[-1])
+                             and recover._is_trailing_fill(segs[-2]))
+
+    def test_reverses_the_part_order(self):
+        node = ((self.CHUNK, self.COMMON), 0)
+        self.assertIn(((self.COMMON, self.CHUNK), 0), self._nodes(node))
+
+    def test_allows_one_more_typo_when_there_is_a_chunk(self):
+        node = ((self.CHUNK, self.COMMON), 0)
+        self.assertIn(((self.CHUNK, self.COMMON), 1), self._nodes(node))
+
+    def test_no_typo_step_without_a_chunk(self):
+        node = ((self.COMMON, self.LIST), 0)
+        self.assertFalse(any(r == 1 for _segs, r in self._nodes(node)))
+
+    def test_neighbours_are_unique_and_exclude_the_node(self):
+        node = ((self.CHUNK, ("set", "s", 2, 2), self.COMMON), 0)
+        nodes = self._nodes(node)
+        self.assertEqual(len(nodes), len(set(nodes)))
+        self.assertNotIn(node, nodes)
+
+
 if __name__ == "__main__":
     unittest.main()

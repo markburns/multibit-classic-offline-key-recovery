@@ -1103,16 +1103,61 @@ def _built_class(built):
     return "wordlist"
 
 
+def _node_cost(node, frags, wordlist):
+    """A node's keyspace and speed class, computed WITHOUT writing any files, so
+    the frontier can size every neighbour cheaply. Returns (size, class), or
+    (inf, None) for a shape hashcat can't run. Mirrors the routing in
+    _compile_built, but counts instead of building."""
+    segments, radius = node
+    bases = _load_bases()
+    pool = chunk_pool(bases, radius) if radius and bases else None
+    common = _common_words_path()
+    wordslots = [i for i, s in enumerate(segments) if s[0] in _WORD_KINDS]
+    big = [i for i, s in enumerate(segments) if s[0] == "list"]
+    chunk = [i for i, s in enumerate(segments) if s[0] == "chunks"]
+
+    def nlines(seg):
+        return count_lines(_slot_source(seg, frags, wordlist, common))
+
+    if len(wordslots) == 2 and len(segments) == 2:
+        a, b = nlines(segments[0]), nlines(segments[1])
+        return a * b, ("combinator" if min(a, b) > WORKSHOP_RULE_CAP else "rules")
+    if len(big) == 1 and chunk and len(wordslots) == 1 + len(chunk):
+        prefix, suffix = segments[:big[0]], segments[big[0] + 1:]
+        chunk_words = _affix_chunk_words(frags, pool)
+        pre, suf = _side_count(prefix, chunk_words), _side_count(suffix, chunk_words)
+        if pre is None or suf is None:
+            return float("inf"), None
+        return pre * suf * count_lines(wordlist), "rules"
+    if len(wordslots) >= 2:
+        return float("inf"), None
+    source, converted = None, []
+    for s in segments:
+        if s[0] in _WORD_KINDS:
+            source = _slot_source(s, frags, wordlist, common)
+            converted.append(("word",))
+        else:
+            converted.append(s)
+    plans, _reason = compile_shape(converted, source, count_lines(source) if source else 0)
+    if plans is None:
+        return float("inf"), None
+    first = plans[0]
+    if "args" in first and "-a" in first["args"]:
+        cls = {"3": "mask", "6": "hybrid", "7": "hybrid",
+               "0": "wordlist"}.get(first["args"][first["args"].index("-a") + 1], "wordlist")
+    else:
+        cls = "hybrid"
+    return sum(p["count"] for p in plans), cls
+
+
 def _node_seconds(node, frags, wordlist, rates=None):
     """Estimated run time of a node on this machine, or infinity for a shape
     hashcat can't run (so the frontier leaves it be)."""
-    try:
-        built = _node_plan(node, frags, wordlist)
-    except ValueError:
+    size, cls = _node_cost(node, frags, wordlist)
+    if cls is None:
         return float("inf")
-    cls = _built_class(built)
     rate = (rates or {}).get(cls) or DEFAULT_RATES[cls]
-    return estimate_seconds(built["size"], rate)
+    return estimate_seconds(size, rate)
 
 
 def _ask_part(frags, wordlist, segments=()):

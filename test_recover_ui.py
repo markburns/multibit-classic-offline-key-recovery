@@ -202,6 +202,18 @@ class CompileBuiltTests(unittest.TestCase):
         self.assertAlmostEqual(recover_ui._node_seconds(node, fr, None, {}),
                                built["size"] / rate)
 
+    def test_node_cost_matches_the_compiled_size_without_writing_files(self):
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("ab\n")
+        fr = self._f("frags.txt", ["ab"])
+        wl = self._f("words.txt", ["x", "y", "z"])
+        node = ((("chunks",), ("set", "s", 1, 1), ("list",)), 0)
+        before = set(os.listdir("."))
+        size, cls = recover_ui._node_cost(node, fr, wl)
+        self.assertEqual(set(os.listdir(".")), before)       # nothing written
+        self.assertEqual(size, recover_ui._node_plan(node, fr, wl)["size"])
+        self.assertEqual(cls, "rules")
+
     def test_a_shape_hashcat_cannot_run_is_forever(self):
         self._in_tmp()
         node = ((("list",), ("set", "d", 1, 1), ("list",)), 0)   # two words, a gap

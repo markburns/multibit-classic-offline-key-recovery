@@ -13,6 +13,8 @@ value filled in at runtime stay here in the code, on purpose.
 import datetime
 import json
 import os
+import random
+import string
 import subprocess
 import sys
 import tarfile
@@ -1319,12 +1321,68 @@ def _paint_shape(segments, radius):
 _GUTTER_W = 4 + 2 + 12 + 2 + 14 + 2 + 5 + 1    # eta, size, bar, status columns
 
 
-def _render_tree(snapshot, frags, wordlist, current=None, next_peek=2):
+def _sample_pool(path, cap=256):
+    if not path or not Path(path).is_file():
+        return []
+    out = []
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for i, line in enumerate(fh):
+            if i >= cap:
+                break
+            word = line.rstrip("\n")
+            if word:
+                out.append(word)
+    return out
+
+
+def _example_parts(node, frags, wordlist, rng):
+    """One believable candidate for a shape, as coloured (text, colour) parts:
+    a real sample from your chunks and word list, random digits/symbols for the
+    pattern slots. So you can see what a shape actually throws at the hash."""
+    segments, _radius = node
+    common = _common_words_path()
+    parts = []
+    for s in segments:
+        if s[0] == "chunks":
+            pool = _sample_pool(frags)
+            parts.append((rng.choice(pool) if pool else "chunk", CYAN))
+        elif s[0] in ("list", "common"):
+            pool = _sample_pool(wordlist if s[0] == "list" else common)
+            parts.append((rng.choice(pool) if pool else "word", YELLOW))
+        elif s[0] == "lit":
+            parts.append((s[1], MAGENTA if all(c in _SYMBOLS for c in s[1]) else BLUE))
+        else:
+            cls, lo, hi = s[1], s[2], s[3]
+            chars = SET_CHARS.get(cls, string.digits)
+            parts.append(("".join(rng.choice(chars) for _ in range(rng.randint(lo, hi))),
+                          MAGENTA if cls == "s" else BLUE))
+    return parts
+
+
+def _example_rows(node, frags, wordlist, n):
+    """Up to n distinct example candidates for a shape, each a coloured string.
+    Seeded from the shape so a shape always shows the same examples."""
+    rng = random.Random(repr(node))
+    seen, rows = set(), []
+    for _ in range(n * 6):
+        parts = _example_parts(node, frags, wordlist, rng)
+        text = "".join(t for t, _c in parts)
+        if text in seen:
+            continue
+        seen.add(text)
+        rows.append(paint('"', DIM) + "".join(paint(t, c) for t, c in parts) + paint('"', DIM))
+        if len(rows) >= n:
+            break
+    return rows
+
+
+def _render_tree(snapshot, frags, wordlist, current=None, next_peek=2, examples=2):
     """The search as a coloured tree: a left gutter of ETA / size / bar / status,
-    then the lineage and the shape. Shows every shape that has run and, under
-    each, the cheapest `next_peek` queued shapes - the rest collapse into a
-    '...N more queued' line, so a long run stays readable. current is the node
-    running now."""
+    then the lineage and the shape, with a dim row of `examples` believable
+    candidates under each. Shows every shape that has run and, under each, the
+    cheapest `next_peek` queued shapes - the rest collapse into a '...N more
+    queued' line, so a long run stays readable. current is the node running
+    now."""
     by_node = {e["node"]: e for e in snapshot}
     children = {}
     roots = []
@@ -1351,11 +1409,15 @@ def _render_tree(snapshot, frags, wordlist, current=None, next_peek=2):
         queued = [k for k in kids if status_of(k) == "pending"]
         shown = sorted(covered + queued[:next_peek], key=order)
         hidden = len(queued) - min(len(queued), next_peek)
-        child_prefix = prefix + ("" if is_root else ("   " if is_last else "│  "))
+        spine = prefix + ("" if is_root else ("   " if is_last else "│  "))
+        if examples:
+            ex_lead = spine + ("│  " if shown or hidden else "   ")
+            for row in _example_rows(node, frags, wordlist, examples):
+                lines.append(" " * _GUTTER_W + paint(ex_lead, DIM) + row)
         for i, ch in enumerate(shown):
-            emit(ch, child_prefix, i == len(shown) - 1 and not hidden, False)
+            emit(ch, spine, i == len(shown) - 1 and not hidden, False)
         if hidden:
-            lines.append(" " * _GUTTER_W + paint(child_prefix + "└─ "
+            lines.append(" " * _GUTTER_W + paint(spine + "└─ "
                          + f"...{hidden} more queued", DIM))
 
     roots = sorted(roots, key=order)

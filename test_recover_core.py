@@ -325,23 +325,6 @@ class SeenBatchTests(unittest.TestCase):
             fh.write("something else\n")
         self.assertFalse(recover._args_seen(args))
 
-    def test_restore_session_is_stable_and_per_batch(self):
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d)
-        cwd = os.getcwd()
-        os.chdir(d)
-        self.addCleanup(os.chdir, cwd)
-        Path("frags.txt").write_text("alpha\n")
-        a = ["-a", "0", "frags.txt"]
-        b = ["-a", "3", "?d?d?d"]
-        sid1, p1 = recover.restore_session(a)
-        sid2, _ = recover.restore_session(a)
-        sid3, _ = recover.restore_session(b)
-        self.assertEqual(sid1, sid2)                     # same batch -> same session
-        self.assertNotEqual(sid1, sid3)                  # different batch -> different session
-        self.assertTrue(p1.startswith(recover.RUNS_DIR))
-        self.assertTrue(p1.endswith(".restore"))
-
     def test_only_a_finished_batch_counts_as_completed(self):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)

@@ -14,7 +14,6 @@ import datetime
 import json
 import os
 import random
-import signal
 import string
 import subprocess
 import sys
@@ -424,15 +423,6 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         say(paint("  ↻ already tried this exact batch (see runlog.txt)", YELLOW))
     elif count:
         _say_estimate(count)
-    if interruptible:                # unattended runs carry a resumable session
-        sid, restore_path = restore_session(args)
-        Path(RUNS_DIR).mkdir(exist_ok=True)
-        if os.path.exists(restore_path):
-            cmd = [hashcat, "--session", sid, "--restore",
-                   "--restore-file-path", restore_path]
-            say(paint("  ↻ resuming this batch where it left off", DIM))
-        else:
-            cmd = cmd + ["--session", sid, "--restore-file-path", restore_path]
     shown = " ".join([os.path.basename(cmd[0]), *cmd[1:]])
     say(paint("    $ " + shown, DIM))
     if confirm and not yesno("  Run it?", default_yes=not seen):
@@ -479,22 +469,14 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                 detail.write(piece + "\n")
         proc.wait()
     except KeyboardInterrupt:
-        if not sys.stdout.isatty():     # no shared terminal: deliver the signal ourselves
-            try:
-                proc.send_signal(signal.SIGINT)
-            except Exception:
-                pass
+        proc.terminate()
         try:
-            proc.wait(timeout=20)       # let hashcat checkpoint its restore file and exit
+            proc.wait(timeout=5)
         except Exception:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except Exception:
-                proc.kill()
+            proc.kill()
         if sys.stdout.isatty():
             print()
-        say("  Stopped. Progress to this point is saved; run again to resume.")
+        say("  Stopped. This batch didn't finish, so running again will retry it.")
         log("    stopped by you")
         if interruptible:
             raise                       # let an unattended loop halt, not just this batch

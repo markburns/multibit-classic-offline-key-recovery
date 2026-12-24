@@ -95,7 +95,7 @@ __all__ = [
     "NO_PART", "list_part", "mask_part", "write_append_rules", "compile_attempt",
     "WORKSHOP_RULE_FILE", "WORKSHOP_RULE_CAP", "AFFIX_RULE_FILE",
     "write_affix_rules", "_side_count",
-    "RUNS_DIR", "DELTA_FILE", "plan_incremental", "mark_completed",
+    "RUNS_DIR", "DELTA_FILE", "restore_session", "plan_incremental", "mark_completed",
     "completed_hashes",
     "DEFAULT_RATES", "PARK_CEILING_DEFAULT", "attack_class", "class_rate",
     "estimate_seconds", "is_parked", "parse_speed", "remember_rate", "probe_speed",
@@ -719,6 +719,17 @@ def _batch_completed(args):
 RUNS_DIR = ".recover-runs"
 DELTA_FILE = ".recover-delta"
 _FLAG_TAKES_VALUE = {"-a", "-r", "-1", "-2", "-3", "-4", "-m", "-j", "-k"}
+
+
+def restore_session(args):
+    """A stable hashcat session name and restore-file path for a batch, under the
+    gitignored runs dir. The same batch (same flags, list contents and wallet)
+    always maps to the same session, so a run interrupted partway can be resumed
+    from hashcat's own restore file with --restore - picking up the keyspace
+    position, not starting over. hashcat deletes the file when a run finishes, so
+    a file that is still there means an interrupted run waiting to resume."""
+    sid = "mbr" + hashlib.sha256(_batch_signature(args).encode()).hexdigest()[:16]
+    return sid, str(Path(RUNS_DIR) / (sid + ".restore"))
 
 
 def _parse_attack(args):

@@ -444,6 +444,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     _show_progress("  setting up on your graphics card (a few seconds)...")
     password = None
     searched = 0
+    measured = 0.0
     detail = open(DETAIL_LOG, "a")
     detail.write(f"\n===== {stamp}  hashcat {' '.join(args)} =====\n")
     proc = subprocess.Popen(
@@ -469,8 +470,10 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                     done = (obj.get("progress") or [0])[0]
                     searched = done
                     if done >= 5_000_000:      # ignore tiny batches: their rate is
-                        record_speed(sum(d.get("speed", 0)    # fixed overhead, not
-                                         for d in obj.get("devices", [])))  # throughput
+                        hs = sum(d.get("speed", 0)             # fixed overhead, not
+                                 for d in obj.get("devices", []))  # throughput
+                        record_speed(hs)
+                        measured = max(measured, hs)
                     _show_progress(_progress_line(obj))
                     continue
                 detail.write(piece + "\n")
@@ -501,6 +504,9 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
 
     if sys.stdout.isatty():
         print()          # finish the in-place progress line
+
+    if measured:         # learn this machine's real rate for the batch's class
+        save_prefs(remember_rate(load_prefs(), args, measured))
 
     tried = searched or (count or 0)
     if password:
@@ -1493,6 +1499,56 @@ def _offer_unpark(frontier):
     return True
 
 
+def _seed_probe_args(frags, wordlist):
+    """One representative batch per attack class to measure this machine's real
+    rate before any long run: the rules/combinator batches the seeds actually
+    compile to, plus a mask and a bare wordlist (the other axes the search
+    expands into). Combinator and hybrid, which the tool mostly avoids on Apple
+    Silicon, are left to be learned from the first live run of each."""
+    out = {}
+    for node in _seed_shapes(frags, wordlist):
+        try:
+            built = _node_plan(node, frags, wordlist)
+        except ValueError:
+            continue
+        if built["kind"] == "two":
+            args = built["args"]
+        else:
+            args = next((p["args"] for p in built["plans"] if "args" in p), None)
+        if args:
+            out.setdefault(attack_class(args), args)
+    out.setdefault("mask", ["-a", "3", "?a?a?a?a?a?a?a"])
+    if wordlist or frags:
+        out.setdefault("wordlist", ["-a", "0", wordlist or frags])
+    return out
+
+
+# A real mode-22500 GPU does millions of guesses a second. A probe far below
+# this measured overhead, not throughput (its keyspace was too small to saturate
+# the card), so we don't trust it - that class is left to a real live run.
+_PROBE_FLOOR = 1_000_000
+
+
+def _calibrate(hashcat, frags, wordlist, rates):
+    """Measure this machine's guesses/sec per class with a short hashcat
+    --speed-only probe, and remember the trustworthy ones. Classes we can't
+    measure reliably here are learned from the first live run of each. Mutates
+    and returns `rates`."""
+    todo = {c: a for c, a in _seed_probe_args(frags, wordlist).items() if c not in rates}
+    if not todo:
+        return rates
+    say(paint("  Measuring your graphics card (a few seconds each)...", DIM))
+    prefs = load_prefs()
+    for cls, args in todo.items():
+        hs = probe_speed(hashcat, args)
+        if hs and hs >= _PROBE_FLOOR:
+            rates[cls] = hs
+            prefs = remember_rate(prefs, args, hs)
+            say(paint(f"    {cls:<10} ~{_human(int(hs))} guesses/sec", DIM))
+    save_prefs(prefs)
+    return rates
+
+
 def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
                max_shapes=200, budget_seconds=None):
     """Search outward from the known shapes on its own: run the closest, cheapest
@@ -1506,15 +1562,17 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
         say(paint("  I need your chunks (step 3) or a word list before I can "
                   "search on my own.", YELLOW))
         return None
-    rates = load_prefs().get("rates", {})
-    frontier = Frontier(seeds, shape_neighbours,
-                        lambda node: _node_seconds(node, frags, wordlist, rates),
-                        ceiling=ceiling)
     banner("Searching on its own")
     say("  I'll try shapes close to what you know, cheapest first, and work")
     say("  outward. Anything that would take longer than " +
         paint(human_duration(ceiling), BOLD) + " is parked, not run.")
     say(paint("  Press Ctrl-C to stop - you can pick up where you left off.", DIM))
+    say()
+    rates = dict(load_prefs().get("rates", {}))
+    rates = _calibrate(hashcat, frags, wordlist, rates)
+    frontier = Frontier(seeds, shape_neighbours,
+                        lambda node: _node_seconds(node, frags, wordlist, rates),
+                        ceiling=ceiling)
     started = datetime.datetime.now()
     ran = 0
     stopped_at = None
@@ -1552,6 +1610,7 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
         ran += 1
         if pw:
             return pw
+        rates.update(load_prefs().get("rates", {}))   # fold in what the run just measured
         frontier.ran(node)
     say()
     say(paint("  Coverage so far:", BOLD))

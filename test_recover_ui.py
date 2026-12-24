@@ -367,6 +367,31 @@ class RenderTreeTests(unittest.TestCase):
         self.assertEqual(recover_ui._short_eta(180), "3m")
 
 
+class CalibrationTests(unittest.TestCase):
+    def _in_tmp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        old = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, old)
+
+    def test_probe_set_covers_the_early_classes(self):
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("ab\n")
+        Path("frags.txt").write_text("ab\n")
+        Path("words.txt").write_text("x\ny\nz\n")
+        probes = recover_ui._seed_probe_args("frags.txt", "words.txt")
+        self.assertEqual(probes["mask"][:2], ["-a", "3"])        # mask always measured
+        self.assertIn("wordlist", probes)                        # a list is present
+        self.assertTrue(any(c in probes for c in ("rules", "combinator")))
+
+    def test_probe_set_without_a_list_still_measures_mask(self):
+        self._in_tmp()
+        probes = recover_ui._seed_probe_args(None, None)
+        self.assertIn("mask", probes)
+        self.assertNotIn("wordlist", probes)
+
+
 class OfferUnparkTests(unittest.TestCase):
     def _parked_frontier(self):
         node = ((("chunks",),), 0)

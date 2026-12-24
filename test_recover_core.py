@@ -241,12 +241,24 @@ class FastWordmaskTests(unittest.TestCase):
         self.assertEqual(Path(recover.MASK_FILE).read_text().split(),
                          ["cat?a?a?a", "dog?a?a?a"])
 
-    def test_custom_charset_prefix_is_preserved(self):
+    def test_custom_charset_moves_into_the_mask_file(self):
+        # hashcat rejects --custom-charsetX with a mask FILE, so the charset has
+        # to be inlined as a leading column, not left on the command line.
         self._dir()
         with open("frags.txt", "w") as f:
             f.write("cat\n")
         out = recover._fast_wordmask(["-1", "?l?u", "-a", "6", "frags.txt", "?1?1"])
-        self.assertEqual(out, ["-1", "?l?u", "-a", "3", recover.MASK_FILE])
+        self.assertEqual(out, ["-a", "3", recover.MASK_FILE])        # no -1 on the CLI
+        self.assertEqual(Path(recover.MASK_FILE).read_text().split(), ["?l?u,cat?1?1"])
+
+    def test_two_custom_charsets_inline_in_slot_order(self):
+        self._dir()
+        with open("frags.txt", "w") as f:
+            f.write("cat\n")
+        out = recover._fast_wordmask(
+            ["-1", "?l?u", "-2", "?d?s", "-a", "6", "frags.txt", "?1?2"])
+        self.assertEqual(out, ["-a", "3", recover.MASK_FILE])
+        self.assertEqual(Path(recover.MASK_FILE).read_text().split(), ["?l?u,?d?s,cat?1?2"])
 
     def test_big_base_is_left_as_a6(self):
         self._dir()

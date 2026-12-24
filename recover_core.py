@@ -570,10 +570,30 @@ def _mask_escape(text):
     return text.replace("\\", "\\\\").replace("?", "??").replace(",", "\\,")
 
 
+_CHARSET_FLAG = {"-1": 0, "-2": 1, "-3": 2, "-4": 3}
+
+
+def _split_custom_charsets(flags):
+    """Separate custom-charset flags (-1 ?l?u, ...) from the rest. Returns the
+    charset values in slot order (?1, ?2, ...) and the other flags unchanged."""
+    found, kept, j = {}, [], 0
+    while j < len(flags):
+        if flags[j] in _CHARSET_FLAG and j + 1 < len(flags):
+            found[_CHARSET_FLAG[flags[j]]] = flags[j + 1]
+            j += 2
+        else:
+            kept.append(flags[j])
+            j += 1
+    return [found[k] for k in sorted(found)], kept
+
+
 def _fast_wordmask(args):
     """Rewrite a slow '-a 6 <small list> <mask>' to a fast '-a 3' mask file.
-    Any leading custom-charset flags (e.g. -1 ?l?u) are preserved. Anything
-    else is returned unchanged."""
+
+    hashcat rejects --custom-charsetX (-1 ?l?u) alongside a mask FILE, so any
+    custom charsets move INTO the file as leading comma columns on each line
+    (?l?u,word?1?1) instead of staying on the command line. Anything that isn't
+    this shape is returned unchanged."""
     if "-a" not in args:
         return args
     i = args.index("-a")
@@ -583,9 +603,12 @@ def _fast_wordmask(args):
     wordlist, mask = rest
     if not Path(wordlist).is_file() or count_lines(wordlist) > SMALL_BASE:
         return args
+    charsets, kept = _split_custom_charsets(args[:i])
+    prefix = "".join(c + "," for c in charsets)
     words = [w for w in Path(wordlist).read_text().splitlines() if w]
-    Path(MASK_FILE).write_text("\n".join(_mask_escape(w) + mask for w in words) + "\n")
-    return args[:i] + ["-a", "3", MASK_FILE]
+    Path(MASK_FILE).write_text(
+        "\n".join(prefix + _mask_escape(w) + mask for w in words) + "\n")
+    return kept + ["-a", "3", MASK_FILE]
 
 
 # The real guesses-per-second this machine reached on the LAST batch we ran,

@@ -464,7 +464,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                                  for d in obj.get("devices", []))  # throughput
                         record_speed(hs)
                         measured = max(measured, hs)
-                    _show_progress(_progress_line(obj))
+                    _show_progress(_progress_line(obj, count))
                     continue
                 detail.write(piece + "\n")
         proc.wait()

@@ -285,19 +285,32 @@ def _eta(seconds):
     return f"~{s // 86400}d left"
 
 
-def _progress_line(obj):
-    """Turn one hashcat JSON status block into a short, calm line."""
-    done, total = (obj.get("progress") or [0, 0])[:2]
-    pct = min(100.0, 100.0 * done / total) if total else 0.0
+def _progress_line(obj, batch_total=None):
+    """Turn one hashcat JSON status block into a short, calm line.
+
+    A mask FILE runs as several masks back to back, and hashcat's progress
+    counts only the CURRENT mask - it resets to zero each time a new mask
+    starts, so a naive percentage jumps backwards. guess_base_offset/_count say
+    which mask of how many we're on, which turns the per-mask progress into one
+    smooth figure across the whole batch."""
+    done, seg_total = (obj.get("progress") or [0, 0])[:2]
+    guess = obj.get("guess") or {}
+    base_count = guess.get("guess_base_count") or 1
+    base_offset = guess.get("guess_base_offset") or 1
+    within = (done / seg_total) if seg_total else 0.0
+    frac = (((base_offset - 1) + within) / base_count) if base_count > 1 else within
+    frac = min(1.0, max(0.0, frac))
+    grand = batch_total or (seg_total * base_count if base_count > 1 else seg_total)
+    done_now = int(frac * grand)
     speed = sum(d.get("speed", 0) for d in obj.get("devices", []))
-    parts = [f"  working {pct:5.1f}%",
-             f"{_human(done)} / {_human(total)} guesses"]
+    parts = [f"  working {100.0 * frac:5.1f}%",
+             f"{_human(done_now)} / {_human(grand)} guesses"]
     # For tiny batches the "speed" is startup overhead, not real throughput -
     # showing it just misleads. Only report a rate once the batch is big enough.
-    if total >= 5_000_000:
+    if grand >= 5_000_000:
         parts.append(f"{_human(speed)} passwords/sec")
-        if speed > 0 and done <= total:
-            parts.append(_eta((total - done) / speed))
+        if speed > 0:
+            parts.append(_eta((grand - done_now) / speed))
     return "   |   ".join(parts)
 
 

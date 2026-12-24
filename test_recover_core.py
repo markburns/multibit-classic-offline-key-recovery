@@ -97,6 +97,23 @@ class ProgressFormatTests(unittest.TestCase):
     def test_progress_line_survives_zero_total(self):
         self.assertIn("0.0%", recover._progress_line({"progress": [0, 0]}))
 
+    def test_progress_line_is_overall_across_a_multi_mask_batch(self):
+        # 4 masks; on mask 3, half through it -> overall (2 + 0.5) / 4 = 62.5%
+        obj = {"progress": [40_000_000, 80_000_000],
+               "guess": {"guess_base_count": 4, "guess_base_offset": 3},
+               "devices": [{"speed": 100_000_000}]}
+        line = recover._progress_line(obj, batch_total=320_000_000)
+        self.assertIn("62.5%", line)
+        self.assertIn("/ 320.0M guesses", line)          # the whole batch, not one mask
+
+    def test_progress_line_does_not_jump_back_between_masks(self):
+        end_of_1 = {"progress": [80_000_000, 80_000_000],
+                    "guess": {"guess_base_count": 4, "guess_base_offset": 1}, "devices": []}
+        start_of_2 = {"progress": [0, 80_000_000],
+                      "guess": {"guess_base_count": 4, "guess_base_offset": 2}, "devices": []}
+        self.assertIn("25.0%", recover._progress_line(end_of_1, 320_000_000))
+        self.assertIn("25.0%", recover._progress_line(start_of_2, 320_000_000))
+
 
 class MaskKeyspaceTests(unittest.TestCase):
     def test_digit_and_mixed_masks(self):

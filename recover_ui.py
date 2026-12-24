@@ -1548,7 +1548,8 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
     say("  I'll try shapes close to what you know, cheapest first, and work")
     say("  outward. Anything that would take longer than " +
         paint(human_duration(ceiling), BOLD) + " is parked, not run.")
-    say(paint("  Press Ctrl-C to stop - you can pick up where you left off.", DIM))
+    say(paint("  Ctrl-C skips a slow shape and moves on; it then asks if you want "
+              "to quit.", DIM))
     say()
     rates = dict(load_prefs().get("rates", {}))
     rates = _calibrate(hashcat, frags, wordlist, rates)
@@ -1586,9 +1587,13 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
             pw = _run_built(hashcat, built, _describe_built(list(node[0])),
                             interruptible=True)
         except KeyboardInterrupt:
-            say(paint("  Stopped. Run me again to pick up where you left off.", BOLD))
-            stopped_at = node
-            break
+            say()
+            if ask(paint("  Stopped this shape. Enter to keep searching the next "
+                         "one, or 'q' to quit: ", BOLD)).strip().lower() == "q":
+                stopped_at = node
+                break
+            frontier.ran(node)         # skip this shape for now; a later run retries it
+            continue
         ran += 1
         if pw:
             return pw

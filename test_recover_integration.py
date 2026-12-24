@@ -23,6 +23,7 @@ import unittest
 from pathlib import Path
 
 import recover_core as core
+import recover_ui as ui
 
 HASHCAT = shutil.which("hashcat")
 OPENSSL = shutil.which("openssl")
@@ -123,6 +124,21 @@ class HashcatIntegrationTests(unittest.TestCase):
         self.assertGreater(resumed_first, cut // 2, "resume restarted near zero")
         self.assertEqual(rc2, 1, "resumed run should exhaust the keyspace")
         self.assertFalse(core.restore_path(args).exists(), "finish should clear the restore point")
+
+    def test_build_shape_chunk_symbols_common_word_cracks(self):
+        # regression: "chunk + symbols + a common word" used to be rejected as
+        # two un-weavable words and never run. It compiles now - prove the
+        # compiled command actually finds a password of that shape.
+        forge_wallet("myprefix!@andmore")
+        Path("frags.txt").write_text("myprefix\n")
+        Path("common.txt").write_text("andmore\ndragon\npassword\n")
+        orig = ui._common_words_path
+        ui._common_words_path = lambda: "common.txt"
+        self.addCleanup(lambda: setattr(ui, "_common_words_path", orig))
+        seg = [("chunks",), ("set", "s", 2, 2), ("common",)]
+        built = ui._compile_built(seg, "frags.txt", "rockyou.txt" if Path("rockyou.txt").exists() else "common.txt")
+        _rc, _prog, pw = run_cmd(core.build_cmd(HASHCAT, built["args"]))
+        self.assertEqual(pw, "myprefix!@andmore")
 
     def test_multi_mask_progress_only_climbs(self):
         # regression: on a mask FILE hashcat reports per-mask progress that

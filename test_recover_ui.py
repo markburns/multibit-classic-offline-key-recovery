@@ -418,6 +418,50 @@ class OfferUnparkTests(unittest.TestCase):
         self.assertIsNone(f.next())                  # still parked
 
 
+class CompileAffixTests(unittest.TestCase):
+    """A chunk wrapping a single dictionary word - from the big list OR the
+    short common list - is runnable; two separate words with parts between them
+    are not (and get blocked when picked)."""
+
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        Path("frags.txt").write_text("myprefix\n")
+        Path("rockyou.txt").write_text("andmore\npassword\n")
+        Path("common.txt").write_text("andmore\ndragon\n")
+        self._orig = recover_ui._common_words_path
+        recover_ui._common_words_path = lambda: "common.txt"
+        self.addCleanup(lambda: setattr(recover_ui, "_common_words_path", self._orig))
+
+    def test_chunk_symbols_common_word_compiles(self):
+        seg = [("chunks",), ("set", "s", 2, 2), ("common",)]
+        built = recover_ui._compile_built(seg, "frags.txt", "rockyou.txt")
+        self.assertEqual(built["kind"], "two")
+        self.assertIn("common.txt", built["args"])     # wraps the common list, not rockyou
+
+    def test_chunk_symbols_list_word_compiles(self):
+        seg = [("chunks",), ("set", "s", 2, 2), ("list",)]
+        built = recover_ui._compile_built(seg, "frags.txt", "rockyou.txt")
+        self.assertEqual(built["kind"], "two")
+        self.assertIn("rockyou.txt", built["args"])
+
+    def test_two_separate_words_are_not_runnable(self):
+        seg = [("chunks",), ("set", "s", 2, 2), ("common",), ("common",)]
+        self.assertIsNone(recover_ui._node_cost((tuple(seg), 0), "frags.txt", "rockyou.txt")[1])
+        with self.assertRaises(ValueError):
+            recover_ui._compile_built(seg, "frags.txt", "rockyou.txt")
+
+    def test_affix_rule_file_is_byte_identical_across_runs(self):
+        seg = [("chunks",), ("set", "s", 2, 2), ("common",)]
+        recover_ui._compile_built(seg, "frags.txt", "rockyou.txt")
+        first = Path(recover_core.AFFIX_RULE_FILE).read_bytes()
+        recover_ui._compile_built(seg, "frags.txt", "rockyou.txt")
+        self.assertEqual(first, Path(recover_core.AFFIX_RULE_FILE).read_bytes())
+
+
 class ClearHistoryTests(unittest.TestCase):
     def setUp(self):
         d = tempfile.mkdtemp()

@@ -1042,13 +1042,14 @@ def _affix_chunk_words(frags, bases=None):
     return []
 
 
-def _affix_compile(segments, big_index, frags, wordlist, chunk_bases=None):
-    prefix, suffix = segments[:big_index], segments[big_index + 1:]
+def _affix_compile(segments, word_index, frags, wordlist, common, chunk_bases=None):
+    prefix, suffix = segments[:word_index], segments[word_index + 1:]
+    src = _slot_source(segments[word_index], frags, wordlist, common)
     count = write_affix_rules(prefix, suffix, _affix_chunk_words(frags, chunk_bases),
                               AFFIX_RULE_FILE, WORKSHOP_RULE_CAP)
     return {"kind": "two",
-            "args": ["-a", "0", wordlist, "-r", AFFIX_RULE_FILE],
-            "size": count * count_lines(wordlist),
+            "args": ["-a", "0", src, "-r", AFFIX_RULE_FILE],
+            "size": count * count_lines(src),
             "label": _describe_built(segments)}
 
 
@@ -1062,7 +1063,7 @@ def _compile_built(segments, frags, wordlist, chunk_bases=None):
     unattended driver passes a chunk plus its typo variants for a wider search."""
     common = _common_words_path()
     wordslots = [i for i, s in enumerate(segments) if s[0] in _WORD_KINDS]
-    big = [i for i, s in enumerate(segments) if s[0] == "list"]
+    wrapped = [i for i, s in enumerate(segments) if s[0] in ("list", "common")]
     chunk = [i for i, s in enumerate(segments) if s[0] == "chunks"]
 
     # two whole words, nothing else: combine them directly (bake the smaller as
@@ -1073,10 +1074,10 @@ def _compile_built(segments, frags, wordlist, chunk_bases=None):
         args, size, label = compile_attempt(part(segments[0]), part(segments[1]))
         return {"kind": "two", "args": args, "size": size, "label": label}
 
-    # one big word wrapped by chunks (+ symbols / text): keep the big list as the
-    # word source and bake the wrap into rules
-    if len(big) == 1 and chunk and len(wordslots) == 1 + len(chunk):
-        return _affix_compile(segments, big[0], frags, wordlist, chunk_bases)
+    # one dictionary word wrapped by chunks (+ symbols / text): keep that word's
+    # list as the source and bake the wrap into rules
+    if len(wrapped) == 1 and chunk and len(wordslots) == 1 + len(chunk):
+        return _affix_compile(segments, wrapped[0], frags, wordlist, common, chunk_bases)
 
     if len(wordslots) >= 2:
         raise ValueError(_WORDS_NOT_ADJACENT)
@@ -1135,7 +1136,7 @@ def _node_cost(node, frags, wordlist):
     pool = chunk_pool(bases, radius) if radius and bases else None
     common = _common_words_path()
     wordslots = [i for i, s in enumerate(segments) if s[0] in _WORD_KINDS]
-    big = [i for i, s in enumerate(segments) if s[0] == "list"]
+    wrapped = [i for i, s in enumerate(segments) if s[0] in ("list", "common")]
     chunk = [i for i, s in enumerate(segments) if s[0] == "chunks"]
 
     def nlines(seg):
@@ -1144,13 +1145,14 @@ def _node_cost(node, frags, wordlist):
     if len(wordslots) == 2 and len(segments) == 2:
         a, b = nlines(segments[0]), nlines(segments[1])
         return a * b, ("combinator" if min(a, b) > WORKSHOP_RULE_CAP else "rules")
-    if len(big) == 1 and chunk and len(wordslots) == 1 + len(chunk):
-        prefix, suffix = segments[:big[0]], segments[big[0] + 1:]
+    if len(wrapped) == 1 and chunk and len(wordslots) == 1 + len(chunk):
+        wi = wrapped[0]
+        prefix, suffix = segments[:wi], segments[wi + 1:]
         chunk_words = _affix_chunk_words(frags, pool)
         pre, suf = _side_count(prefix, chunk_words), _side_count(suffix, chunk_words)
         if pre is None or suf is None:
             return float("inf"), None
-        return pre * suf * count_lines(wordlist), "rules"
+        return pre * suf * nlines(segments[wi]), "rules"
     if len(wordslots) >= 2:
         return float("inf"), None
     source, converted = None, []
@@ -1211,6 +1213,11 @@ def _ask_part(frags, wordlist, segments=()):
         return _ask_part(frags, wordlist, segments)
     tag = opts[int(raw) - 1][1]
     if tag[0] in _WORD_KINDS:
+        trial = list(segments) + [(tag[0],)]
+        if _node_cost((tuple(trial), 0), frags, wordlist)[1] is None:
+            rule()
+            say(paint("  " + _WORDS_NOT_ADJACENT, YELLOW))
+            return _ask_part(frags, wordlist, segments)
         return (tag[0],)
     if tag == ("lit",):
         text_in = ask("    type the exact text: ").strip()
@@ -1233,27 +1240,37 @@ def _ask_part(frags, wordlist, segments=()):
 def build_attempt(hashcat, frags, wordlist):
     banner("Build an attempt")
     say(text("shape-intro"))
-    segments = []
     while True:
-        seg = _ask_part(frags, wordlist, segments)
-        if seg is None:
-            break
-        segments.append(seg)
-    if not segments:
-        say("  Nothing to build. Back to the menu.")
-        return None
-    try:
-        built = _compile_built(segments, frags, wordlist)
-    except ValueError as e:
+        segments = []
+        while True:
+            seg = _ask_part(frags, wordlist, segments)
+            if seg is None:
+                break
+            segments.append(seg)
+        if not segments:
+            say("  Nothing to build. Back to the menu.")
+            return None
+        try:
+            built = _compile_built(segments, frags, wordlist)
+        except ValueError as e:
+            rule()
+            say(paint("  " + str(e), YELLOW))
+            if yesno("  Build a different shape?", default_yes=True):
+                continue
+            return None
         rule()
-        say(paint("  " + str(e), YELLOW))
+        say("  Your attempt: " + _describe_built(segments, colour=True))
+        _say_estimate(built["size"])
+        if not yesno("  Run it?", default_yes=True):
+            if yesno("  Build a different shape?", default_yes=True):
+                continue
+            return None
+        pw = _run_built(hashcat, built, _describe_built(segments))
+        if pw:
+            return pw
+        if yesno("  No match. Build another shape?", default_yes=True):
+            continue
         return None
-    rule()
-    say("  Your attempt: " + _describe_built(segments, colour=True))
-    _say_estimate(built["size"])
-    if not yesno("  Run it?", default_yes=True):
-        return None
-    return _run_built(hashcat, built, _describe_built(segments))
 
 
 def _run_built(hashcat, built, label, interruptible=False):

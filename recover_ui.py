@@ -1443,6 +1443,32 @@ def _seed_shapes(frags, wordlist):
     return seeds
 
 
+def _offer_unpark(frontier):
+    """When the search runs out of quick shapes, show the parked long-shots and
+    let someone promote one to run despite its time (the 'I'll leave it running
+    for a month' case). Returns True if one was unparked, so the loop goes on."""
+    parked = frontier.parked()
+    if not parked:
+        return False
+    rule()
+    say(paint("  Everything quick has been tried. These long-shots are parked:", BOLD))
+    say()
+    for i, (_key, node, seconds) in enumerate(parked, 1):
+        say(f"  {paint(f'{i:>2}', BOLD, CYAN)}  ~{human_duration(seconds):<16} "
+            + _paint_shape(node[0], node[1]))
+    say()
+    say(paint("  Unparking one runs it despite the time - it could take days or "
+              "weeks.", DIM))
+    raw = ask("  number to run anyway, or Enter to stop: ").strip()
+    if not raw.isdigit() or not (1 <= int(raw) <= len(parked)):
+        return False
+    key, node, seconds = parked[int(raw) - 1]
+    say(paint(f"  Unparked. This runs for about {human_duration(seconds)} unless "
+              "it hits or you stop it (Ctrl-C).", YELLOW))
+    frontier.unpark(key)
+    return True
+
+
 def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
                max_shapes=200, budget_seconds=None):
     """Search outward from the known shapes on its own: run the closest, cheapest
@@ -1474,13 +1500,11 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
             break
         node = frontier.next()
         if node is None:
+            if _offer_unpark(frontier):
+                continue
             rule()
-            say(paint("  Searched every shape within the time limit.", BOLD))
-            parked = frontier.parked()
-            if parked:
-                say(f"  {len(parked)} long-shot shape(s) are parked - the biggest "
-                    f"would take {human_duration(parked[-1][2])}.")
-                say("  Nothing left is quick. Stopping here.")
+            say(paint("  That's every shape within the time limit, and nothing "
+                      "left is quick.", BOLD))
             break
         try:
             built = _node_plan(node, frags, wordlist)

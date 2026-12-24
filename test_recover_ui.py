@@ -5,8 +5,10 @@ run, not a unit test; what's worth pinning here is the message loader and the
 colour helpers.
 """
 
+import io
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -363,6 +365,32 @@ class RenderTreeTests(unittest.TestCase):
         self.assertEqual(recover_ui._size_words(2_100_000), "2.1 million")
         self.assertEqual(recover_ui._short_eta(5), "5s")
         self.assertEqual(recover_ui._short_eta(180), "3m")
+
+
+class OfferUnparkTests(unittest.TestCase):
+    def _parked_frontier(self):
+        node = ((("chunks",),), 0)
+        f = recover_core.Frontier([node], lambda n: [], lambda n: 100.0, ceiling=10)
+        self.assertIsNone(f.next())                  # the only shape is over the ceiling
+        self.assertTrue(f.parked())
+        return f, node
+
+    def _answer(self, text):
+        old = sys.stdin
+        sys.stdin = io.StringIO(text)
+        self.addCleanup(setattr, sys, "stdin", old)
+
+    def test_a_chosen_longshot_is_promoted_to_run(self):
+        f, node = self._parked_frontier()
+        self._answer("1\n")
+        self.assertTrue(recover_ui._offer_unpark(f))
+        self.assertEqual(f.next(), node)             # now runnable
+
+    def test_pressing_enter_leaves_everything_parked(self):
+        f, node = self._parked_frontier()
+        self._answer("\n")
+        self.assertFalse(recover_ui._offer_unpark(f))
+        self.assertIsNone(f.next())                  # still parked
 
 
 if __name__ == "__main__":

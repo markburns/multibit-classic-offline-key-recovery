@@ -1,0 +1,160 @@
+"""End-to-end tests that run REAL hashcat against a forged wallet.
+
+The unit tests mock hashcat out, so they can't see the places our code and
+hashcat actually disagree - and every bug found by running the tool for real
+lived exactly there: a flag hashcat rejects, a resume flag that doesn't resume,
+a status field that means something other than we assumed. Each test here is a
+regression for one of those. They're slower than the unit tests (a few seconds
+of real cracking) and skip themselves when hashcat or openssl isn't installed.
+
+Forged key only: a throwaway AES key built from a plaintext we choose, with a
+password we choose. No real wallet is ever touched.
+"""
+
+import base64
+import json
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+import recover_core as core
+
+HASHCAT = shutil.which("hashcat")
+OPENSSL = shutil.which("openssl")
+REASON = "needs hashcat and openssl on PATH"
+
+# A base58-ish plaintext, so a cracked key decodes to something WIF-shaped - the
+# same shape a real MultiBit key holds.
+PLAINTEXT = b"L4rK9tWxYpQmZnBvCdEfGhJaKmSoTuVwXyZ23456789abcdefghij"
+
+
+def forge_wallet(password):
+    """Write a hash.txt in the current dir for a key encrypted with `password`,
+    the way a real MultiBit Classic .key would hash. Returns nothing; leaves
+    hash.txt in place."""
+    enc = subprocess.run(
+        ["openssl", "enc", "-aes-256-cbc", "-md", "md5", "-pass", "env:FORGEPW"],
+        input=PLAINTEXT, stdout=subprocess.PIPE,
+        env=dict(os.environ, FORGEPW=password), check=True).stdout
+    Path("wallet.key").write_text(base64.b64encode(enc).decode())
+    Path("hash.txt").write_text(core.extract_hash("wallet.key") + "\n")
+
+
+def run_cmd(cmd, interrupt_when=None):
+    """Run a hashcat command, folding its --status-json into a list of progress
+    [done, total] pairs. interrupt_when(done) -> True sends one SIGINT. Returns
+    (returncode, progress_pairs, cracked_password_or_None)."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, bufsize=1)
+    progress, cracked, fired = [], None, False
+    for raw in proc.stdout:
+        for piece in raw.replace("\r", "\n").split("\n"):
+            piece = piece.strip()
+            if piece.startswith("$multibit$") and ":" in piece:
+                cracked = piece.split(":", 1)[1]
+            elif piece.startswith("{") and '"progress"' in piece:
+                try:
+                    obj = json.loads(piece)
+                except ValueError:
+                    continue
+                progress.append(obj)
+                done = (obj.get("progress") or [0])[0]
+                if interrupt_when and not fired and interrupt_when(done):
+                    proc.send_signal(signal.SIGINT)
+                    fired = True
+    proc.stdout.close()
+    proc.wait()
+    return proc.returncode, progress, cracked
+
+
+@unittest.skipUnless(HASHCAT and OPENSSL, REASON)
+class HashcatIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        self._cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, self._cwd)
+        os.makedirs(core.RUNS_DIR, exist_ok=True)
+
+    def test_mode_22500_cracks_a_known_password(self):
+        # the format, the extractor and build_cmd all line up on a real crack
+        forge_wallet("sesame")
+        Path("words.txt").write_text("nope\nsesame\nalso-no\n")
+        rc, _prog, pw = run_cmd(core.build_cmd(HASHCAT, ["-a", "0", "words.txt"]))
+        self.assertEqual(pw, "sesame")
+
+    def test_letters_mask_batch_runs_without_code_254(self):
+        # regression: -1 ?u -a 6 word ?1?1 used to hit hashcat 254 ("custom
+        # charset with mask files is misleading"); _fast_wordmask now inlines
+        # the charset into the mask file. Password = word + two capitals.
+        forge_wallet("catZZ")
+        Path("words.txt").write_text("cat\ndog\n")
+        args = core._fast_wordmask(["-1", "?u", "-a", "6", "words.txt", "?1?1"])
+        rc, _prog, pw = run_cmd(core.build_cmd(HASHCAT, args))
+        self.assertNotEqual(rc, 254)
+        self.assertEqual(pw, "catZZ")
+
+    def test_wordlist_rules_resumes_past_the_interrupt_point(self):
+        # regression: resume used to drop the whole batch (wrong flag). Build a
+        # batch big enough to interrupt mid-run, stop it, re-run, and check it
+        # starts from the checkpoint - not zero - and finishes clean.
+        forge_wallet("not-in-this-wordlist-at-all")
+        Path("words.txt").write_text("\n".join(f"w{i:05d}" for i in range(60000)) + "\n")
+        Path("r.rule").write_text("\n".join(f"${a}${b}${c}"
+                                            for a in "0123" for b in "0123"
+                                            for c in "0123456789") + "\n")  # 320 rules
+        args = ["-a", "0", "words.txt", "-r", "r.rule"]
+
+        cut = 8_000_000
+        rc1, prog1, _ = run_cmd(core.build_cmd(HASHCAT, args) + core.resume_flags(args),
+                                interrupt_when=lambda done: done >= cut)
+        stopped_at = prog1[-1]["progress"][0]
+        self.assertTrue(core.restore_path(args).exists(), "interrupt should leave a restore point")
+        self.assertIn("--restore-position", core.resume_flags(args))
+
+        rc2, prog2, _ = run_cmd(core.build_cmd(HASHCAT, args) + core.resume_flags(args))
+        resumed_first = prog2[0]["progress"][0]
+        self.assertGreater(resumed_first, cut // 2, "resume restarted near zero")
+        self.assertEqual(rc2, 1, "resumed run should exhaust the keyspace")
+        self.assertFalse(core.restore_path(args).exists(), "finish should clear the restore point")
+
+    def test_multi_mask_progress_only_climbs(self):
+        # regression: on a mask FILE hashcat reports per-mask progress that
+        # resets each mask, so the bar jumped backward. _progress_line folds it
+        # into one overall figure. Four masks, batch total = 4 x one mask.
+        forge_wallet("never-found-here")
+        Path("many.hcmask").write_text("?a?a?a?a?a\n" * 4)
+        total = 4 * 95 ** 5
+        cmd = core.build_cmd(HASHCAT, ["-a", "3", "many.hcmask"])
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, bufsize=1)
+        pcts, seen = [], 0
+        for raw in proc.stdout:
+            for piece in raw.replace("\r", "\n").split("\n"):
+                piece = piece.strip()
+                if piece.startswith("{") and '"progress"' in piece:
+                    try:
+                        obj = json.loads(piece)
+                    except ValueError:
+                        continue
+                    line = core._progress_line(obj, total)
+                    pcts.append(float(line.split("%")[0].split()[-1]))
+                    seen += 1
+            if seen >= 8:
+                proc.send_signal(signal.SIGINT)
+                break
+        proc.stdout.close()
+        proc.wait()
+        self.assertGreaterEqual(len(pcts), 3)
+        self.assertTrue(all(b >= a - 0.1 for a, b in zip(pcts, pcts[1:])),
+                        f"progress jumped backward: {pcts}")
+
+
+if __name__ == "__main__":
+    unittest.main()

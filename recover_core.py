@@ -88,7 +88,7 @@ __all__ = [
     "_prepend_rule", "_sample_chunks", "write_prepend_rules", "_mask_escape",
     "_fast_wordmask", "record_speed", "last_speed", "human_duration",
     "_file_fingerprint", "_signature", "_batch_signature", "_args_seen", "_batch_completed",
-    "_escape_literal",
+    "restore_path", "resume_flags", "_escape_literal",
     "describe_shape", "_length_choices", "_mask_of", "_enumerate_side",
     "compile_shape", "decrypt_to_wif", "build_cmd", "clean_path",
     "_append_rule", "affix_stats", "cumulative_tried", "explain_run",
@@ -699,6 +699,30 @@ def _batch_signature(args):
     """The runlog identity of a batch: its flags and list contents, tied to the
     wallet it ran against."""
     return f"{_signature(args)}{_HASH_MARKER}{_current_hash_id()}"
+
+
+def _restore_key(args):
+    return "mbr" + hashlib.sha1(_batch_signature(args).encode()).hexdigest()[:16]
+
+
+def restore_path(args):
+    """Where hashcat keeps this batch's resume point. The name is derived from
+    the batch's identity, so re-running the same batch finds the same file - and
+    hashcat deletes it when the batch finishes, so its presence means 'stopped
+    partway, resume me'."""
+    return Path(RUNS_DIR) / f"{_restore_key(args)}.restore"
+
+
+def resume_flags(args):
+    """Flags that make a run resumable, and pick up where it left off if it was
+    stopped before. --restore-position takes ONLY the keyspace position from the
+    restore file (not --restore, which in hashcat 8 just prints the stored
+    command and stops)."""
+    rp = restore_path(args)
+    flags = ["--session", _restore_key(args), "--restore-file-path", str(rp)]
+    if rp.exists():
+        flags.append("--restore-position")
+    return flags
 
 
 def _args_seen(args):

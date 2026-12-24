@@ -405,7 +405,9 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     read from hashcat's output and kept in memory only - never logged.
     """
     args = _fast_wordmask(args)      # turn a slow small-base -a 6 into a fast -a 3
-    cmd = build_cmd(hashcat, args)
+    Path(RUNS_DIR).mkdir(exist_ok=True)
+    resuming = restore_path(args).exists()
+    cmd = build_cmd(hashcat, args) + resume_flags(args)
     if confirm:
         rule()
     else:
@@ -423,6 +425,8 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         say(paint("  ↻ already tried this exact batch (see runlog.txt)", YELLOW))
     elif count:
         _say_estimate(count)
+    if resuming:
+        say(paint("  ⤸ picking up where this batch left off last time", CYAN))
     shown = " ".join([os.path.basename(cmd[0]), *cmd[1:]])
     say(paint("    $ " + shown, DIM))
     if confirm and not yesno("  Run it?", default_yes=not seen):
@@ -476,7 +480,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
             proc.kill()
         if sys.stdout.isatty():
             print()
-        say("  Stopped. This batch didn't finish, so running again will retry it.")
+        say("  Stopped. Run this batch again and it picks up from here, not the start.")
         log("    stopped by you")
         if interruptible:
             raise                       # let an unattended loop halt, not just this batch
@@ -501,6 +505,10 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     else:
         say(paint(f"  hashcat stopped (code {proc.returncode}). See {DETAIL_LOG}.", YELLOW))
         log(f"    stopped, code {proc.returncode}")
+        # A clean finish (code 1 / crack) removes the restore file; an error exit
+        # can leave a half-written one that would resume into nonsense. Drop it so
+        # the next run starts this batch fresh.
+        restore_path(args).unlink(missing_ok=True)
     return None
 
 

@@ -375,6 +375,35 @@ class SeenBatchTests(unittest.TestCase):
         self.assertFalse(recover._args_seen(args))
 
 
+class ResumeFlagsTests(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        Path("hash.txt").write_text("$multibit$1*aaaa*bbbb")
+        os.makedirs(recover.RUNS_DIR, exist_ok=True)
+
+    def test_same_batch_same_restore_file_different_batch_differs(self):
+        a = ["-a", "3", "?d?d?d"]
+        self.assertEqual(recover.restore_path(a), recover.restore_path(list(a)))
+        self.assertNotEqual(recover.restore_path(a), recover.restore_path(["-a", "3", "?d?d"]))
+
+    def test_restore_file_is_tied_to_the_wallet(self):
+        a = ["-a", "3", "?d?d?d"]
+        first = recover.restore_path(a)
+        Path("hash.txt").write_text("$multibit$1*cccc*dddd")
+        self.assertNotEqual(first, recover.restore_path(a))
+
+    def test_position_flag_appears_only_once_a_restore_file_exists(self):
+        a = ["-a", "3", "?d?d?d"]
+        self.assertNotIn("--restore-position", recover.resume_flags(a))
+        self.assertIn("--session", recover.resume_flags(a))
+        recover.restore_path(a).write_text("x")       # as if a run was interrupted
+        self.assertIn("--restore-position", recover.resume_flags(a))
+
+
 class Sha256Tests(unittest.TestCase):
     def test_matches_known_value(self):
         path = tempfile.mktemp()

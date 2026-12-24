@@ -331,6 +331,21 @@ class RenderTreeTests(unittest.TestCase):
         self.assertIn("✓", out)              # seed is done
         self.assertIn("·", out)              # child is pending
 
+    def test_queued_leaves_collapse_past_the_peek(self):
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("ab\n")
+        Path("frags.txt").write_text("ab\n")
+        Path("words.txt").write_text("x\ny\nz\n")
+        seed = ((("chunks",), ("list",)), 0)
+        snap = [{"node": seed, "ring": 0, "parent": None, "seconds": 2, "status": "done"}]
+        for i in range(4):                                   # four queued children
+            child = ((("chunks",), ("list",), ("set", "d", i + 1, i + 1)), 0)
+            snap.append({"node": child, "ring": 1, "parent": seed,
+                         "seconds": 10 + i, "status": "pending"})
+        out = recover_ui._render_tree(snap, "frags.txt", "words.txt", next_peek=2)
+        self.assertIn("...2 more queued", out)               # 4 queued, 2 shown, 2 hidden
+        self.assertEqual(out.count("· "), 2)                 # only two queued leaves drawn
+
     def test_size_in_words_and_short_eta(self):
         self.assertEqual(recover_ui._size_words(41000), "41 thousand")
         self.assertEqual(recover_ui._size_words(2_100_000), "2.1 million")

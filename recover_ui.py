@@ -1316,20 +1316,27 @@ def _paint_shape(segments, radius):
     return line
 
 
-def _render_tree(snapshot, frags, wordlist, current=None):
-    """The whole search as a coloured tree: a left gutter of ETA / size / bar /
-    status, then the lineage and the shape. current is the node running now."""
+_GUTTER_W = 4 + 2 + 12 + 2 + 14 + 2 + 5 + 1    # eta, size, bar, status columns
+
+
+def _render_tree(snapshot, frags, wordlist, current=None, next_peek=2):
+    """The search as a coloured tree: a left gutter of ETA / size / bar / status,
+    then the lineage and the shape. Shows every shape that has run and, under
+    each, the cheapest `next_peek` queued shapes - the rest collapse into a
+    '...N more queued' line, so a long run stays readable. current is the node
+    running now."""
     by_node = {e["node"]: e for e in snapshot}
     children = {}
     roots = []
     for e in snapshot:
         (roots if e["parent"] is None else children.setdefault(e["parent"], [])).append(e["node"])
     order = lambda node: by_node[node]["seconds"]
+    status_of = lambda node: "running" if node == current else by_node[node]["status"]
     lines = [paint(" ETA         SIZE  REGION          STATUS  SHAPE", BOLD)]
 
     def emit(node, prefix, is_last, is_root):
         e = by_node[node]
-        status = "running" if node == current else e["status"]
+        status = status_of(node)
         size, _cls = _node_cost(node, frags, wordlist)
         glyph, gcolour = _GLYPH[status]
         bar = _log_bar(size, status in ("done", "running"), _eta_band(e["seconds"]))
@@ -1340,9 +1347,16 @@ def _render_tree(snapshot, frags, wordlist, current=None):
         lines.append(gutter + paint(prefix + connector, DIM)
                      + paint(glyph, gcolour) + " " + _paint_shape(node[0], node[1]))
         kids = sorted(children.get(node, []), key=order)
+        covered = [k for k in kids if status_of(k) != "pending"]
+        queued = [k for k in kids if status_of(k) == "pending"]
+        shown = sorted(covered + queued[:next_peek], key=order)
+        hidden = len(queued) - min(len(queued), next_peek)
         child_prefix = prefix + ("" if is_root else ("   " if is_last else "│  "))
-        for i, ch in enumerate(kids):
-            emit(ch, child_prefix, i == len(kids) - 1, False)
+        for i, ch in enumerate(shown):
+            emit(ch, child_prefix, i == len(shown) - 1 and not hidden, False)
+        if hidden:
+            lines.append(" " * _GUTTER_W + paint(child_prefix + "└─ "
+                         + f"...{hidden} more queued", DIM))
 
     roots = sorted(roots, key=order)
     for i, r in enumerate(roots):

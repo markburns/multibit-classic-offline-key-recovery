@@ -418,5 +418,33 @@ class OfferUnparkTests(unittest.TestCase):
         self.assertIsNone(f.next())                  # still parked
 
 
+class ClearHistoryTests(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        Path("runlog.txt").write_text("[t] RUN sig\n    no match\n")
+        os.makedirs(recover_ui.RUNS_DIR, exist_ok=True)
+        Path(recover_ui.RUNS_DIR, "mrbdeadbeef.restore").write_text("pos")
+
+    def _answer(self, text):
+        sys.stdin = io.StringIO(text)
+        self.addCleanup(lambda: setattr(sys, "stdin", sys.__stdin__))
+
+    def test_confirming_removes_runlog_and_resume_points(self):
+        self._answer("y\n")
+        recover_ui._clear_history()
+        self.assertFalse(Path("runlog.txt").exists())
+        self.assertEqual(list(Path(recover_ui.RUNS_DIR).glob("*.restore")), [])
+
+    def test_declining_keeps_everything(self):
+        self._answer("n\n")
+        recover_ui._clear_history()
+        self.assertTrue(Path("runlog.txt").exists())
+        self.assertEqual(len(list(Path(recover_ui.RUNS_DIR).glob("*.restore"))), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

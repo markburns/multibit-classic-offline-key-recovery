@@ -1689,6 +1689,26 @@ def _show_history():
         say(paint(f"      {when}   {phrase}", colour))
 
 
+def _clear_history():
+    rule()
+    runs = sum(1 for ln in _runlog_text().splitlines() if "] RUN " in ln)
+    paused = list(Path(RUNS_DIR).glob("*.restore")) if Path(RUNS_DIR).is_dir() else []
+    if not runs and not paused:
+        say("  Nothing to clear yet.")
+        return
+    say(paint("  Start over: forget everything that's been tried.", BOLD))
+    say(f"  {runs} batch(es) logged" +
+        (f", {len(paused)} paused part-way (their progress is lost too)" if paused else "") + ".")
+    say(paint("  Your chunks, word list and wallet stay put.", DIM))
+    if not yesno("  Clear the history and start fresh?", default_yes=False):
+        say(paint("  Left as it is.", DIM))
+        return
+    Path("runlog.txt").unlink(missing_ok=True)
+    for f in paused:
+        f.unlink(missing_ok=True)
+    say(paint("  Done - clean slate.", GREEN))
+
+
 def workshop(hashcat, frags, wordlist):
     while True:
         frags = "frags.txt" if Path("frags.txt").is_file() else None   # editable below
@@ -1704,6 +1724,7 @@ def workshop(hashcat, frags, wordlist):
             ("see or edit my chunks", "chunks"),
             ("show the common endings in my word list", "suggest"),
             ("see what I've already tried", "history"),
+            ("start over (clear my history)", "clear"),
             ("write hashcat scripts to run myself (advanced)", "kit"),
         ]
         for i, (label, _key) in enumerate(options, 1):
@@ -1735,6 +1756,8 @@ def workshop(hashcat, frags, wordlist):
             _show_suggestions(wordlist)
         elif key == "history":
             _show_history()
+        elif key == "clear":
+            _clear_history()
         elif key == "kit":
             graduate(hashcat, frags)
 

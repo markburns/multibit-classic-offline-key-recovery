@@ -87,7 +87,8 @@ __all__ = [
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
     "_prepend_rule", "_sample_chunks", "write_prepend_rules", "_mask_escape",
     "_fast_wordmask", "record_speed", "last_speed", "human_duration",
-    "_file_fingerprint", "_signature", "_batch_signature", "_args_seen", "_escape_literal",
+    "_file_fingerprint", "_signature", "_batch_signature", "_args_seen", "_batch_completed",
+    "_escape_literal",
     "describe_shape", "_length_choices", "_mask_of", "_enumerate_side",
     "compile_shape", "decrypt_to_wif", "build_cmd", "clean_path",
     "_append_rule", "affix_stats", "cumulative_tried", "explain_run",
@@ -676,6 +677,29 @@ def _args_seen(args):
         i = line.find(marker)
         if i != -1 and line[i + len(marker):].strip() == sig:
             return True
+    return False
+
+
+def _batch_completed(args):
+    """True only if a run of this exact batch against THIS wallet FINISHED - a
+    'no match' or a crack. A batch that was started and then interrupted does
+    not count, so an unattended search resumes it instead of skipping it."""
+    p = Path("runlog.txt")
+    if not p.exists():
+        return False
+    sig = _batch_signature(args)
+    current = None
+    for line in p.read_text().splitlines():
+        i = line.find(" RUN ")
+        if i != -1:
+            current = line[i + 5:].strip()
+            continue
+        if current == sig:
+            low = line.strip().lower()
+            if low.startswith("no match") or low.startswith("cracked"):
+                return True
+            if low.startswith("stopped"):
+                current = None          # that run didn't finish; keep looking
     return False
 
 

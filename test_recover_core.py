@@ -313,6 +313,23 @@ class SeenBatchTests(unittest.TestCase):
             fh.write("something else\n")
         self.assertFalse(recover._args_seen(args))
 
+    def test_only_a_finished_batch_counts_as_completed(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        Path("frags.txt").write_text("alpha\n")
+        args = ["-a", "0", "frags.txt"]
+        sig = recover._batch_signature(args)
+        recover.log(f"[t] RUN {sig}")
+        recover.log("    stopped by you")
+        self.assertTrue(recover._args_seen(args))          # it was started
+        self.assertFalse(recover._batch_completed(args))   # but interrupted: retry it
+        recover.log(f"[t] RUN {sig}")
+        recover.log("    no match tried=1")
+        self.assertTrue(recover._batch_completed(args))     # finished now
+
     def test_the_same_batch_against_a_different_wallet_is_not_seen(self):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)

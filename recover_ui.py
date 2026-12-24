@@ -391,7 +391,8 @@ def _suggested_endings(wordlist):
 # running a batch: show it, confirm it, run it, log it
 # ----------------------------------------------------------------------------
 
-def run_attack(hashcat, args, explain, count=None, confirm=True, example=None):
+def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
+               interruptible=False):
     """Run one batch of password guesses. Return the cracked password or None.
 
     hashcat is chatty, which can look alarming. So we don't show its raw
@@ -414,11 +415,13 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None):
     if example:
         say(paint("    e.g. " + example, BLUE))
     seen = _args_seen(args)
-    if seen:
-        say(paint("  ↻ already tried this exact batch (see runlog.txt)", YELLOW))
-        if not confirm:
+    if not confirm:
+        if _batch_completed(args):
+            say(paint("  ↻ already searched this batch - skipping", DIM))
             return None
-    elif confirm and count:
+    elif seen:
+        say(paint("  ↻ already tried this exact batch (see runlog.txt)", YELLOW))
+    elif count:
         _say_estimate(count)
     shown = " ".join([os.path.basename(cmd[0]), *cmd[1:]])
     say(paint("    $ " + shown, DIM))
@@ -472,6 +475,8 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None):
             print()
         say("  Stopped. Nothing was saved.")
         log("    stopped by you")
+        if interruptible:
+            raise                       # let an unattended loop halt, not just this batch
         return None
     finally:
         detail.close()
@@ -718,11 +723,11 @@ def win(pw, key_path, dest=None):
 # step 4: the shape-builder and the blind ladder
 # ----------------------------------------------------------------------------
 
-def _run_plan(hashcat, plan, frags_for_bake):
+def _run_plan(hashcat, plan, frags_for_bake, interruptible=False):
     """Run one compiled plan (plain args, or a bake-into-wordlist job)."""
     if "args" in plan:
         return run_attack(hashcat, plan["args"], f"Shape: {plan['desc']}.",
-                          plan["count"], confirm=False)
+                          plan["count"], confirm=False, interruptible=interruptible)
 
     if "combo" in plan:        # two remembered words: prepend one to the other
         wf = plan["combo"]
@@ -733,7 +738,7 @@ def _run_plan(hashcat, plan, frags_for_bake):
         write_prepend_rules(wf)
         args = ["-a", "0", wf, "-r", FRAG_RULE_FILE]
         return run_attack(hashcat, args, f"Shape: {plan['desc']}.",
-                          plan["count"], confirm=False)
+                          plan["count"], confirm=False, interruptible=interruptible)
 
     bake = plan["bake"]
     base_words = Path(frags_for_bake).read_text().splitlines()
@@ -746,7 +751,7 @@ def _run_plan(hashcat, plan, frags_for_bake):
     else:
         args = plan["charset"] + ["-a", "7", plan["othermask"], str(out)]
     return run_attack(hashcat, args, f"Shape: {plan['desc']}.",
-                      plan["count"], confirm=False)
+                      plan["count"], confirm=False, interruptible=interruptible)
 
 
 def escalate(hashcat, frags, n_frags):
@@ -1237,12 +1242,13 @@ def build_attempt(hashcat, frags, wordlist):
     return _run_built(hashcat, built, _describe_built(segments))
 
 
-def _run_built(hashcat, built, label):
+def _run_built(hashcat, built, label, interruptible=False):
     """Run a compiled plan of any kind and return the cracked password or None."""
     if built["kind"] == "two":
-        return run_attack(hashcat, built["args"], label, built["size"], confirm=False)
+        return run_attack(hashcat, built["args"], label, built["size"],
+                          confirm=False, interruptible=interruptible)
     for plan in built["plans"]:
-        pw = _run_plan(hashcat, plan, built["source"])
+        pw = _run_plan(hashcat, plan, built["source"], interruptible=interruptible)
         if pw:
             return pw
     return None
@@ -1493,6 +1499,7 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
     say(paint("  Press Ctrl-C to stop - you can pick up where you left off.", DIM))
     started = datetime.datetime.now()
     ran = 0
+    stopped_at = None
     while ran < max_shapes:
         if budget_seconds and (datetime.datetime.now() - started).total_seconds() > budget_seconds:
             rule()
@@ -1517,14 +1524,20 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
             tally[e["status"]] += 1
         say(paint(f"  [{tally['done']} done · {tally['pending']} queued · "
                   f"{tally['parked']} parked]", DIM))
-        pw = _run_built(hashcat, built, _describe_built(list(node[0])))
+        try:
+            pw = _run_built(hashcat, built, _describe_built(list(node[0])),
+                            interruptible=True)
+        except KeyboardInterrupt:
+            say(paint("  Stopped. Run me again to pick up where you left off.", BOLD))
+            stopped_at = node
+            break
         ran += 1
         if pw:
             return pw
         frontier.ran(node)
     say()
     say(paint("  Coverage so far:", BOLD))
-    say(_render_tree(frontier.snapshot(), frags, wordlist))
+    say(_render_tree(frontier.snapshot(), frags, wordlist, current=stopped_at))
     return None
 
 

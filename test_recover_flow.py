@@ -289,6 +289,74 @@ class ResumeRetryTests(FlowHarness):
         self.assertEqual(len(batches), 1)                     # no restore -> one run
 
 
+class CrackedBatchRerunTests(FlowHarness):
+    class _CrackPopen:
+        def __init__(self, cmd, **kw):
+            self.cmd = list(cmd)
+            self.returncode = None
+            self.stdout = iter(['{"progress":[500],"devices":[]}\n',
+                                "$multibit$1*s*c:FOUNDPW\n"])
+
+        def wait(self, timeout=None):
+            self.returncode = 0
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+    def _log(self, args, outcome):
+        recover_ui.log(f"[t] RUN {recover_ui._batch_signature(args)}")
+        recover_ui.log("    " + outcome)
+
+    def test_a_cracked_batch_reruns_instead_of_skipping(self):
+        Path("rockyou.txt").write_text("a\n")
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        args = ["-a", "0", "rockyou.txt"]
+        self._log(args, "CRACKED (password kept in memory only) tried=99")
+        ran = []
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", lambda cmd, **kw: ran.append(list(cmd)) or self._CrackPopen(cmd),
+                   obj=recover_ui.subprocess)
+        self.drive([])
+        pw = recover_ui.run_attack("hashcat", args, "chunk then word", confirm=False)
+        self.assertEqual(pw, "FOUNDPW")
+        self.assertTrue(ran)                               # it re-ran, did not skip
+        self.assertIn("already found your password", self.screen())
+
+    def test_the_rerun_jumps_back_with_skip_from_the_logged_position(self):
+        Path("rockyou.txt").write_text("a\n")
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        args = ["-a", "0", "rockyou.txt"]
+        self._log(args, "CRACKED (password kept in memory only) tried=85394980864")
+        seen = []
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", lambda cmd, **kw: seen.append(list(cmd)) or self._CrackPopen(cmd),
+                   obj=recover_ui.subprocess)
+        self.drive([])
+        recover_ui.run_attack("hashcat", args, "chunk then word", confirm=False)
+        batch = seen[0]
+        self.assertIn("--skip", batch)
+        self.assertEqual(int(batch[batch.index("--skip") + 1]),
+                         85394980864 - recover_ui.WINNER_SKIP_MARGIN)
+
+    def test_a_no_match_batch_still_skips(self):
+        Path("rockyou.txt").write_text("a\n")
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        args = ["-a", "0", "rockyou.txt"]
+        self._log(args, "no match tried=1")
+        ran = []
+        self.patch("Popen", lambda cmd, **kw: ran.append(1), obj=recover_ui.subprocess)
+        self.drive([])
+        pw = recover_ui.run_attack("hashcat", args, "chunk then word", confirm=False)
+        self.assertIsNone(pw)
+        self.assertEqual(ran, [])                          # skipped, never launched
+        self.assertIn("already searched this batch", self.screen())
+
+
 class WizardStepTests(FlowHarness):
     def _patch_steps(self, calls):
         self.patch("clear_screen", lambda: calls.append("clear"))

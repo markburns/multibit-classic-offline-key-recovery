@@ -360,6 +360,25 @@ class SeenBatchTests(unittest.TestCase):
         recover.log("    no match tried=1")
         self.assertTrue(recover._batch_completed(args))     # finished now
 
+    def test_a_crack_is_distinguished_from_a_no_match(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        Path("frags.txt").write_text("alpha\n")
+        dud = ["-a", "0", "frags.txt"]
+        win = ["-a", "0", "frags.txt", "-r", "x.rule"]
+        Path("x.rule").write_text(":\n")
+        recover.log(f"[t] RUN {recover._batch_signature(dud)}")
+        recover.log("    no match tried=1")
+        recover.log(f"[t] RUN {recover._batch_signature(win)}")
+        recover.log("    CRACKED (password kept in memory only) tried=99")
+        self.assertFalse(recover._batch_cracked(dud))   # exhausted dead end
+        self.assertTrue(recover._batch_cracked(win))    # this one found it
+        self.assertTrue(recover._batch_completed(dud))  # both count as finished
+        self.assertTrue(recover._batch_completed(win))
+
     def test_the_same_batch_against_a_different_wallet_is_not_seen(self):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)

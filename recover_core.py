@@ -134,6 +134,7 @@ __all__ = [
     "_prepend_rule", "_sample_chunks", "write_prepend_rules", "_mask_escape",
     "_fast_wordmask", "record_speed", "last_speed", "human_duration",
     "_file_fingerprint", "_signature", "_batch_signature", "_args_seen", "_batch_completed",
+    "_batch_cracked", "_batch_crack_position",
     "restore_path", "resume_flags", "_escape_literal",
     "describe_shape", "_length_choices", "_mask_of", "_enumerate_side",
     "compile_shape", "decrypt_to_wif", "build_cmd", "clean_path",
@@ -807,6 +808,54 @@ def _batch_completed(args):
             if low.startswith("stopped"):
                 current = None          # that run didn't finish; keep looking
     return False
+
+
+def _batch_cracked(args):
+    """True if the runlog shows a finished run of this exact batch that CRACKED
+    the password (not a 'no match'). An unattended search uses this to re-run the
+    winning batch and resurface the password, instead of skipping it like an
+    exhausted one."""
+    p = Path("runlog.txt")
+    if not p.exists():
+        return False
+    sig = _batch_signature(args)
+    current = None
+    for line in p.read_text().splitlines():
+        i = line.find(" RUN ")
+        if i != -1:
+            current = line[i + 5:].strip()
+            continue
+        if current == sig:
+            low = line.strip().lower()
+            if low.startswith("cracked"):
+                return True
+            if low.startswith("no match") or low.startswith("stopped"):
+                current = None
+    return False
+
+
+def _batch_crack_position(args):
+    """The keyspace position recorded when this batch cracked (the 'tried=N' on
+    its CRACKED line), so a re-run can jump back near it with --skip instead of
+    searching from zero. None if there's no such record."""
+    p = Path("runlog.txt")
+    if not p.exists():
+        return None
+    sig = _batch_signature(args)
+    current = found = None
+    for line in p.read_text().splitlines():
+        i = line.find(" RUN ")
+        if i != -1:
+            current = line[i + 5:].strip()
+            continue
+        if current == sig:
+            low = line.strip().lower()
+            if low.startswith("cracked") and "tried=" in low:
+                try:
+                    found = int(low.split("tried=", 1)[1].split()[0])
+                except ValueError:
+                    pass
+    return found
 
 
 # ----------------------------------------------------------------------------

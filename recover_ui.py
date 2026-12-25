@@ -407,12 +407,6 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     """
     args = _fast_wordmask(args)      # turn a slow small-base -a 6 into a fast -a 3
     Path(RUNS_DIR).mkdir(exist_ok=True)
-    if skip is not None:             # re-running the winning batch to just before
-        resuming = False             # the crack: a fixed jump-in, not a resume
-        cmd = build_cmd(hashcat, args) + ["--skip", str(skip)]
-    else:
-        resuming = restore_path(args).exists()
-        cmd = build_cmd(hashcat, args) + resume_flags(args)
     if confirm:
         rule()
     else:
@@ -422,14 +416,31 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     if example:
         say(paint("    e.g. " + example, BLUE))
     seen = _args_seen(args)
-    if not confirm:
-        if _batch_completed(args):
+
+    if not confirm and skip is None:
+        if _batch_cracked(args):     # this batch already found the password: re-run
+            w = load_prefs().get("winner")   # it rather than skip, fast if we know where -
+            near = (w.get("near") if w and list(w.get("args", [])) == list(args)
+                    else _batch_crack_position(args))   # from prefs, or the runlog's tried=
+            if near is not None:
+                skip = max(0, int(near) - WINNER_SKIP_MARGIN)
+            say(paint("  ↻ this batch already found your password - re-running to show it", CYAN))
+            if skip is None:
+                say(paint("    (searching it again from the start; this can take a while)", DIM))
+        elif _batch_completed(args):
             say(paint("  ↻ already searched this batch - skipping", DIM))
             return None
-    elif seen:
+    elif confirm and seen:
         say(paint("  ↻ already tried this exact batch (see runlog.txt)", YELLOW))
-    elif count:
+    elif confirm and count:
         _say_estimate(count)
+
+    if skip is not None:             # a fixed jump-in (winning-batch replay), not a resume
+        resuming = False
+        cmd = build_cmd(hashcat, args) + ["--skip", str(skip)]
+    else:
+        resuming = restore_path(args).exists()
+        cmd = build_cmd(hashcat, args) + resume_flags(args)
     if resuming:
         say(paint("  ⤸ picking up where this batch left off last time", CYAN))
     shown = " ".join([os.path.basename(cmd[0]), *cmd[1:]])

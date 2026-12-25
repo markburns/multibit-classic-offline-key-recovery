@@ -436,58 +436,79 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     log(f"[{stamp}] RUN {_batch_signature(args)}")
 
-    _show_progress("  setting up on your graphics card (a few seconds)...")
-    password = None
-    searched = 0
-    measured = 0.0
-    detail = open(DETAIL_LOG, "a")
-    detail.write(f"\n===== {stamp}  hashcat {' '.join(args)} =====\n")
-    proc = subprocess.Popen(
-        cmd, stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, errors="replace", bufsize=1,
-    )
-    try:
-        for raw in proc.stdout:
-            for piece in raw.replace("\r", "\n").split("\n"):
-                piece = piece.strip()
-                if not piece:
-                    continue
-                if piece.startswith("$multibit$") and ":" in piece:
-                    password = piece.split(":", 1)[1]   # memory only, never logged
-                    continue
-                if piece.startswith("{") and '"progress"' in piece:
-                    try:
-                        obj = json.loads(piece)
-                    except ValueError:
-                        detail.write(piece + "\n")
-                        continue
-                    done = (obj.get("progress") or [0])[0]
-                    searched = done
-                    if done >= 5_000_000:      # ignore tiny batches: their rate is
-                        hs = sum(d.get("speed", 0)             # fixed overhead, not
-                                 for d in obj.get("devices", []))  # throughput
-                        record_speed(hs)
-                        measured = max(measured, hs)
-                    _show_progress(_progress_line(obj, count))
-                    continue
-                detail.write(piece + "\n")
-        proc.wait()
-    except KeyboardInterrupt:
-        proc.terminate()
+    def _consume(run_cmd):
+        """Run hashcat once, stream its output, and return
+        (password, returncode, searched, measured, interrupted)."""
+        _show_progress("  setting up on your graphics card (a few seconds)...")
+        password = None
+        searched = 0
+        measured = 0.0
+        detail = open(DETAIL_LOG, "a")
+        detail.write(f"\n===== {stamp}  hashcat {' '.join(args)} =====\n")
+        proc = subprocess.Popen(
+            run_cmd, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, errors="replace", bufsize=1,
+        )
         try:
-            proc.wait(timeout=5)
-        except Exception:
-            proc.kill()
-        if sys.stdout.isatty():
-            print()
-        say("  Stopped. Run this batch again and it picks up from here, not the start.")
-        log("    stopped by you")
-        if interruptible:
-            raise                       # let an unattended loop halt, not just this batch
+            for raw in proc.stdout:
+                for piece in raw.replace("\r", "\n").split("\n"):
+                    piece = piece.strip()
+                    if not piece:
+                        continue
+                    if piece.startswith("$multibit$") and ":" in piece:
+                        password = piece.split(":", 1)[1]   # memory only, never logged
+                        continue
+                    if piece.startswith("{") and '"progress"' in piece:
+                        try:
+                            obj = json.loads(piece)
+                        except ValueError:
+                            detail.write(piece + "\n")
+                            continue
+                        done = (obj.get("progress") or [0])[0]
+                        searched = done
+                        if done >= 5_000_000:      # ignore tiny batches: their rate is
+                            hs = sum(d.get("speed", 0)             # fixed overhead, not
+                                     for d in obj.get("devices", []))  # throughput
+                            record_speed(hs)
+                            measured = max(measured, hs)
+                        _show_progress(_progress_line(obj, count))
+                        continue
+                    detail.write(piece + "\n")
+            proc.wait()
+        except KeyboardInterrupt:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                proc.kill()
+            if sys.stdout.isatty():
+                print()
+            say("  Stopped. Run this batch again and it picks up from here, not the start.")
+            log("    stopped by you")
+            if interruptible:
+                raise                   # let an unattended loop halt, not just this batch
+            return password, proc.returncode, searched, measured, True
+        finally:
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
+            detail.close()
+        return password, proc.returncode, searched, measured, False
+
+    password, rc, searched, measured, interrupted = _consume(cmd)
+
+    if resuming and not interrupted and password is None and rc != 1 and searched == 0:
+        # hashcat's restore file pins the directory it was created in and jumps
+        # back there on resume; if the word list has since moved, it exits at
+        # once finding nothing. Drop the stale restore and run from the start.
+        restore_path(args).unlink(missing_ok=True)
+        say(paint("  ⤸ couldn't pick up last time's progress - running this batch fresh", DIM))
+        password, rc, searched, measured, interrupted = _consume(build_cmd(hashcat, args))
+
+    if interrupted:
         return None
-    finally:
-        detail.close()
 
     if sys.stdout.isatty():
         print()          # finish the in-place progress line
@@ -500,15 +521,12 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         say(paint("  🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌", BOLD, GREEN))
         log(f"    CRACKED (password shown on screen, not saved to disk) tried={tried}")
         return password
-    if proc.returncode == 1:
+    if rc == 1:
         say(paint("  no match - next", DIM))
         log(f"    no match tried={tried}")
     else:
-        say(paint(f"  hashcat stopped (code {proc.returncode}). See {DETAIL_LOG}.", YELLOW))
-        log(f"    stopped, code {proc.returncode}")
-        # A clean finish (code 1 / crack) removes the restore file; an error exit
-        # can leave a half-written one that would resume into nonsense. Drop it so
-        # the next run starts this batch fresh.
+        say(paint(f"  hashcat stopped (code {rc}). See {DETAIL_LOG}.", YELLOW))
+        log(f"    stopped, code {rc}")
         restore_path(args).unlink(missing_ok=True)
     return None
 

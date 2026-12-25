@@ -140,6 +140,54 @@ class HashcatIntegrationTests(unittest.TestCase):
         _rc, _prog, pw = run_cmd(core.build_cmd(HASHCAT, built["args"]))
         self.assertEqual(pw, "myprefix!@andmore")
 
+    def _silence_ui(self):
+        said = []
+        for name, fn in [("say", lambda m="": said.append(str(m))),
+                         ("_show_progress", lambda *a, **k: None),
+                         ("rule", lambda *a, **k: None),
+                         ("pause", lambda *a, **k: None),
+                         ("log", lambda *a, **k: None)]:
+            old = getattr(ui, name)
+            setattr(ui, name, fn)
+            self.addCleanup(setattr, ui, name, old)
+        return said
+
+    def test_resume_whose_files_have_moved_runs_the_batch_fresh(self):
+        # regression: hashcat's restore file pins the dir it was created in and
+        # jumps back there on resume. When state moved into ./tmp, resume looked
+        # for the word list in the OLD dir, hit 254, and the batch was lost.
+        # run_attack must notice the dead resume and run the batch from scratch.
+        forge_wallet("not-in-this-wordlist-at-all")
+        Path("words.txt").write_text("\n".join(f"w{i:05d}" for i in range(60000)) + "\n")
+        Path("r.rule").write_text("\n".join(f"${a}${b}${c}"
+                                            for a in "0123" for b in "0123"
+                                            for c in "0123456789") + "\n")
+        args = ["-a", "0", "words.txt", "-r", "r.rule"]
+        base = os.getcwd()
+
+        run_cmd(core.build_cmd(HASHCAT, args) + core.resume_flags(args),
+                interrupt_when=lambda done: done >= 8_000_000)
+        restore = core.restore_path(args)
+        self.assertTrue(restore.exists(), "interrupt should leave a restore point")
+
+        # migrate state into ./tmp, exactly as the tool now does; base loses the
+        # word list, so resume (which jumps back to base) can't find it.
+        os.makedirs(os.path.join("tmp", core.RUNS_DIR), exist_ok=True)
+        shutil.copy("hash.txt", "tmp/hash.txt")
+        shutil.copy("r.rule", "tmp/r.rule")
+        shutil.move("words.txt", "tmp/words.txt")
+        shutil.copy(str(restore), os.path.join("tmp", str(restore)))
+        os.chdir("tmp")
+        self.addCleanup(os.chdir, base)
+
+        said = self._silence_ui()
+        out = ui.run_attack(HASHCAT, args, "x", count=None, confirm=False)
+        blob = "\n".join(said)
+        self.assertIn("couldn't pick up", blob, "should notice the dead resume")
+        self.assertIn("no match", blob, "the fresh run should exhaust cleanly")
+        self.assertIsNone(out)
+        self.assertFalse(core.restore_path(args).exists(), "stale restore should be dropped")
+
     def test_multi_mask_progress_only_climbs(self):
         # regression: on a mask FILE hashcat reports per-mask progress that
         # resets each mask, so the bar jumped backward. _progress_line folds it

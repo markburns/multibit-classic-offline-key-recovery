@@ -221,6 +221,57 @@ class ClosingNoteTests(FlowHarness):
         self.assertIn("github.com/example/repo/discussions", screen)
 
 
+class ResumeRetryTests(FlowHarness):
+    def _fake_popen(self, calls):
+        class FakePopen:
+            def __init__(self, cmd, **kw):
+                calls.append(list(cmd))
+                self._resume = "--restore-position" in cmd
+                self.returncode = None
+                self.stdout = iter([] if self._resume
+                                   else ['{"progress":[1000000],"devices":[]}\n'])
+
+            def wait(self, timeout=None):
+                self.returncode = 254 if self._resume else 1
+
+            def terminate(self):
+                pass
+
+            def kill(self):
+                pass
+        return FakePopen
+
+    def test_a_dead_resume_runs_the_batch_fresh(self):
+        calls = []
+        Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
+        args = ["-a", "0", "rockyou.txt", "-r", "shape.rule"]
+        rp = recover_ui.restore_path(args)
+        rp.write_text("x")                       # a restore file exists -> resume tried
+        self.drive([])
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", self._fake_popen(calls), obj=recover_ui.subprocess)
+        out = recover_ui.run_attack("hashcat", args, "x", count=None, confirm=False)
+        self.assertIsNone(out)
+        batches = [c for c in calls if "-m" in c]             # skip the -I backend probe
+        self.assertEqual(len(batches), 2)                     # resume, then fresh
+        self.assertIn("--restore-position", batches[0])
+        self.assertNotIn("--restore-position", batches[1])
+        self.assertFalse(rp.exists())                         # stale restore dropped
+
+    def test_a_clean_run_is_not_retried(self):
+        calls = []
+        Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
+        args = ["-a", "0", "rockyou.txt"]
+        self.drive([])
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", self._fake_popen(calls), obj=recover_ui.subprocess)
+        recover_ui.run_attack("hashcat", args, "x", count=None, confirm=False)
+        batches = [c for c in calls if "-m" in c]             # skip the -I backend probe
+        self.assertEqual(len(batches), 1)                     # no restore -> one run
+
+
 class WizardStepTests(FlowHarness):
     def _patch_steps(self, calls):
         self.patch("clear_screen", lambda: calls.append("clear"))

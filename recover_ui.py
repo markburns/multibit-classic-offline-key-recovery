@@ -1735,10 +1735,49 @@ def _enable_utf8():
         pass
 
 
+def clear_screen():
+    """Wipe the screen so each setup question stands on its own. Only on a real
+    terminal - piped or captured output (the tests) stays plain."""
+    if not sys.stdout.isatty():
+        return
+    if os.name == "nt":
+        os.system("cls")
+    else:
+        sys.stdout.write("\033[3J\033[2J\033[H")
+        sys.stdout.flush()
+
+
+def _go_back_prompt():
+    return ask("  Press Enter for the next step, or 'b' to go back: ").strip().lower() == "b"
+
+
+def _collect_setup():
+    """The three setup questions, one cleared screen each, with a one-step back.
+    Back is its own prompt, not folded into a question, so a fragment that
+    happens to be 'b' is never mistaken for it. Returns (key_path, wordlist,
+    frags)."""
+    key_path = wordlist = frags = None
+    i = 0
+    while i < 3:
+        clear_screen()
+        if i > 0 and _go_back_prompt():
+            i -= 1
+            continue
+        if i == 0:
+            key_path = do_hash_step()
+        elif i == 1:
+            wordlist = do_rockyou_step()
+        else:
+            frags = do_fragments_step(wordlist)
+        i += 1
+    return key_path, wordlist, frags
+
+
 def first_run_setup(hashcat):
     """Set up a wallet the first time: read the .key, get the word list, gather
     the chunks, then run the cheap common shapes once. Returns a cracked
     password or None. Only reached when there's no wallet on disk yet."""
+    clear_screen()
     banner("MultiBit .key password recovery")
     say(text("welcome"))
     rule()
@@ -1752,11 +1791,10 @@ def first_run_setup(hashcat):
     if not yesno("  Ready to start?"):
         sys.exit(0)
 
-    do_hash_step()
-    wordlist = do_rockyou_step()
+    key_path, wordlist, frags = _collect_setup()
     go_offline_now()
-    frags = do_fragments_step(wordlist)
 
+    clear_screen()
     banner("Try the common shapes first")
     say(text("step4-batches"))
     say()

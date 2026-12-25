@@ -221,6 +221,46 @@ class ClosingNoteTests(FlowHarness):
         self.assertIn("github.com/example/repo/discussions", screen)
 
 
+class WizardStepTests(FlowHarness):
+    def _patch_steps(self, calls):
+        self.patch("clear_screen", lambda: calls.append("clear"))
+        self.patch("do_hash_step", lambda: calls.append("hash") or "k")
+        self.patch("do_rockyou_step", lambda: calls.append("rockyou") or "words")
+        self.patch("do_fragments_step", lambda w: calls.append("frags") or "f")
+
+    def test_steps_run_in_order_going_forward(self):
+        calls = []
+        self._patch_steps(calls)
+        self.drive(["", ""])                     # continue past steps 2 and 3
+        key, words, frags = recover_ui._collect_setup()
+        self.assertEqual([c for c in calls if c != "clear"],
+                         ["hash", "rockyou", "frags"])
+        self.assertEqual((key, words, frags), ("k", "words", "f"))
+
+    def test_b_goes_back_one_step(self):
+        calls = []
+        self._patch_steps(calls)
+        self.drive(["b", "", ""])                # at step 2 go back to 1, then on
+        recover_ui._collect_setup()
+        self.assertEqual([c for c in calls if c != "clear"],
+                         ["hash", "hash", "rockyou", "frags"])
+
+    def test_the_screen_clears_once_per_step(self):
+        calls = []
+        self._patch_steps(calls)
+        self.drive(["", ""])
+        recover_ui._collect_setup()
+        self.assertEqual(calls.count("clear"), 3)
+
+    def test_no_back_prompt_on_the_first_step(self):
+        calls = []
+        self._patch_steps(calls)
+        asked = []
+        self.patch("ask", lambda q="": asked.append(q) or "")
+        recover_ui._collect_setup()
+        self.assertEqual(len(asked), 2)          # steps 2 and 3 only
+
+
 class SweepPlanTests(FlowHarness):
     def test_plan_lays_out_the_phases_and_links_before_anything_sensitive(self):
         self.drive([""])

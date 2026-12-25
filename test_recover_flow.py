@@ -220,5 +220,52 @@ class ClosingNoteTests(FlowHarness):
         self.assertIn("github.com/example/repo/discussions", screen)
 
 
+class SweepPlanTests(FlowHarness):
+    def test_plan_lays_out_the_phases_and_links_before_anything_sensitive(self):
+        self.drive([""])
+        recover_ui.sweep_plan()
+        screen = self.screen()
+        self.assertIn("Prepare", screen)
+        self.assertIn("GO OFFLINE", screen)
+        self.assertIn("Broadcast", screen)
+        self.assertIn("electrum.readthedocs.io", screen)
+        self.assertIn("tails.net", screen)
+
+    def test_plan_states_the_no_warranty_exit(self):
+        self.drive([""])
+        recover_ui.sweep_plan()
+        screen = self.screen().lower()
+        self.assertIn("no warranty", screen)
+        self.assertIn("yours to make", screen)
+
+    def test_reminders_cover_the_address_and_the_total_fee(self):
+        self.drive([])
+        recover_ui.sweep_reminders()
+        screen = self.screen().lower()
+        self.assertIn("destination address", screen)
+        self.assertIn("total fee", screen)
+
+
+class WinOrderingTests(FlowHarness):
+    def test_the_plan_comes_before_going_offline(self):
+        order = []
+        self.patch("sweep_plan", lambda: order.append("plan"))
+        self.patch("commit_offline", lambda: order.append("offline"))
+        self.patch("maybe_reveal_wif", lambda k, p: order.append("reveal"))
+        self.patch("sweep_reminders", lambda: order.append("reminders"))
+        self.patch("closing_note", lambda: order.append("close"))
+        self.drive([])
+        recover_ui.win("secretpw", None)
+        self.assertEqual(order, ["plan", "offline", "reveal", "reminders", "close"])
+
+    def test_win_shows_the_password_once(self):
+        for fn in ("sweep_plan", "commit_offline", "sweep_reminders", "closing_note"):
+            self.patch(fn, lambda *a: None)
+        self.patch("maybe_reveal_wif", lambda k, p: None)
+        self.drive([])
+        recover_ui.win("hunter2pw", None)
+        self.assertIn("hunter2pw", self.screen())
+
+
 if __name__ == "__main__":
     unittest.main()

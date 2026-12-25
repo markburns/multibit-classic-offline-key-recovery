@@ -332,14 +332,19 @@ def _eta(seconds):
     return f"~{s // 86400}d left"
 
 
-def _progress_line(obj, batch_total=None):
+def _progress_line(obj, batch_total=None, offset=0):
     """Turn one hashcat JSON status block into a short, calm line.
 
     A mask FILE runs as several masks back to back, and hashcat's progress
     counts only the CURRENT mask - it resets to zero each time a new mask
     starts, so a naive percentage jumps backwards. guess_base_offset/_count say
     which mask of how many we're on, which turns the per-mask progress into one
-    smooth figure across the whole batch."""
+    smooth figure across the whole batch.
+
+    offset is for a --skip jump-in: hashcat then counts candidates from the skip
+    point and reports only the keyspace past it, so its percentage looks like a
+    fresh start near 0%. offset (the candidates skipped) folds them back in, so
+    the line shows the true place in the whole keyspace."""
     done, seg_total = (obj.get("progress") or [0, 0])[:2]
     guess = obj.get("guess") or {}
     base_count = guess.get("guess_base_count") or 1
@@ -349,6 +354,10 @@ def _progress_line(obj, batch_total=None):
     frac = min(1.0, max(0.0, frac))
     grand = batch_total or (seg_total * base_count if base_count > 1 else seg_total)
     done_now = int(frac * grand)
+    if offset:
+        grand = offset + seg_total
+        done_now = offset + done
+        frac = (done_now / grand) if grand else 0.0
     speed = sum(d.get("speed", 0) for d in obj.get("devices", []))
     parts = [f"  working {100.0 * frac:5.1f}%",
              f"{_human(done_now)} / {_human(grand)} guesses"]

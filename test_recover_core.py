@@ -115,6 +115,16 @@ class ProgressFormatTests(unittest.TestCase):
         self.assertIn("25.0%", recover._progress_line(end_of_1, 320_000_000))
         self.assertIn("25.0%", recover._progress_line(start_of_2, 320_000_000))
 
+    def test_progress_line_folds_a_skip_offset_back_into_the_whole_keyspace(self):
+        # hashcat after --skip counts from the skip and reports only the keyspace
+        # past it: done=20 of a 30-past-skip total looks like 66% of a tiny batch.
+        # With 70 candidates already skipped, the true place is 90 / 100 = 90%.
+        obj = {"progress": [20, 30], "devices": [{"speed": 10}]}
+        line = recover._progress_line(obj, batch_total=100, offset=70)
+        self.assertIn("90.0%", line)
+        self.assertIn("/ 100", line)
+        self.assertNotIn("66", line)
+
 
 class MaskKeyspaceTests(unittest.TestCase):
     def test_digit_and_mixed_masks(self):

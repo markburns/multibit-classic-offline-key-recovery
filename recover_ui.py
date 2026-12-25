@@ -435,6 +435,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     elif confirm and count:
         _say_estimate(count)
 
+    offset = skip * (_amplifier(args) or 1) if skip is not None else 0
     if skip is not None:             # a fixed jump-in (winning-batch replay), not a resume
         resuming = False
         cmd = build_cmd(hashcat, args) + ["--skip", str(skip)]
@@ -491,7 +492,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                                      for d in obj.get("devices", []))  # throughput
                             record_speed(hs)
                             measured = max(measured, hs)
-                        _show_progress(_progress_line(obj, count))
+                        _show_progress(_progress_line(obj, count, offset))
                         continue
                     detail.write(piece + "\n")
             proc.wait()
@@ -535,7 +536,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     if measured:         # learn this machine's real rate for the batch's class
         save_prefs(remember_rate(load_prefs(), args, measured))
 
-    tried = searched or (count or 0)
+    tried = (offset + searched) or (count or 0)
     if password:
         say(paint("  🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌", BOLD, GREEN))
         if skip is None:          # remember which batch won, and the base-keyspace

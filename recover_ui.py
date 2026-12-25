@@ -393,7 +393,7 @@ def _suggested_endings(wordlist):
 # ----------------------------------------------------------------------------
 
 def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
-               interruptible=False):
+               interruptible=False, skip=None):
     """Run one batch of password guesses. Return the cracked password or None.
 
     hashcat is chatty, which can look alarming. So we don't show its raw
@@ -407,8 +407,12 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     """
     args = _fast_wordmask(args)      # turn a slow small-base -a 6 into a fast -a 3
     Path(RUNS_DIR).mkdir(exist_ok=True)
-    resuming = restore_path(args).exists()
-    cmd = build_cmd(hashcat, args) + resume_flags(args)
+    if skip is not None:             # re-running the winning batch to just before
+        resuming = False             # the crack: a fixed jump-in, not a resume
+        cmd = build_cmd(hashcat, args) + ["--skip", str(skip)]
+    else:
+        resuming = restore_path(args).exists()
+        cmd = build_cmd(hashcat, args) + resume_flags(args)
     if confirm:
         rule()
     else:
@@ -519,7 +523,11 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     tried = searched or (count or 0)
     if password:
         say(paint("  🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌", BOLD, GREEN))
-        log(f"    CRACKED (password shown on screen, not saved to disk) tried={tried}")
+        if skip is None:          # remember which batch won, and roughly where, so
+            prefs = load_prefs()  # it can be re-run fast if the password gets lost
+            prefs["winner"] = {"args": args, "near": int(searched)}
+            save_prefs(prefs)
+        log(f"    CRACKED (password kept in memory only, never written) tried={tried}")
         return password
     if rc == 1:
         say(paint("  no match - next", DIM))
@@ -547,23 +555,78 @@ def _print_wif(text_out):
             say("    " + paint(line.split()[0], BOLD, GREEN))
 
 
+def confirm_offline(what):
+    """Check for a live network before any secret goes on screen. If there is
+    one, warn hard and make the person either disconnect or type the risk
+    phrase to go ahead anyway. Detection is a heuristic, so the typed override
+    is the escape hatch - not a silent bypass."""
+    while network_reachable():
+        rule()
+        say(paint("  ⚠  This machine can still reach the internet.", BOLD, RED))
+        say("  " + what + " on an online machine is the dangerous case: malware")
+        say("  can lift your key out of memory or straight off the screen and")
+        say("  move the coins itself. The safe way is a clean, offline machine -")
+        say("  Tails booted from a USB.")
+        say()
+        say("  Turn Wi-Fi off and unplug any cable, then press Enter to re-check.")
+        say("  Or, to go ahead ONLINE at your own risk, type this exactly:")
+        say("    " + paint(MALWARE_PHRASE, YELLOW))
+        if ask("  > ").strip() == MALWARE_PHRASE:
+            say(paint("  Going ahead online, at your own risk.", RED))
+            return
+
+
+def camera_warning(what):
+    """A deliberate gate before a secret is shown: nothing appears until the
+    person confirms their surroundings are private."""
+    rule()
+    say(paint("  About to put " + what + " on screen.", BOLD, YELLOW))
+    say("  First make sure nothing can see it: no camera or phone pointed at the")
+    say("  screen, no screen-share or recording running, no TV mirroring, no one")
+    say("  reading over your shoulder.")
+    return yesno("  All clear - show it now?", default_yes=False)
+
+
+def _hide_after():
+    pause("  Done with the key on screen? Press Enter to wipe it. ")
+    clear_screen()
+
+
+def _show_key_and_guide(wif):
+    """Show the WIF once, with the two checks that matter, then hand the sweep
+    to the person and their wallet. Sweep, sign and broadcast are theirs to run;
+    we only produce the key."""
+    _print_wif(wif)
+    sweep_reminders()
+    rule()
+    say(paint("  Now sweep it into your wallet - you run this part:", BOLD))
+    say("  Send to your OWN receive address. A hardware wallet is safest: you")
+    say("  confirm the address on the device itself. Paste the key above into")
+    say("  the sweep box, check the address and the total fee, sign, broadcast.")
+    say("    Electrum:  Wallet ▸ Private keys ▸ Sweep")
+    say("      " + paint("https://electrum.readthedocs.io/en/latest/faq.html", CYAN))
+    say("    Sparrow:   Tools ▸ Sweep Private Key")
+    say("      " + paint("https://sparrowwallet.com/docs/", CYAN))
+    _hide_after()
+    closing_note()
+
+
 def reveal_standalone():
-    """`--reveal`: turn a .key file plus the password into the WIF private key,
-    with no hashcat, no network, nothing saved. Meant to be run in the clean,
-    offline environment (e.g. Tails) where the actual sweep happens, so the key
-    is only ever decrypted away from the everyday machine."""
+    """`--reveal`: turn a .key file plus the password into the WIF, no hashcat,
+    no network, nothing saved. For the clean, offline machine (Tails), where you
+    type the password you wrote down."""
     _enable_utf8()
-    banner("Reveal your private key")
-    say("  Run this on your offline, clean machine - for example booted into")
-    say("  Tails. It turns your .key file plus the password into the private key")
-    say("  (WIF) you paste into your wallet's Sweep box. Nothing is saved.")
+    banner("Reveal your key and sweep")
+    say("  This turns your .key file plus the password into the private key your")
+    say("  wallet sweeps. Do it on a clean, offline machine - Tails is ideal.")
+    confirm_offline("Revealing your private key")
     rule()
     path_hint()
     key_path = resolve_input(clean_path(ask("  Path to your .key file: ")))
     if not key_path or not Path(key_path).exists():
         say(f"  I can't find a file there: {key_path}")
         return
-    pw = ask("  The password (exactly as it was found): ").strip()
+    pw = ask("  The password (from your paper): ").strip()
     if not pw:
         say("  No password given - nothing to do.")
         return
@@ -572,32 +635,10 @@ def reveal_standalone():
         say("  Couldn't decrypt. Check the password character for character, and")
         say("  that this is the right .key file. (openssl must be installed too.)")
         return
-    _print_wif(wif)
-    rule()
-    say("  Clear the screen (type:  clear ) once the coins have moved.")
-
-
-def maybe_reveal_wif(key_path, pw):
-    rule()
-    if not yesno("  Show your private key here now (on screen only) for the sweep?",
-                 default_yes=False):
-        say("  Okay. When you're in your offline wallet, get it with the password")
-        say("  and your .key file - here, that's " + paint("python3 recover.py --reveal", CYAN) + ".")
+    if not camera_warning("your PRIVATE KEY (it controls the coins)"):
+        say("  Okay - not showing it. Run this again when your screen is private.")
         return
-    if not key_path:
-        path_hint()
-        key_path = resolve_input(clean_path(ask("  Path to your .key file: ")))
-    text_out = decrypt_to_wif(key_path, pw)
-    if not text_out:
-        say("  Couldn't decrypt it here (openssl not available, or wrong file).")
-        say("  Alternative: open the .key in MultiBit Classic with your password")
-        say("  and use 'Export Private Keys', then sweep that key.")
-        return
-    _print_wif(text_out)
-    rule()
-    say("  Keep it on screen for the sweep. Clear the screen (type:  clear )")
-    say("  once the coins have moved.")
-    pause("  Got the key? Press Enter. ")
+    _show_key_and_guide(wif)
 
 
 SWEEP_DOCS = [
@@ -630,9 +671,8 @@ def sweep_plan():
     say("     - Keep your .key file on a USB stick, not on this machine.")
     say(paint("  2. Commit — GO OFFLINE.", BOLD) + " Turn wifi off, unplug the cable.")
     say(paint("  3. Sign — OFFLINE.", BOLD))
-    say("     - Reveal the private key: here, or with "
-        + paint("python3 recover.py --reveal", CYAN))
-    say("       in your offline or Tails session.")
+    say("     - I'll unlock the private key here once your screen is private;")
+    say("       your password itself never goes on screen.")
     say("     - In your wallet: sweep the key, send to YOUR address, set a fee,")
     say("       check it all, create the transaction — but don't send yet.")
     say(paint("  4. Broadcast.", BOLD) + " The signed transaction holds no key, so it's")
@@ -652,15 +692,6 @@ def sweep_plan():
     pause("  Read it, and got your address and tools ready? Press Enter. ")
 
 
-def commit_offline():
-    rule()
-    say(paint("  Now get this computer off the network.", BOLD))
-    say(paint("  Switch Wi-Fi off, and unplug any network cable.", BOLD, RED))
-    say("  You've installed your wallet and written down your address already, so")
-    say("  you don't need the internet again until you broadcast.")
-    pause("  Offline? Press Enter. ")
-
-
 def sweep_reminders():
     rule()
     say(paint("  Two checks matter most, whatever wallet you use:", BOLD))
@@ -673,18 +704,35 @@ def sweep_reminders():
     say("     just accept what's prefilled.")
 
 
-def win(pw, key_path):
+def win(pw):
+    """The password is found. Don't print it: hold it in memory and use it to
+    unlock the key here, once the person is set up and their screen is private.
+    Only the WIF surfaces - and only after the offline check and the camera
+    gate."""
     banner("FOUND IT")
-    say("  Your password is:   " + paint(pw, BOLD, GREEN))
-    rule()
-    say(paint("  Shown here only. It was NOT written to any file.", RED))
-    pause(paint("  Write it on paper now, then press Enter.", BOLD, RED) + " ")
-
+    say(paint("  The password is found. 🎉", BOLD, GREEN))
+    say("  I won't put it on screen - I'll use it here to unlock your key when")
+    say("  you're ready, and only your private key will show, for the sweep.")
     sweep_plan()
-    commit_offline()
-    maybe_reveal_wif(key_path, pw)
-    sweep_reminders()
-    closing_note()
+    rule()
+    say("  To unlock the key I need your .key file.")
+    key_path = _saved_key_path()
+    if not key_path:
+        path_hint()
+        key_path = resolve_input(clean_path(ask("  Path to your .key file: ")))
+    if not key_path or not Path(key_path).exists():
+        say("  I can't find your .key file, so I can't unlock it here. Re-run and")
+        say("  point me at it when you're ready to sweep.")
+        return
+    confirm_offline("Unlocking and sweeping your key")
+    if not camera_warning("your PRIVATE KEY (it controls the coins)"):
+        say("  Okay - not showing it. Come back from the menu when the screen's private.")
+        return
+    wif = decrypt_to_wif(key_path, pw)
+    if not wif:
+        say("  Couldn't unlock the key (wrong .key file, or openssl missing).")
+        return
+    _show_key_and_guide(wif)
 
 
 def closing_note():
@@ -913,7 +961,7 @@ def run_custom(argv):
     say("  and log this to runlog.txt. Everything else is exactly what you passed.")
     pw = run_attack(hashcat, args, "Custom attack", count=None, confirm=True)
     if pw:
-        win(pw, None)
+        win(pw)
     else:
         say()
         say("  No match this time - it's recorded in runlog.txt. Try another shape.")
@@ -1716,16 +1764,41 @@ def _edit_setup(wordlist):
             say("  Type a number from the list.")
 
 
+WINNER_SKIP_MARGIN = 500_000_000      # re-run this far before the crack point
+
+
+def _reshow_password(hashcat):
+    """Re-run the batch that cracked, jumping in just before where it found the
+    password, so a password lost to a stray Ctrl-C comes back in seconds without
+    re-searching from zero. We stored the position (a number), never the
+    password itself."""
+    winner = load_prefs().get("winner")
+    if not winner:
+        return None
+    skip = max(0, int(winner.get("near", 0)) - WINNER_SKIP_MARGIN)
+    rule()
+    say(paint("  Re-running the search that found your password.", BOLD))
+    say("  It jumps back in near where it found it, so this is quick.")
+    return run_attack(hashcat, list(winner["args"]),
+                      "the search that found your password",
+                      confirm=False, skip=skip)
+
+
 def home(hashcat):
     """The hub you land on once a wallet is set up. It continues from whatever's
     on disk - no setup questions re-asked - and leads with the search."""
     while True:
         frags = "frags.txt" if Path("frags.txt").is_file() else None
         wordlist = "rockyou.txt" if Path("rockyou.txt").is_file() else None
+        winner = load_prefs().get("winner")
         rule()
         say(paint("  Where to from here?", BOLD, CYAN))
         say(_setup_status(frags, wordlist))
         say()
+        if winner:
+            say("  " + paint(" p", BOLD, GREEN) + "  "
+                + paint("show your password / sweep again", BOLD)
+                + paint("   re-runs the search that found it", DIM))
         say("  " + paint(" 1", BOLD, CYAN) + "  " + paint("search on its own", BOLD)
             + paint("   recommended - point it at the hash and walk away", DIM))
         say("  " + paint(" 2", BOLD, CYAN) + "  build an attempt myself")
@@ -1735,6 +1808,12 @@ def home(hashcat):
         say("  " + paint(" 0", BOLD) + "  quit")
         say()
         raw = ask("  number, or Enter to search: ").strip() or "1"
+        if winner and raw.lower() == "p":
+            pw = _reshow_password(hashcat)
+            if pw:
+                win(pw)
+                return
+            continue
         if not (raw.isdigit() and 0 <= int(raw) <= 5):
             say("  Type a number from 0 to 5, or just Enter to search.")
             continue
@@ -1755,7 +1834,7 @@ def home(hashcat):
         elif choice == 5:
             graduate(hashcat, frags)
         if pw:
-            win(pw, _saved_key_path())
+            win(pw)
             return
 
 
@@ -1902,7 +1981,7 @@ def main():
             return
         pw = first_run_setup(hashcat)
         if pw:
-            win(pw, _saved_key_path())
+            win(pw)
             return
     try:
         home(hashcat)

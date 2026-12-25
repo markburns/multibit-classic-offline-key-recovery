@@ -8,6 +8,7 @@ the tests replace those with a scripted queue and a capture, and stub the heavy
 actions (search, build, sweep) to record that they were reached.
 """
 
+import json
 import os
 import shutil
 import sys
@@ -27,6 +28,8 @@ class FlowHarness(unittest.TestCase):
         self.addCleanup(os.chdir, cwd)
         self.said = []
         self.patch("enter_workdir", lambda: None)   # tests manage their own cwd
+        self.patch("network_reachable", lambda *a, **k: False)  # never hit the real net
+        self.patch("clear_screen", lambda: None)
 
     def patch(self, name, value, obj=recover_ui):
         old = getattr(obj, name)
@@ -182,7 +185,7 @@ class RevealTests(FlowHarness):
         Path("w.key").write_text("x")
         self.patch("clean_path", lambda s: "w.key")
         self.patch("decrypt_to_wif", lambda p, pw: "Kyfakewifvaluehere extradata")
-        self.drive(["w.key", "hunter2"])
+        self.drive(["w.key", "hunter2", "y"])        # key, password, camera-clear
         recover_ui.reveal_standalone()
         screen = self.screen()
         self.assertIn("Kyfakewifvaluehere", screen)
@@ -352,25 +355,106 @@ class SweepPlanTests(FlowHarness):
         self.assertIn("total fee", screen)
 
 
-class WinOrderingTests(FlowHarness):
-    def test_the_plan_comes_before_going_offline(self):
-        order = []
-        self.patch("sweep_plan", lambda: order.append("plan"))
-        self.patch("commit_offline", lambda: order.append("offline"))
-        self.patch("maybe_reveal_wif", lambda k, p: order.append("reveal"))
-        self.patch("sweep_reminders", lambda: order.append("reminders"))
-        self.patch("closing_note", lambda: order.append("close"))
-        self.drive([])
-        recover_ui.win("secretpw", None)
-        self.assertEqual(order, ["plan", "offline", "reveal", "reminders", "close"])
+class WinRevealTests(FlowHarness):
+    def test_the_password_never_prints_and_only_the_wif_shows(self):
+        Path("w.key").write_text("x")
+        self.patch("sweep_plan", lambda: None)
+        self.patch("_saved_key_path", lambda: "w.key")
+        self.patch("decrypt_to_wif", lambda k, pw: "Kyfakewifvalue extradata")
+        self.drive(["y"])                               # camera: all clear
+        recover_ui.win("SECRETPW123")
+        screen = self.screen()
+        self.assertNotIn("SECRETPW123", screen)         # password is used, never shown
+        self.assertIn("Kyfakewifvalue", screen)         # only the WIF surfaces
 
-    def test_win_shows_the_password_once(self):
-        for fn in ("sweep_plan", "commit_offline", "sweep_reminders", "closing_note"):
-            self.patch(fn, lambda *a: None)
-        self.patch("maybe_reveal_wif", lambda k, p: None)
+    def test_declining_the_camera_gate_shows_nothing(self):
+        Path("w.key").write_text("x")
+        decrypted = []
+        self.patch("sweep_plan", lambda: None)
+        self.patch("_saved_key_path", lambda: "w.key")
+        self.patch("decrypt_to_wif", lambda k, pw: decrypted.append(1) or "Kyfake")
+        self.drive(["n"])                               # camera: not clear
+        recover_ui.win("SECRETPW123")
+        self.assertNotIn("Kyfake", self.screen())
+        self.assertEqual(decrypted, [])                 # never even unlocked
+
+    def test_a_reachable_network_blocks_until_the_risk_phrase(self):
+        Path("w.key").write_text("x")
+        self.patch("sweep_plan", lambda: None)
+        self.patch("_saved_key_path", lambda: "w.key")
+        self.patch("decrypt_to_wif", lambda k, pw: "Kyfakewif here")
+        online = [True, True, False]                     # offline only after two re-checks
+        self.patch("network_reachable", lambda *a, **k: online.pop(0) if online else False)
+        self.drive(["", "", "y"])                        # Enter, Enter (re-check), camera y
+        recover_ui.win("SECRETPW123")
+        screen = self.screen()
+        self.assertIn("still reach the internet", screen)
+        self.assertIn("Kyfakewif", screen)               # proceeds once offline
+
+    def test_typing_the_risk_phrase_goes_ahead_online(self):
+        Path("w.key").write_text("x")
+        self.patch("sweep_plan", lambda: None)
+        self.patch("_saved_key_path", lambda: "w.key")
+        self.patch("decrypt_to_wif", lambda k, pw: "Kyfakewif here")
+        self.patch("network_reachable", lambda *a, **k: True)
+        self.drive([recover_ui.MALWARE_PHRASE, "y"])
+        recover_ui.win("SECRETPW123")
+        self.assertIn("at your own risk", self.screen())
+        self.assertIn("Kyfakewif", self.screen())
+
+
+class WinnerReshowTests(FlowHarness):
+    class _CrackPopen:
+        def __init__(self, cmd, **kw):
+            self.cmd = list(cmd)
+            self.returncode = None
+            self.stdout = iter(['{"progress":[42000],"devices":[]}\n',
+                                "$multibit$1*salt*ct:MYSECRET\n"])
+
+        def wait(self, timeout=None):
+            self.returncode = 0
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+    def _run_cracking_batch(self):
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", self._CrackPopen, obj=recover_ui.subprocess)
+        return recover_ui.run_attack("hashcat", ["-a", "0", "rockyou.txt"],
+                                     "x", count=None, confirm=False)
+
+    def test_a_crack_records_the_winning_batch_not_the_password(self):
         self.drive([])
-        recover_ui.win("hunter2pw", None)
-        self.assertIn("hunter2pw", self.screen())
+        pw = self._run_cracking_batch()
+        self.assertEqual(pw, "MYSECRET")
+        winner = recover_ui.load_prefs().get("winner")
+        self.assertEqual(winner["args"], ["-a", "0", "rockyou.txt"])
+        self.assertEqual(winner["near"], 42000)
+        self.assertNotIn("MYSECRET", json.dumps(recover_ui.load_prefs()))
+
+    def test_reshow_reruns_the_winning_batch_with_a_skip(self):
+        recover_ui.save_prefs({"winner": {"args": ["-a", "0", "rockyou.txt"],
+                                          "near": 1_000_000_000}})
+        seen = []
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+
+        class Spy(self._CrackPopen):
+            def __init__(self, cmd, **kw):
+                seen.append(list(cmd))
+                super().__init__(cmd, **kw)
+        self.patch("Popen", Spy, obj=recover_ui.subprocess)
+        self.drive([])
+        pw = recover_ui._reshow_password("hashcat")
+        self.assertEqual(pw, "MYSECRET")
+        batch = [c for c in seen if "-m" in c][0]
+        self.assertIn("--skip", batch)
+        skip = int(batch[batch.index("--skip") + 1])
+        self.assertEqual(skip, 1_000_000_000 - recover_ui.WINNER_SKIP_MARGIN)
 
 
 if __name__ == "__main__":

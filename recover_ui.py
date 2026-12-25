@@ -572,6 +572,18 @@ def _print_wif(text_out):
             say("    " + paint(line.split()[0], BOLD, GREEN))
 
 
+SWEEP_HERE = "here"      # unlock the key and sign on this machine
+SWEEP_TAILS = "tails"    # carry the password to a clean machine and reveal there
+
+
+def _print_password(pw):
+    say()
+    say("  Your password - write it on paper, exactly, character for character.")
+    say(paint("  ON SCREEN ONLY, not saved. It's useless without your .key file:", RED))
+    say()
+    say("    " + paint(pw, BOLD, GREEN))
+
+
 def confirm_offline(what):
     """Check for a live network before any secret goes on screen. If there is
     one, warn hard and make the person either disconnect or type the risk
@@ -616,16 +628,37 @@ def _show_key_and_guide(wif):
     _print_wif(wif)
     sweep_reminders()
     rule()
-    say(paint("  Now sweep it into your wallet - you run this part:", BOLD))
+    say(paint("  SIGN - you run this part, in your wallet, still offline:", BOLD))
     say("  Send to your OWN receive address. A hardware wallet is safest: you")
     say("  confirm the address on the device itself. Paste the key above into")
-    say("  the sweep box, check the address and the total fee, sign, broadcast.")
+    say("  the sweep box, check the address and the total fee, create the")
+    say("  transaction - but don't send it yet.")
     say("    Electrum:  Wallet ▸ Private keys ▸ Sweep")
     say("      " + paint("https://electrum.readthedocs.io/en/latest/faq.html", CYAN))
     say("    Sparrow:   Tools ▸ Sweep Private Key")
     say("      " + paint("https://sparrowwallet.com/docs/", CYAN))
     _hide_after()
+    broadcast_step()
     closing_note()
+
+
+def broadcast_step():
+    """The last step. The signed transaction carries no key, so where it's sent
+    from doesn't risk the coins - but turning this machine back online does, if
+    malware ever reached it. So point them at a different device, and say why."""
+    rule()
+    say(paint("  BROADCAST - the signed transaction holds no key.", BOLD))
+    say("  Send it from a DIFFERENT device - your phone, your everyday computer.")
+    say("  The risky moment was never the signing; it's putting THIS machine back")
+    say("  online after your key and password have been on it. Leave it offline.")
+    say("  Your wallet (or any block explorer's broadcast box) does the sending.")
+    say()
+    say("  Broadcasting here instead is the less-safe path. If you actively choose")
+    say("  it anyway - low risk, but a real one - do it knowing why it's second best.")
+    say()
+    say(paint("  \"Broadcast\" isn't the finish line - about six confirmations is.", BOLD))
+    say("  After that the coins are settled in your new wallet and the old key is")
+    say("  just paper.")
 
 
 def reveal_standalone():
@@ -670,43 +703,50 @@ SWEEP_DOCS = [
 ]
 
 
-def sweep_plan():
-    """The plan, shown before anything sensitive and before going offline: the
-    whole route, what to have ready, the trustworthy guides, and the plain fact
-    that the move is the person's own to make and check."""
-    banner("Before you move the coins: the plan")
-    say("  Read this through once before you start. Moving the coins is four")
-    say("  steps, and the order matters: the first needs the internet, so don't")
-    say("  disconnect until it's done.")
+def prep_before_offline():
+    """The one online moment. Everything that needs the internet has to happen
+    before you disconnect, because offline a web page won't open. So this lists
+    what to get ready - crucially, opening the guide pages now - and names the
+    one online step the tool itself takes (the word list, fetched already)."""
+    banner("Before you go offline")
+    say("  Once you disconnect, web pages won't open. So do everything that needs")
+    say("  the internet NOW, while you still have it:")
     rule()
-    say(paint("  1. Prepare — ONLINE.", BOLD) + " Nothing secret happens yet.")
-    say("     - Decide where the coins land and write down a receive ADDRESS you")
-    say("       control. A hardware wallet is the simplest and safest place; a")
-    say("       wallet on this same computer is the least safe.")
-    say("     - Install your sweep wallet (Electrum), and if you'll use it, make")
-    say("       your Tails USB. These need the internet — do them now.")
-    say("     - Keep your .key file on a USB stick, not on this machine.")
-    say(paint("  2. Commit — GO OFFLINE.", BOLD) + " Turn wifi off, unplug the cable.")
-    say(paint("  3. Sign — OFFLINE.", BOLD))
-    say("     - I'll unlock the private key here once your screen is private;")
-    say("       your password itself never goes on screen.")
-    say("     - In your wallet: sweep the key, send to YOUR address, set a fee,")
-    say("       check it all, create the transaction — but don't send yet.")
-    say(paint("  4. Broadcast.", BOLD) + " The signed transaction holds no key, so it's")
-    say("     safe to send from anywhere once you're happy with it.")
-    rule()
-    say(paint("  The exact clicks live in your wallet's own guide. We link the", BOLD))
-    say(paint("  trustworthy ones rather than copy them — copies go stale:", BOLD))
+    say(paint("   • Open the guide pages below", BOLD) + " and leave them open, or save them.")
+    say("     Offline, these links are dead - you'll want them during the sweep:")
     for label, url in SWEEP_DOCS:
-        say("    • " + label)
-        say("      " + paint(url, CYAN))
+        say("       - " + label)
+        say("         " + paint(url, CYAN))
+    say(paint("   • Install your sweep wallet", BOLD) + " (Electrum), and make a Tails USB if")
+    say("     you'll use one.")
+    say(paint("   • Write down a receive ADDRESS you control.", BOLD) + " A hardware wallet is")
+    say("     the safest place for the coins to land.")
     rule()
-    say(paint("  This tool found your password. The move itself is yours to make.", BOLD))
-    say("  Follow the guides above, check every address and fee yourself, and")
-    say("  know that this tool comes with no warranty and can't be responsible")
-    say("  for the transaction. When unsure, stop and read — don't guess.")
+    say("  The password list is already here, and the guessing itself needs no")
+    say("  internet. Nothing secret happens until the password is found.")
+
+
+def choose_sweep_location():
+    """Ask, before going offline, where the sensitive part will happen: on this
+    machine, or on a clean Tails machine the password is carried to. Stored, so
+    the win screen knows which way to go. Returns SWEEP_HERE or SWEEP_TAILS."""
     rule()
-    pause("  Read it, and got your address and tools ready? Press Enter. ")
+    say(paint("  When the password turns up, you unlock the private key and sign -", BOLD))
+    say(paint("  the one sensitive part. Where do you want to do that?", BOLD))
+    say()
+    say("   " + paint("1", BOLD) + "  Here on this machine. Simplest. You go offline now and do it")
+    say("      all here. Fine if you accept that if this machine ever had malware,")
+    say("      your key and password were on it.")
+    say("   " + paint("2", BOLD) + "  On a clean Tails machine. Safest. You still crack here (Tails")
+    say("      can't - no GPU), then carry the password on paper and your .key on a")
+    say("      USB to Tails, and run " + paint("python3 recover.py --reveal", CYAN) + " there.")
+    say()
+    choice = ask("  1 (here) or 2 (clean machine)?  [1] ").strip()
+    where = SWEEP_TAILS if choice == "2" else SWEEP_HERE
+    prefs = load_prefs()
+    prefs["sweep_where"] = where
+    save_prefs(prefs)
+    return where
 
 
 def sweep_reminders():
@@ -722,15 +762,24 @@ def sweep_reminders():
 
 
 def win(pw):
-    """The password is found. Don't print it: hold it in memory and use it to
-    unlock the key here, once the person is set up and their screen is private.
-    Only the WIF surfaces - and only after the offline check and the camera
-    gate."""
+    """The password is found. What happens next follows the choice made before
+    going offline (choose_sweep_location): unlock and sign here, or carry the
+    password to a clean machine. Either way the password is never casually
+    printed - it only shows behind the camera gate, and only on path B, where it
+    has to travel. Default to doing it here if no choice was stored."""
     banner("FOUND IT")
     say(paint("  The password is found. 🎉", BOLD, GREEN))
+    if load_prefs().get("sweep_where", SWEEP_HERE) == SWEEP_TAILS:
+        return handoff_to_tails(pw)
     say("  I won't put it on screen - I'll use it here to unlock your key when")
     say("  you're ready, and only your private key will show, for the sweep.")
-    sweep_plan()
+    reveal_here(pw)
+
+
+def reveal_here(pw):
+    """Path A: unlock the key on this machine and guide the sweep. The private
+    key only surfaces behind the offline re-check and the camera gate, and the
+    screen is wiped after."""
     rule()
     say("  To unlock the key I need your .key file.")
     key_path = _saved_key_path()
@@ -750,6 +799,34 @@ def win(pw):
         say("  Couldn't unlock the key (wrong .key file, or openssl missing).")
         return
     _show_key_and_guide(wif)
+
+
+def handoff_to_tails(pw):
+    """Path B: the reveal and signing happen on a clean machine, so the password
+    has to travel there. It moves on paper only, and it's worthless without the
+    .key. Show it behind the camera gate, let them write it, wipe it, then lay
+    out how to continue on Tails."""
+    rule()
+    say("  You chose to unlock and sign on a clean machine. The password has to")
+    say("  travel there - on paper, nowhere else. On its own it's useless; it")
+    say("  only works together with your .key file.")
+    confirm_offline("Showing your password")
+    if not camera_warning("your PASSWORD (to write on paper)"):
+        say("  Okay - not showing it. Come back from the menu when the screen's private.")
+        return
+    _print_password(pw)
+    pause("  Written it down, exactly, character for character? Press Enter to wipe it. ")
+    clear_screen()
+    rule()
+    say(paint("  Now continue on your clean machine:", BOLD))
+    say("   1. Put your .key file on a USB stick.")
+    say("   2. Boot Tails on the other computer, and keep it offline.")
+    say("   3. Copy this tool and your .key onto it, then run:")
+    say("        " + paint("python3 recover.py --reveal", CYAN))
+    say("   4. Give it the .key and the password you just wrote down. It reveals")
+    say("      the private key offline and guides the sweep from there.")
+    say()
+    say("  Nothing secret has touched your network. The hard part is done.")
 
 
 def closing_note():
@@ -833,11 +910,22 @@ def warn_if_online(why):
 
 
 def go_offline_now():
+    """The online→offline boundary, reached once the word list is here. Get the
+    internet-only things ready, choose where the sweep happens, then go offline -
+    hard on path A (the key will be unlocked here), softer on path B (the key
+    isn't here, so staying offline for the crack is the person's call)."""
+    prep_before_offline()
+    where = choose_sweep_location()
     rule()
-    say(paint("  The password list is ready, and the guessing needs no internet.", BOLD))
+    if where == SWEEP_TAILS:
+        say(paint("  You'll unlock and sign on your clean machine, so your key never", BOLD))
+        say("  comes near this one. Offline here is still safer for the crack, but")
+        say("  it's your call - your .key isn't on this machine.")
+        pause("  Ready to start the search? Press Enter. ")
+        return
+    say(paint("  You'll do everything on this machine, so it stays offline from here.", BOLD))
     say(paint("  Switch Wi-Fi off now, and unplug any network cable.", BOLD, RED))
-    say("  When the password is found we'll lay out the plan for moving the coins.")
-    say("  Part of that needs the internet again - we'll say exactly when.")
+    say("  I'll re-check you're still offline before anything secret shows.")
     pause("  Offline? Press Enter. ")
     warn_if_online("You said you're offline, but I just reached the internet.")
 

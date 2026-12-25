@@ -397,24 +397,42 @@ class WizardStepTests(FlowHarness):
         self.assertEqual(len(asked), 2)          # steps 2 and 3 only
 
 
-class SweepPlanTests(FlowHarness):
-    def test_plan_lays_out_the_phases_and_links_before_anything_sensitive(self):
-        self.drive([""])
-        recover_ui.sweep_plan()
+class PrepBeforeOfflineTests(FlowHarness):
+    def test_prep_tells_you_to_open_the_guides_while_online(self):
+        self.drive([])
+        recover_ui.prep_before_offline()
         screen = self.screen()
-        self.assertIn("Prepare", screen)
-        self.assertIn("GO OFFLINE", screen)
-        self.assertIn("Broadcast", screen)
+        self.assertIn("Open the guide pages", screen)
         self.assertIn("electrum.readthedocs.io", screen)
         self.assertIn("tails.net", screen)
+        self.assertIn("address", screen.lower())
 
-    def test_plan_states_the_no_warranty_exit(self):
+    def test_prep_does_not_tell_you_to_stay_online(self):
+        # the old wording ("don't disconnect until done") was the contradiction:
+        # by the time we reach a secret, they're already offline
+        self.drive([])
+        recover_ui.prep_before_offline()
+        self.assertNotIn("don't disconnect", self.screen().lower())
+
+
+class ChooseSweepLocationTests(FlowHarness):
+    def test_choosing_here_stores_here(self):
+        self.drive(["1"])
+        self.assertEqual(recover_ui.choose_sweep_location(), recover_ui.SWEEP_HERE)
+        self.assertEqual(recover_ui.load_prefs().get("sweep_where"), recover_ui.SWEEP_HERE)
+
+    def test_choosing_a_clean_machine_stores_tails_and_names_reveal(self):
+        self.drive(["2"])
+        self.assertEqual(recover_ui.choose_sweep_location(), recover_ui.SWEEP_TAILS)
+        self.assertEqual(recover_ui.load_prefs().get("sweep_where"), recover_ui.SWEEP_TAILS)
+        self.assertIn("--reveal", self.screen())
+
+    def test_blank_defaults_to_here(self):
         self.drive([""])
-        recover_ui.sweep_plan()
-        screen = self.screen().lower()
-        self.assertIn("no warranty", screen)
-        self.assertIn("yours to make", screen)
+        self.assertEqual(recover_ui.choose_sweep_location(), recover_ui.SWEEP_HERE)
 
+
+class SweepReminderTests(FlowHarness):
     def test_reminders_cover_the_address_and_the_total_fee(self):
         self.drive([])
         recover_ui.sweep_reminders()
@@ -422,11 +440,17 @@ class SweepPlanTests(FlowHarness):
         self.assertIn("destination address", screen)
         self.assertIn("total fee", screen)
 
+    def test_broadcast_step_points_at_another_device_and_confirmations(self):
+        self.drive([])
+        recover_ui.broadcast_step()
+        screen = self.screen().lower()
+        self.assertIn("different device", screen)
+        self.assertIn("confirmations", screen)
+
 
 class WinRevealTests(FlowHarness):
     def test_the_password_never_prints_and_only_the_wif_shows(self):
         Path("w.key").write_text("x")
-        self.patch("sweep_plan", lambda: None)
         self.patch("_saved_key_path", lambda: "w.key")
         self.patch("decrypt_to_wif", lambda k, pw: "Kyfakewifvalue extradata")
         self.drive(["y"])                               # camera: all clear
@@ -438,7 +462,6 @@ class WinRevealTests(FlowHarness):
     def test_declining_the_camera_gate_shows_nothing(self):
         Path("w.key").write_text("x")
         decrypted = []
-        self.patch("sweep_plan", lambda: None)
         self.patch("_saved_key_path", lambda: "w.key")
         self.patch("decrypt_to_wif", lambda k, pw: decrypted.append(1) or "Kyfake")
         self.drive(["n"])                               # camera: not clear
@@ -448,7 +471,6 @@ class WinRevealTests(FlowHarness):
 
     def test_a_reachable_network_blocks_until_the_risk_phrase(self):
         Path("w.key").write_text("x")
-        self.patch("sweep_plan", lambda: None)
         self.patch("_saved_key_path", lambda: "w.key")
         self.patch("decrypt_to_wif", lambda k, pw: "Kyfakewif here")
         online = [True, True, False]                     # offline only after two re-checks
@@ -461,7 +483,6 @@ class WinRevealTests(FlowHarness):
 
     def test_typing_the_risk_phrase_goes_ahead_online(self):
         Path("w.key").write_text("x")
-        self.patch("sweep_plan", lambda: None)
         self.patch("_saved_key_path", lambda: "w.key")
         self.patch("decrypt_to_wif", lambda k, pw: "Kyfakewif here")
         self.patch("network_reachable", lambda *a, **k: True)
@@ -469,6 +490,29 @@ class WinRevealTests(FlowHarness):
         recover_ui.win("SECRETPW123")
         self.assertIn("at your own risk", self.screen())
         self.assertIn("Kyfakewif", self.screen())
+
+
+class WinHandoffToTailsTests(FlowHarness):
+    def _choose_tails(self):
+        recover_ui.save_prefs({"sweep_where": recover_ui.SWEEP_TAILS})
+
+    def test_tails_path_shows_the_password_to_carry_and_never_unlocks_here(self):
+        self._choose_tails()
+        unlocked = []
+        self.patch("decrypt_to_wif", lambda k, pw: unlocked.append(1) or "Kyfake")
+        self.drive(["y"])                               # camera: all clear
+        recover_ui.win("CARRYME123")
+        screen = self.screen()
+        self.assertIn("CARRYME123", screen)             # password must travel on paper
+        self.assertIn("--reveal", screen)
+        self.assertIn("Tails", screen)
+        self.assertEqual(unlocked, [])                  # the key is never unlocked here
+
+    def test_tails_path_respects_the_camera_gate(self):
+        self._choose_tails()
+        self.drive(["n"])                               # camera: not clear
+        recover_ui.win("CARRYME123")
+        self.assertNotIn("CARRYME123", self.screen())   # nothing shown when declined
 
 
 class WinnerReshowTests(FlowHarness):

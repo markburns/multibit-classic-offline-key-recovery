@@ -176,5 +176,23 @@ class SubMenuTests(FlowHarness):
         self.assertEqual(calls, [])
 
 
+class ClosingNoteTests(FlowHarness):
+    def test_warm_close_asks_for_nothing_without_an_address(self):
+        self.patch("DONATION_ADDRESS", "")
+        self.drive([])
+        recover_ui.closing_note()
+        screen = self.screen()
+        self.assertIn("glad", screen.lower())
+        self.assertNotIn("tip to the author", screen)
+
+    def test_donation_line_shows_only_when_an_address_is_set(self):
+        self.patch("DONATION_ADDRESS", "bc1qexampleaddressnotreal")
+        self.drive([])
+        recover_ui.closing_note()
+        screen = self.screen()
+        self.assertIn("tip to the author", screen)
+        self.assertIn("bc1qexampleaddressnotreal", screen)
+
+
 if __name__ == "__main__":
     unittest.main()

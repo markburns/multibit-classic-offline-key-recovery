@@ -730,8 +730,22 @@ def win(pw, key_path, dest=None):
     maybe_reveal_wif(key_path, pw)
     sweep_steps(dest)
     stay_offline()
-    say()
+    closing_note()
+
+
+def closing_note():
+    rule()
+    say(paint("  That's the sweep done - the coins are on their way. 🎉", BOLD, GREEN))
     say("  Once the transaction confirms, retire the old wallet and this password.")
+    say()
+    say("  We're genuinely glad this worked out. If it's a life-changing amount,")
+    say("  we couldn't be happier that it's back with you.")
+    if DONATION_ADDRESS:
+        say()
+        say("  This tool is free, and that won't change. If it helped and you'd like")
+        say("  to say thank you, a tip to the author is welcome - never expected,")
+        say("  and no trouble at all if you'd rather not:")
+        say("    " + paint(DONATION_ADDRESS, CYAN))
 
 
 # ----------------------------------------------------------------------------

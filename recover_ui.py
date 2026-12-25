@@ -755,6 +755,18 @@ def prep_heads_up():
     say()
 
 
+def warn_if_online(why):
+    """A nudge, not a wall. Used where being offline is tidier but not critical
+    (the guessing never sends anything), so we point out a live network and
+    move on rather than blocking."""
+    if network_reachable():
+        rule()
+        say(paint("  Heads up - I can still reach the internet.", YELLOW))
+        say("  " + why)
+        say("  Nothing leaves this machine during the guessing, so it's not")
+        say("  critical here - but switching Wi-Fi off is tidier.")
+
+
 def go_offline_now():
     rule()
     say(paint("  The password list is ready, and the guessing needs no internet.", BOLD))
@@ -762,6 +774,7 @@ def go_offline_now():
     say("  When the password is found we'll lay out the plan for moving the coins.")
     say("  Part of that needs the internet again - we'll say exactly when.")
     pause("  Offline? Press Enter. ")
+    warn_if_online("You said you're offline, but I just reached the internet.")
 
 
 # ----------------------------------------------------------------------------

@@ -30,6 +30,7 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import string
 import subprocess
 import sys
@@ -56,6 +57,19 @@ def enter_workdir():
     os.chdir(d)
     global _IN_WORKDIR
     _IN_WORKDIR = True
+
+
+def network_reachable(host="1.1.1.1", port=443, timeout=2.0):
+    """Best-effort check for a live network: a bare TCP handshake to a fixed IP.
+    No HTTP, no DNS lookup, nothing identifying is sent - just whether a
+    connection opens. True only on a successful connect; any failure or timeout
+    is treated as offline. It is a heuristic (a captive portal or VPN can fool
+    it), never a guarantee."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
 
 
 def resolve_input(path):
@@ -107,6 +121,7 @@ THANKS_CONTACT = ""
 
 __all__ = [
     "HERE", "MODE", "RULES", "WORK_DIR", "LAUNCH_DIR", "enter_workdir", "resolve_input",
+    "network_reachable",
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
     "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",
     "FRAG_ENDINGS_FILE", "MASK_FILE",

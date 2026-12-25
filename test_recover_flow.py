@@ -221,6 +221,20 @@ class ClosingNoteTests(FlowHarness):
         self.assertIn("github.com/example/repo/discussions", screen)
 
 
+class OfflineNudgeTests(FlowHarness):
+    def test_warns_when_a_network_is_reachable(self):
+        self.patch("network_reachable", lambda *a, **k: True)
+        self.drive([])
+        recover_ui.warn_if_online("still online")
+        self.assertIn("still reach the internet", self.screen())
+
+    def test_silent_when_offline(self):
+        self.patch("network_reachable", lambda *a, **k: False)
+        self.drive([])
+        recover_ui.warn_if_online("still online")
+        self.assertNotIn("still reach the internet", self.screen())
+
+
 class ResumeRetryTests(FlowHarness):
     def _fake_popen(self, calls):
         class FakePopen:

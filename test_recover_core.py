@@ -3,6 +3,7 @@
 import base64
 import os
 import shutil
+import socket
 import tempfile
 import unittest
 from pathlib import Path
@@ -1029,6 +1030,33 @@ class ShapeNeighboursTests(unittest.TestCase):
         nodes = self._nodes(node)
         self.assertEqual(len(nodes), len(set(nodes)))
         self.assertNotIn(node, nodes)
+
+
+class NetworkProbeTests(unittest.TestCase):
+    def setUp(self):
+        self._orig = recover.socket.create_connection
+        self.addCleanup(setattr, recover.socket, "create_connection", self._orig)
+
+    def test_reachable_when_the_connection_opens(self):
+        import contextlib
+
+        @contextlib.contextmanager
+        def fake(*a, **k):
+            yield object()
+        recover.socket.create_connection = fake
+        self.assertTrue(recover.network_reachable())
+
+    def test_offline_when_the_connection_fails(self):
+        def boom(*a, **k):
+            raise OSError("no route")
+        recover.socket.create_connection = boom
+        self.assertFalse(recover.network_reachable())
+
+    def test_offline_on_timeout(self):
+        def slow(*a, **k):
+            raise socket.timeout("timed out")
+        recover.socket.create_connection = slow
+        self.assertFalse(recover.network_reachable())
 
 
 class WorkdirTests(unittest.TestCase):

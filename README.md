@@ -68,9 +68,11 @@ The launcher finds Python 3 for you. If Python isn't installed yet, it prints th
 one command to get it — install it, then start the launcher again. (Prefer to do
 it by hand? `python3 recover.py` does exactly the same thing.)
 
-That's it. It takes over from there. If the first pass doesn't find it, you drop
-into a [workshop](#if-it-doesnt-yet-the-workshop) to explore further — and you can
-return to it any time with `python3 recover.py --workshop`.
+That's it. It takes over from there. The first time, it sets up once — reads your
+`.key`, gets the word list, asks for the bits you remember — then tries the cheap
+common shapes. After that, every run picks up from a [home
+screen](#the-home-screen) that continues from where you left off; just run
+`python3 recover.py` again any time.
 
 ---
 
@@ -492,46 +494,45 @@ good**. When unsure, lean low and be ready to bump.
 
 Treat the password as compromised from here on — it's been typed into tools.
 
-## If it doesn't (yet): the workshop
+## The home screen
 
-That's normal — it often takes a few rounds. When the automatic batches miss, the
-tool says so plainly (*we didn't guess how your password is built — over to you*)
-and opens a **workshop**: a small console where you build your own attempts.
+Once a wallet is set up, every run lands here. It continues from whatever's on
+disk — nothing re-asked — and leads with the search:
 
 ```
-=== Password workshop ===
-So far: 2.1 billion guesses across 7 runs, none matched.
+  Where to from here?
+  wallet loaded  ·  3 chunks  ·  word list ready  ·  2.1 billion guesses tried
 
-What would you like to do? Type a number and press Enter.
-
-   1  build an attempt and run it
-   2  see or edit my chunks
-   3  show the common endings in my word list
-   4  see what I've already tried
+   1  search on its own   recommended - point it at the hash and walk away
+   2  build an attempt myself
+   3  edit my setup (chunks, word list, wallet)
+   4  what I've tried, or start over
    5  write hashcat scripts to run myself (advanced)
-   0  I'm done for now
+   0  quit
 
-  number:
+  number, or Enter to search:
 ```
 
-- Option 1, **build an attempt**, walks you through it part by part, so an attempt
-  can be any length. For each part you pick what KIND it is — one of your chunks, a
-  word from the list, some digits, some symbols, or exact text you type — and it
-  builds and runs *exactly* that, sized in plain English first. No pattern is
-  baked in; you compose whatever shape you suspect.
-- Option 2, **see or edit my chunks**, lists the bits you remember. Type a new one
-  to add it, or its number with a minus (like `-2`) to remove it. Every attempt
-  that uses your chunks picks up the change straight away.
+- **Search on its own** (press Enter) works outward from the shapes near your
+  chunks, cheapest first, and keeps going until it finds the password, you stop
+  it, or everything left would take too long. Walk away and leave it. Stop with
+  Ctrl-C — it resumes from where it stopped next time, nothing lost.
+- **Build an attempt** walks you through a password part by part, any length. For
+  each part you pick what KIND it is — one of your chunks, a word from the list, a
+  common word, some digits or symbols, letters, *anything*, or exact text you type
+  — and it builds and runs *exactly* that, sized in plain English first. No
+  pattern is baked in; you compose whatever shape you suspect. (A chunk followed by
+  a few unknown characters? That's a chunk, then "anything" with a length.)
+- **Edit my setup** is where you add or remove chunks (type a new one to add it, or
+  its number with a minus like `-2`), re-point the word list or the wallet, or see
+  the common endings measured from *your* word list.
 - It **skips anything you've already run**, so the running total only climbs and
-  you never repeat work. Stop whenever and come back with
-  `python3 recover.py --workshop` — it remembers everything.
-- Option 3 shows the most common endings measured from *your* word list (explore
-  with evidence, not guesses); 5 writes editable hashcat scripts
-  (`my-attacks.sh` / `my-attacks.bat`); 4 lists what you've run.
+  you never repeat work. **What I've tried** lists your runs, and lets you *start
+  over* (clear the history) when you want a clean slate.
 
 Other things that help, any time:
 
-- Run the wizard again and add more fragments in step 3. More things you actually
+- Add more fragments (**edit my setup → chunks**). More things you actually
   remember is the biggest lever you have — bigger than any wordlist.
 - Open `frags.txt` in a text editor and add exact spellings you recall.
 - Try other password lists: see [Choosing a wordlist](#choosing-a-wordlist).
@@ -553,8 +554,8 @@ Everything stays in the folder you run it from:
 | `hashcat-details.log` | hashcat's full technical output, if you want to dig in (never the password) |
 | `shape-baked.txt` | a temporary word list, only when a shape has a word in the middle |
 | `rockyou.txt` | the password list (if you downloaded it) |
-| `my-attacks.sh` / `my-attacks.bat` | editable example hashcat commands, written by the workshop's `kit` command |
-| `workshop.rule` | a temporary hashcat rule file the workshop writes for a chunk+word attempt |
+| `my-attacks.sh` / `my-attacks.bat` | editable example hashcat commands, written by the “write hashcat scripts” option |
+| `workshop.rule` | a temporary hashcat rule file written for a chunk+word attempt |
 
 The recovered password is **never** written to a file — it's shown on screen
 only. These working files are listed in `.gitignore` so you never accidentally
@@ -645,7 +646,7 @@ Metal backend runs it painfully slowly — we measured well under 1 M/s against
 ~300 M/s for masks. For "chunk + list word", use `-r frags-prepend.rule` as
 above instead.
 
-`my-attacks.sh` / `my-attacks.bat` (written by the workshop's `kit` command)
+`my-attacks.sh` / `my-attacks.bat` (written by the “write hashcat scripts” option)
 hold editable copies of these commands, already pointed at your files.
 See `examples/patterns.txt` for more mask shapes.
 

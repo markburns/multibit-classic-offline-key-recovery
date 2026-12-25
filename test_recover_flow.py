@@ -176,6 +176,32 @@ class SubMenuTests(FlowHarness):
         self.assertEqual(calls, [])
 
 
+class RevealTests(FlowHarness):
+    def test_reveal_prints_the_wif_from_key_and_password(self):
+        Path("w.key").write_text("x")
+        self.patch("clean_path", lambda s: "w.key")
+        self.patch("decrypt_to_wif", lambda p, pw: "Kyfakewifvaluehere extradata")
+        self.drive(["w.key", "hunter2"])
+        recover_ui.reveal_standalone()
+        screen = self.screen()
+        self.assertIn("Kyfakewifvaluehere", screen)
+        self.assertIn("not saved", screen)
+
+    def test_reveal_reports_a_bad_decrypt_without_crashing(self):
+        Path("w.key").write_text("x")
+        self.patch("clean_path", lambda s: "w.key")
+        self.patch("decrypt_to_wif", lambda p, pw: None)
+        self.drive(["w.key", "wrongpw"])
+        recover_ui.reveal_standalone()
+        self.assertIn("Couldn't decrypt", self.screen())
+
+    def test_reveal_stops_if_the_key_file_is_missing(self):
+        self.patch("clean_path", lambda s: "nope.key")
+        self.drive(["nope.key"])
+        recover_ui.reveal_standalone()
+        self.assertIn("can't find a file", self.screen())
+
+
 class ClosingNoteTests(FlowHarness):
     def test_warm_close_invites_nothing_without_a_contact(self):
         self.patch("THANKS_CONTACT", "")

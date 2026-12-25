@@ -668,11 +668,53 @@ def stay_offline():
     pause("  Broadcast sent? Press Enter. ")
 
 
+def _print_wif(text_out):
+    say()
+    say("  Your private key(s) - WIF format, starting L/K/5.")
+    say(paint("  ON SCREEN ONLY, not saved. Paste into your wallet's Sweep box:", RED))
+    say()
+    for line in text_out.splitlines():
+        line = line.strip()
+        if line:
+            say("    " + paint(line.split()[0], BOLD, GREEN))
+
+
+def reveal_standalone():
+    """`--reveal`: turn a .key file plus the password into the WIF private key,
+    with no hashcat, no network, nothing saved. Meant to be run in the clean,
+    offline environment (e.g. Tails) where the actual sweep happens, so the key
+    is only ever decrypted away from the everyday machine."""
+    _enable_utf8()
+    banner("Reveal your private key")
+    say("  Run this on your offline, clean machine - for example booted into")
+    say("  Tails. It turns your .key file plus the password into the private key")
+    say("  (WIF) you paste into your wallet's Sweep box. Nothing is saved.")
+    rule()
+    path_hint()
+    key_path = clean_path(ask("  Path to your .key file: "))
+    if not key_path or not Path(key_path).exists():
+        say(f"  I can't find a file there: {key_path}")
+        return
+    pw = ask("  The password (exactly as it was found): ").strip()
+    if not pw:
+        say("  No password given - nothing to do.")
+        return
+    wif = decrypt_to_wif(key_path, pw)
+    if not wif:
+        say("  Couldn't decrypt. Check the password character for character, and")
+        say("  that this is the right .key file. (openssl must be installed too.)")
+        return
+    _print_wif(wif)
+    rule()
+    say("  Clear the screen (type:  clear ) once the coins have moved.")
+
+
 def maybe_reveal_wif(key_path, pw):
     rule()
     if not yesno("  Show your private key here now (on screen only) for the sweep?",
                  default_yes=False):
-        say("  Okay. You can get it later from your .key file plus this password.")
+        say("  Okay. When you're in your offline wallet, get it with the password")
+        say("  and your .key file - here, that's " + paint("python3 recover.py --reveal", CYAN) + ".")
         return
     if not key_path:
         path_hint()
@@ -681,20 +723,13 @@ def maybe_reveal_wif(key_path, pw):
     if not text_out:
         say("  Couldn't decrypt it here (openssl not available, or wrong file).")
         say("  Alternative: open the .key in MultiBit Classic with your password")
-        say("  and use 'Export Private Keys', then sweep that key in Electrum.")
+        say("  and use 'Export Private Keys', then sweep that key.")
         return
-    say()
-    say("  Your private key(s) - WIF format, starting L/K/5.")
-    say(paint("  ON SCREEN ONLY, not saved. Paste into Electrum's Sweep box:", RED))
-    say()
-    for line in text_out.splitlines():
-        line = line.strip()
-        if line:
-            say("    " + paint(line.split()[0], BOLD, GREEN))
+    _print_wif(text_out)
     rule()
-    say("  Keep it on screen for the sweep below. Clear the screen (type:  clear )")
+    say("  Keep it on screen for the sweep. Clear the screen (type:  clear )")
     say("  once the coins have moved.")
-    pause("  Got the key? Press Enter for the sweep. ")
+    pause("  Got the key? Press Enter. ")
 
 
 def confirm_destination(dest):
@@ -1887,6 +1922,8 @@ def first_run_setup(hashcat):
 def main():
     if "--run" in sys.argv[1:]:
         return run_custom(sys.argv[1:])
+    if "--reveal" in sys.argv[1:]:
+        return reveal_standalone()
     _enable_utf8()
     hashcat = find_hashcat()
     if not Path("hash.txt").is_file():

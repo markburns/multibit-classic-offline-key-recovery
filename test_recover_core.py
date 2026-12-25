@@ -1031,5 +1031,39 @@ class ShapeNeighboursTests(unittest.TestCase):
         self.assertNotIn(node, nodes)
 
 
+class WorkdirTests(unittest.TestCase):
+    def setUp(self):
+        self._cwd = os.getcwd()
+        self._in = recover._IN_WORKDIR
+        self._launch = recover.LAUNCH_DIR
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(setattr, recover, "_IN_WORKDIR", self._in)
+        self.addCleanup(setattr, recover, "LAUNCH_DIR", self._launch)
+
+    def test_enter_workdir_creates_and_enters_tmp_under_launch_dir(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.chdir(d)
+        recover.LAUNCH_DIR = Path(d)
+        recover.enter_workdir()
+        self.assertEqual(Path(os.getcwd()).resolve(), (Path(d) / "tmp").resolve())
+        self.assertTrue((Path(d) / "tmp").is_dir())
+
+    def test_typed_relative_path_resolves_against_the_launch_dir(self):
+        recover.LAUNCH_DIR = Path("/home/someone")
+        recover._IN_WORKDIR = True
+        self.assertEqual(recover.resolve_input("wallet.key"),
+                         os.path.join("/home/someone", "wallet.key"))
+
+    def test_absolute_paths_are_left_alone(self):
+        recover.LAUNCH_DIR = Path("/home/someone")
+        recover._IN_WORKDIR = True
+        self.assertEqual(recover.resolve_input("/a/b/wallet.key"), "/a/b/wallet.key")
+
+    def test_no_rewrite_before_entering_the_workdir(self):
+        recover._IN_WORKDIR = False
+        self.assertEqual(recover.resolve_input("wallet.key"), "wallet.key")
+
+
 if __name__ == "__main__":
     unittest.main()

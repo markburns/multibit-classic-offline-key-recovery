@@ -184,7 +184,7 @@ def do_hash_step():
     path_hint()
     say()
     while True:
-        key_path = clean_path(ask("Path to your .key file: "))
+        key_path = resolve_input(clean_path(ask("Path to your .key file: ")))
         if not key_path:
             continue
         if not Path(key_path).exists():
@@ -541,7 +541,7 @@ def reveal_standalone():
     say("  (WIF) you paste into your wallet's Sweep box. Nothing is saved.")
     rule()
     path_hint()
-    key_path = clean_path(ask("  Path to your .key file: "))
+    key_path = resolve_input(clean_path(ask("  Path to your .key file: ")))
     if not key_path or not Path(key_path).exists():
         say(f"  I can't find a file there: {key_path}")
         return
@@ -568,7 +568,7 @@ def maybe_reveal_wif(key_path, pw):
         return
     if not key_path:
         path_hint()
-        key_path = clean_path(ask("  Path to your .key file: "))
+        key_path = resolve_input(clean_path(ask("  Path to your .key file: ")))
     text_out = decrypt_to_wif(key_path, pw)
     if not text_out:
         say("  Couldn't decrypt it here (openssl not available, or wrong file).")
@@ -796,6 +796,7 @@ def write_attack_kit():
         "# Files here: hash.txt (your wallet), frags.txt (your chunks, expanded),",
         "# rockyou.txt (the list, if you downloaded it).",
         "",
+        'cd "$(dirname "$0")"   # run from this script\'s own folder, wherever you call it',
         "HC=hashcat",
         "",
     ]
@@ -811,6 +812,8 @@ def write_attack_kit():
         "rem Each block is one attack; delete the 'rem' to run its command.",
         "rem Prefer it logged? Run it through:  py -3 recover.py --run -- <args>",
         "rem Files here: hash.txt, frags.txt, rockyou.txt",
+        "",
+        'cd /d "%~dp0"',
         "",
     ]
     for comment, args in ATTACK_EXAMPLES:
@@ -1616,6 +1619,7 @@ def _clear_history():
     for f in paused:
         f.unlink(missing_ok=True)
     say(paint("  Done - clean slate.", GREEN))
+    say(paint("  (To wipe everything, wallet and all, delete the tmp/ folder.)", DIM))
 
 
 def _remember_key_path(path):
@@ -1814,11 +1818,12 @@ def first_run_setup(hashcat):
 
 
 def main():
-    if "--run" in sys.argv[1:]:
-        return run_custom(sys.argv[1:])
+    _enable_utf8()
     if "--reveal" in sys.argv[1:]:
         return reveal_standalone()
-    _enable_utf8()
+    enter_workdir()
+    if "--run" in sys.argv[1:]:
+        return run_custom(sys.argv[1:])
     hashcat = find_hashcat()
     if not Path("hash.txt").is_file():
         if "--workshop" in sys.argv[1:]:

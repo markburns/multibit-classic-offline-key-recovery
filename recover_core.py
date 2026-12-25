@@ -41,6 +41,30 @@ HERE = Path(__file__).resolve().parent
 MODE = "22500"  # hashcat's number for "MultiBit Classic .key"
 RULES = HERE / "rules" / "mutations.rule"
 
+# Everything the tool generates (hash.txt, the word list, logs, prefs, paused
+# batches) lives in ./tmp under wherever recover.py was launched, so the repo
+# root stays clean and clearing state is one `rm -rf tmp`. Shipped assets
+# (rules/, messages/) resolve through HERE, so they survive the chdir.
+WORK_DIR = "tmp"
+LAUNCH_DIR = Path.cwd()
+_IN_WORKDIR = False
+
+
+def enter_workdir():
+    d = LAUNCH_DIR / WORK_DIR
+    d.mkdir(exist_ok=True)
+    os.chdir(d)
+    global _IN_WORKDIR
+    _IN_WORKDIR = True
+
+
+def resolve_input(path):
+    """A path the person typed is meant relative to where they launched the
+    tool, not the tmp/ directory we switched into."""
+    if path and _IN_WORKDIR and not os.path.isabs(path):
+        return os.path.join(str(LAUNCH_DIR), path)
+    return path
+
 # The public rockyou list, from SecLists (the security industry's standard
 # collection). The fingerprint below is checked after download - if the file
 # doesn't match exactly, byte for byte, the tool refuses to use it.
@@ -82,7 +106,8 @@ MALWARE_PHRASE = "I accept the risks posed by malware"
 THANKS_CONTACT = ""
 
 __all__ = [
-    "HERE", "MODE", "RULES", "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
+    "HERE", "MODE", "RULES", "WORK_DIR", "LAUNCH_DIR", "enter_workdir", "resolve_input",
+    "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
     "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",
     "FRAG_ENDINGS_FILE", "MASK_FILE",
     "SMALL_BASE", "MALWARE_PHRASE", "THANKS_CONTACT", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",

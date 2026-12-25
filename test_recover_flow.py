@@ -26,6 +26,7 @@ class FlowHarness(unittest.TestCase):
         os.chdir(d)
         self.addCleanup(os.chdir, cwd)
         self.said = []
+        self.patch("enter_workdir", lambda: None)   # tests manage their own cwd
 
     def patch(self, name, value, obj=recover_ui):
         old = getattr(obj, name)

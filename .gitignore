@@ -1,6 +1,8 @@
 # Your own working files - never commit these.
 # They can contain your wallet data or your recovered password.
-# (Anchored to the repo root so the files in examples/ are still kept.)
+# Everything the tool generates now lives in tmp/; the individual entries
+# below stay so any files left in the repo root by older runs keep ignored.
+/tmp/
 /hash.txt
 /found.pot
 /runlog.txt

@@ -203,6 +203,7 @@ def do_hash_step():
         say(f"    {h}")
         say("  That's just a salt and a scrambled chunk - not your password,")
         say("  not your key. It's what hashcat needs to test guesses against.")
+        _remember_key_path(key_path)
         return key_path
 
 
@@ -766,46 +767,6 @@ def _run_plan(hashcat, plan, frags_for_bake, interruptible=False):
         args = plan["charset"] + ["-a", "7", plan["othermask"], str(out)]
     return run_attack(hashcat, args, f"Shape: {plan['desc']}.",
                       plan["count"], confirm=False, interruptible=interruptible)
-
-
-def escalate(hashcat, frags, n_frags):
-    """Blind 'chunk + unknown tail' search for when the shape isn't known. Pick
-    ONE kind of character and climb the length, so no batch repeats a shorter
-    one's guesses."""
-    banner("Keep going?  (chunk + an unknown ending)")
-    say("The quick batches didn't hit it. If you don't know the exact shape, I")
-    say("can try each chunk you remember followed by an unknown ending.")
-    rule()
-    say("What do you think the ending is, if anything?")
-    say("    1) digits only")
-    say("    2) lowercase letters only")
-    say("    3) could be anything (letters, digits, symbols) - slowest")
-    choice = ask("  choose 1-3 (or Enter to stop): ")
-    cls = {"1": "d", "2": "l", "3": "a"}.get(choice)
-    if not cls:
-        say("  Stopping here.")
-        return None
-
-    token, name = SET_TOKEN[cls], SET_NAME[cls]
-    c1 = _sample_chunks(frags)[0]
-    for length in range(1, 8):
-        mask = token * length
-        count = n_frags * (SET_SIZE[cls] ** length)
-        rule()
-        say(paint("▸ ", CYAN) + paint(f"a chunk + {length} {name}", BOLD))
-        say(paint(f"    e.g. {c1}{SAMPLE_TAIL[cls][:length]}", BLUE))
-        _say_estimate(count)
-        if not yesno("  Try this batch?", default_yes=(length <= 2)):
-            say("  Stopping here. Run me again any time to pick up where you left off.")
-            return None
-        pw = run_attack(hashcat, ["-a", "6", frags, mask],
-                        None, count, confirm=False)
-        if pw:
-            return pw
-    say()
-    say("  That's as far as the built-in steps go. The README shows how to run")
-    say("  hashcat by hand for other shapes.")
-    return None
 
 
 # ----------------------------------------------------------------------------
@@ -1635,17 +1596,6 @@ def _runlog_text():
     return p.read_text() if p.is_file() else ""
 
 
-def _tried_summary():
-    body = _runlog_text()
-    total = cumulative_tried(body)
-    runs = sum(1 for ln in body.splitlines() if "] RUN " in ln)
-    if runs == 0:
-        return "Nothing tried yet - let's start throwing guesses at it."
-    plural = "" if runs == 1 else "s"
-    return (f"So far: {paint(_human(total) + ' guesses', BOLD)} across {runs} "
-            f"run{plural}, none matched.")
-
-
 def _show_suggestions(wordlist):
     rule()
     if not wordlist:
@@ -1726,104 +1676,123 @@ def _clear_history():
     say(paint("  Done - clean slate.", GREEN))
 
 
-def workshop(hashcat, frags, wordlist):
-    while True:
-        frags = "frags.txt" if Path("frags.txt").is_file() else None   # editable below
-        rule()
-        say(paint("  Password workshop", BOLD, CYAN))
-        say("  " + _tried_summary())
-        say()
-        say("  What would you like to do? Type a number and press Enter.")
-        say()
-        options = [
-            ("build an attempt and run it", "build"),
-            ("let it search on its own (tries shapes close to your chunks)", "auto"),
-            ("see or edit my chunks", "chunks"),
-            ("show the common endings in my word list", "suggest"),
-            ("see what I've already tried", "history"),
-            ("start over (clear my history)", "clear"),
-            ("write hashcat scripts to run myself (advanced)", "kit"),
-        ]
-        for i, (label, _key) in enumerate(options, 1):
-            say("  " + paint(f"{i:>2}", BOLD, CYAN) + "  " + label)
-        say("  " + paint(" 0", BOLD) + "  I'm done for now")
-        say()
+def _remember_key_path(path):
+    prefs = load_prefs()
+    prefs["key_path"] = str(path)
+    save_prefs(prefs)
 
+
+def _saved_key_path():
+    kp = load_prefs().get("key_path")
+    return kp if kp and Path(kp).exists() else None
+
+
+def _setup_status(frags, wordlist):
+    """One line describing what's on disk, so the hub shows where you left off."""
+    bases = _load_bases()
+    parts = [paint("wallet loaded", GREEN) if Path("hash.txt").is_file()
+             else paint("no wallet yet", RED),
+             f"{len(bases)} chunk{'' if len(bases) == 1 else 's'}" if bases
+             else "no chunks yet",
+             "word list ready" if wordlist else "no word list"]
+    tried = cumulative_tried(_runlog_text())
+    if tried:
+        parts.append(f"{_human(tried)} guesses tried")
+    return "  " + paint("  ·  ", DIM).join(parts)
+
+
+def _history_menu():
+    _show_history()
+    say()
+    say("  " + paint("c", BOLD, CYAN) + "  start over (clear it all)      "
+        + paint("Enter", BOLD) + "  back")
+    if ask("  > ").strip().lower() == "c":
+        _clear_history()
+
+
+def _edit_setup(wordlist):
+    while True:
+        rule()
+        say(paint("  My setup", BOLD, CYAN) + " - change any piece, then go back.")
+        say()
+        bases = _load_bases()
+        say("  " + paint("1", BOLD, CYAN) + f"  chunks ({len(bases)})")
+        say("  " + paint("2", BOLD, CYAN)
+            + f"  word list ({'rockyou.txt' if wordlist else 'none yet'})")
+        say("  " + paint("3", BOLD, CYAN)
+            + f"  wallet ({'loaded' if Path('hash.txt').is_file() else 'none yet'})")
+        say("  " + paint("4", BOLD, CYAN) + "  common endings in my word list")
+        say("  " + paint("0", BOLD) + "  back")
+        say()
         raw = ask("  number: ").strip()
-        if not raw.isdigit() or not (0 <= int(raw) <= len(options)):
-            say("  Type one of the numbers above, then Enter.")
+        if raw in ("", "0"):
+            return
+        if raw == "1":
+            _edit_chunks(wordlist)
+        elif raw == "2":
+            wordlist = do_rockyou_step() or wordlist
+        elif raw == "3":
+            do_hash_step()
+        elif raw == "4":
+            _show_suggestions(wordlist)
+        else:
+            say("  Type a number from the list.")
+
+
+def home(hashcat):
+    """The hub you land on once a wallet is set up. It continues from whatever's
+    on disk - no setup questions re-asked - and leads with the search."""
+    while True:
+        frags = "frags.txt" if Path("frags.txt").is_file() else None
+        wordlist = "rockyou.txt" if Path("rockyou.txt").is_file() else None
+        rule()
+        say(paint("  Where to from here?", BOLD, CYAN))
+        say(_setup_status(frags, wordlist))
+        say()
+        say("  " + paint(" 1", BOLD, CYAN) + "  " + paint("search on its own", BOLD)
+            + paint("   recommended - point it at the hash and walk away", DIM))
+        say("  " + paint(" 2", BOLD, CYAN) + "  build an attempt myself")
+        say("  " + paint(" 3", BOLD, CYAN) + "  edit my setup (chunks, word list, wallet)")
+        say("  " + paint(" 4", BOLD, CYAN) + "  what I've tried, or start over")
+        say("  " + paint(" 5", BOLD, CYAN) + "  write hashcat scripts to run myself (advanced)")
+        say("  " + paint(" 0", BOLD) + "  quit")
+        say()
+        raw = ask("  number, or Enter to search: ").strip() or "1"
+        if not (raw.isdigit() and 0 <= int(raw) <= 5):
+            say("  Type a number from 0 to 5, or just Enter to search.")
             continue
         choice = int(raw)
         if choice == 0:
-            say("  Saved. Come back any time with "
-                + paint("python3 recover.py --workshop", CYAN))
-            return None
-        key = options[choice - 1][1]
-        if key == "build":
-            pw = build_attempt(hashcat, frags, wordlist)
-            if pw:
-                return pw
-        elif key == "auto":
+            say("  Stopped for now. Run " + paint("python3 recover.py", CYAN)
+                + " to pick up where you left off.")
+            return
+        pw = None
+        if choice == 1:
             pw = unattended(hashcat, frags, wordlist)
-            if pw:
-                return pw
-        elif key == "chunks":
-            _edit_chunks(wordlist)
-        elif key == "suggest":
-            _show_suggestions(wordlist)
-        elif key == "history":
-            _show_history()
-        elif key == "clear":
-            _clear_history()
-        elif key == "kit":
+        elif choice == 2:
+            pw = build_attempt(hashcat, frags, wordlist)
+        elif choice == 3:
+            _edit_setup(wordlist)
+        elif choice == 4:
+            _history_menu()
+        elif choice == 5:
             graduate(hashcat, frags)
+        if pw:
+            win(pw, _saved_key_path(), None)
+            return
 
 
-def enter_workshop(hashcat, frags, wordlist):
-    banner("We didn't guess the shape - now it's over to you")
-    say(text("no-luck"))
-    say()
-    total = _human(cumulative_tried(_runlog_text()))
-    say(f"  We've run the common structures - {paint(total + ' guesses', BOLD)} so far -")
-    say("  and none hit. We can't guess how your password is built, but you remember")
-    say("  things we can't. From here it's a workshop: you compose attempts, we show")
-    say("  the size, keep the running total, and never repeat one. Take your time, and")
-    say("  come back whenever with " + paint("python3 recover.py --workshop", CYAN) + ".")
-    pause("  Ready? Press Enter to open the workshop. ")
-    return workshop(hashcat, frags, wordlist)
-
-
-def run_workshop_standalone():
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
-    banner("Password workshop")
-    if not Path("hash.txt").is_file():
-        say("  No hash.txt here yet. Run " + paint("python3 recover.py", CYAN) +
-            " first to set it up from your .key file.")
-        return
-    frags = "frags.txt" if Path("frags.txt").is_file() else None
-    wordlist = "rockyou.txt" if Path("rockyou.txt").is_file() else None
-    if not frags and not wordlist:
-        say("  No frags.txt or rockyou.txt here yet. Run the main wizard first so the")
-        say("  workshop has pieces to work with.")
-        return
-    hashcat = find_hashcat()
-    pw = workshop(hashcat, frags, wordlist)
-    if pw:
-        win(pw, None, None)
-
-
-def main():
-    if "--run" in sys.argv[1:]:
-        return run_custom(sys.argv[1:])
-    if "--workshop" in sys.argv[1:]:
-        return run_workshop_standalone()
+def _enable_utf8():
     try:        # legacy Windows consoles default to a codec that can't print
         sys.stdout.reconfigure(encoding="utf-8")     # the ▸ ≈ · ↻ ✓ glyphs
     except Exception:
         pass
+
+
+def first_run_setup(hashcat):
+    """Set up a wallet the first time: read the .key, get the word list, gather
+    the chunks, then run the cheap common shapes once. Returns a cracked
+    password or None. Only reached when there's no wallet on disk yet."""
     banner("MultiBit .key password recovery")
     say(text("welcome"))
     rule()
@@ -1832,27 +1801,17 @@ def main():
     say()
     say("  The guessing needs no internet. If you need the password list I'll fetch")
     say("  it first, then tell you to disconnect before any guessing starts.")
-    dest = plan_destination(load_prefs())
+    plan_destination(load_prefs())
     rule()
     if not yesno("  Ready to start?"):
         sys.exit(0)
 
-    hashcat = find_hashcat()
-
-    key_path = None
-    if Path("hash.txt").exists():
-        rule()
-        say(f"  There's already a hash.txt here: {Path('hash.txt').read_text().strip()}")
-        if not yesno("  Reuse it?"):
-            key_path = do_hash_step()
-    else:
-        key_path = do_hash_step()
-
+    do_hash_step()
     wordlist = do_rockyou_step()
     go_offline_now()
     frags = do_fragments_step(wordlist)
 
-    banner("Step 4 of 4:  try to recover the password")
+    banner("Try the common shapes first")
     say(text("step4-batches"))
     say()
     say(paint("How to read each batch:", BOLD))
@@ -1901,35 +1860,38 @@ def main():
          "Sunshine, sunshine1, sunshine!, sunsh1ne"),
     ]
 
-    cracked_pw = None
     runnable = [b for b in batches if frags or not b[1]]
     for i, (batch_args, _needs, title, count, example) in enumerate(runnable, 1):
-        explain = f"Batch {i}: {title}"
-        cracked_pw = run_attack(hashcat, batch_args, explain, count, example=example)
-        if cracked_pw:
-            break
+        pw = run_attack(hashcat, batch_args, f"Batch {i}: {title}", count, example=example)
+        if pw:
+            return pw
+    say()
+    say(text("no-luck"))
+    pause("  Press Enter for the home screen, where you can keep searching. ")
+    return None
 
-    if not cracked_pw:
+
+def main():
+    if "--run" in sys.argv[1:]:
+        return run_custom(sys.argv[1:])
+    _enable_utf8()
+    hashcat = find_hashcat()
+    if not Path("hash.txt").is_file():
+        if "--workshop" in sys.argv[1:]:
+            rule()
+            say("  No wallet set up yet. Run " + paint("python3 recover.py", CYAN)
+                + " to read your .key file first.")
+            return
+        pw = first_run_setup(hashcat)
+        if pw:
+            win(pw, _saved_key_path(), None)
+            return
+    try:
+        home(hashcat)
+    except KeyboardInterrupt:
         say()
-        if yesno("Do you know the rough SHAPE of your password - for example a few\n"
-                 "digits, then a word, then a couple of letters?", default_yes=False):
-            cracked_pw = build_attempt(hashcat, frags, wordlist)
-
-    if not cracked_pw and frags:
-        cracked_pw = escalate(hashcat, frags, n_frags)
-
-    if cracked_pw:
-        win(cracked_pw, key_path, dest)
-    else:
-        try:
-            cracked_pw = enter_workshop(hashcat, frags, wordlist)
-        except KeyboardInterrupt:
-            cracked_pw = None
-            say()
-            say("  Stopped for now. Come back any time with "
-                + paint("python3 recover.py --workshop", CYAN))
-        if cracked_pw:
-            win(cracked_pw, key_path, dest)
+        say("  Stopped for now. Run " + paint("python3 recover.py", CYAN)
+            + " to pick up where you left off.")
 
 
 if __name__ == "__main__":

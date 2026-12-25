@@ -1,0 +1,180 @@
+"""Flow tests: drive the home screen and the entry routing with scripted
+answers, the way a person would type them, and check what runs.
+
+These are the by-hand QA - "run it, go to the menu, press Enter, does it
+search; re-run, does it skip setup" - written down so a change doesn't need
+re-walking by hand. Prompts and screen output go through recover_ui.ask/say, so
+the tests replace those with a scripted queue and a capture, and stub the heavy
+actions (search, build, sweep) to record that they were reached.
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import recover_ui
+
+
+class FlowHarness(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        self.said = []
+
+    def patch(self, name, value, obj=recover_ui):
+        old = getattr(obj, name)
+        setattr(obj, name, value)
+        self.addCleanup(setattr, obj, name, old)
+
+    def drive(self, answers):
+        """Feed these answers to each prompt in order; capture the screen."""
+        queue = list(answers)
+
+        def fake_ask(question=""):
+            self.said.append(question)
+            return queue.pop(0) if queue else ""
+
+        self.patch("ask", fake_ask)
+        self.patch("say", lambda msg="": self.said.append(msg))
+        self.patch("rule", lambda: None)
+        self.patch("pause", lambda prompt="": None)
+        self.patch("banner", lambda title: None)
+
+    def screen(self):
+        return "\n".join(self.said)
+
+
+class HomeScreenTests(FlowHarness):
+    def test_enter_runs_the_search(self):
+        calls = []
+        self.patch("unattended", lambda *a, **k: calls.append("search") or None)
+        self.drive(["", "0"])              # Enter = search (misses), then quit
+        recover_ui.home("hc")
+        self.assertEqual(calls, ["search"])
+
+    def test_search_is_choice_one_and_the_default(self):
+        self.patch("unattended", lambda *a, **k: None)
+        self.drive(["", "0"])
+        recover_ui.home("hc")
+        # the recommended default is spelled out on screen
+        self.assertIn("search on its own", self.screen())
+        self.assertIn("Enter to search", self.screen())
+
+    def test_a_crack_goes_to_the_win_flow_and_exits(self):
+        got = []
+        self.patch("unattended", lambda *a, **k: "s3cr3t")
+        self.patch("win", lambda pw, *a, **k: got.append(pw))
+        self.drive(["1"])                  # pick search -> returns a password
+        recover_ui.home("hc")
+        self.assertEqual(got, ["s3cr3t"])  # win reached, loop exited
+
+    def test_build_is_reachable_then_quit(self):
+        calls = []
+        self.patch("build_attempt", lambda *a, **k: calls.append("build") or None)
+        self.drive(["2", "0"])
+        recover_ui.home("hc")
+        self.assertEqual(calls, ["build"])
+
+    def test_quit_runs_nothing(self):
+        calls = []
+        self.patch("unattended", lambda *a, **k: calls.append("search") or None)
+        self.patch("build_attempt", lambda *a, **k: calls.append("build") or None)
+        self.drive(["0"])
+        recover_ui.home("hc")
+        self.assertEqual(calls, [])
+
+    def test_bad_input_reprompts_without_running_anything(self):
+        calls = []
+        self.patch("unattended", lambda *a, **k: calls.append("search") or None)
+        self.drive(["9", "nope", "0"])     # out of range, not a number, then quit
+        recover_ui.home("hc")
+        self.assertEqual(calls, [])
+        self.assertIn("Type a number", self.screen())
+
+    def test_status_line_reflects_disk_state(self):
+        Path("hash.txt").write_text("$multibit$1*a*b")
+        self.patch("unattended", lambda *a, **k: None)
+        self.drive(["0"])
+        recover_ui.home("hc")
+        self.assertIn("wallet loaded", self.screen())
+
+
+class EntryRoutingTests(FlowHarness):
+    def test_existing_wallet_skips_setup_and_goes_home(self):
+        Path("hash.txt").write_text("$multibit$1*a*b")
+        ran = []
+        self.patch("first_run_setup", lambda hc: ran.append("setup") or None)
+        self.patch("home", lambda hc: ran.append("home"))
+        self.patch("find_hashcat", lambda: "hc")
+        self.patch("argv", ["recover.py"], obj=sys)
+        recover_ui.main()
+        self.assertEqual(ran, ["home"])          # setup NOT re-run
+
+    def test_no_wallet_runs_setup_then_home(self):
+        ran = []
+        self.patch("first_run_setup", lambda hc: ran.append("setup") or None)
+        self.patch("home", lambda hc: ran.append("home"))
+        self.patch("find_hashcat", lambda: "hc")
+        self.patch("argv", ["recover.py"], obj=sys)
+        recover_ui.main()
+        self.assertEqual(ran, ["setup", "home"])
+
+    def test_setup_crack_skips_home(self):
+        ran = []
+        self.patch("first_run_setup", lambda hc: "cracked")
+        self.patch("home", lambda hc: ran.append("home"))
+        self.patch("win", lambda *a, **k: ran.append("win"))
+        self.patch("find_hashcat", lambda: "hc")
+        self.patch("argv", ["recover.py"], obj=sys)
+        recover_ui.main()
+        self.assertEqual(ran, ["win"])           # won on setup, never reached home
+
+    def test_workshop_flag_without_a_wallet_tells_you_to_set_up(self):
+        ran = []
+        self.patch("home", lambda hc: ran.append("home"))
+        self.patch("find_hashcat", lambda: "hc")
+        self.patch("argv", ["recover.py", "--workshop"], obj=sys)
+        self.drive([])
+        recover_ui.main()
+        self.assertEqual(ran, [])
+        self.assertIn("No wallet set up yet", self.screen())
+
+
+class SubMenuTests(FlowHarness):
+    def test_history_menu_clears_on_c(self):
+        Path("runlog.txt").write_text("[t] RUN sig\n    no match\n")
+        self.patch("_show_history", lambda: None)
+        self.drive(["c", "y"])             # choose clear, then confirm the wipe
+        recover_ui._history_menu()
+        self.assertFalse(Path("runlog.txt").exists())
+
+    def test_history_menu_enter_keeps_everything(self):
+        Path("runlog.txt").write_text("[t] RUN sig\n    no match\n")
+        self.patch("_show_history", lambda: None)
+        self.drive([""])                   # Enter = back, no clear
+        recover_ui._history_menu()
+        self.assertTrue(Path("runlog.txt").exists())
+
+    def test_edit_setup_chunks_then_back(self):
+        calls = []
+        self.patch("_edit_chunks", lambda wl: calls.append("chunks"))
+        self.drive(["1", "0"])
+        recover_ui._edit_setup(None)
+        self.assertEqual(calls, ["chunks"])
+
+    def test_edit_setup_back_runs_nothing(self):
+        calls = []
+        self.patch("_edit_chunks", lambda wl: calls.append("chunks"))
+        self.drive(["0"])
+        recover_ui._edit_setup(None)
+        self.assertEqual(calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

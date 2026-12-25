@@ -740,12 +740,11 @@ def closing_note():
     say()
     say("  We're genuinely glad this worked out. If it's a life-changing amount,")
     say("  we couldn't be happier that it's back with you.")
-    if DONATION_ADDRESS:
+    if THANKS_CONTACT:
         say()
         say("  This tool is free, and that won't change. If it helped and you'd like")
-        say("  to say thank you, a tip to the author is welcome - never expected,")
-        say("  and no trouble at all if you'd rather not:")
-        say("    " + paint(DONATION_ADDRESS, CYAN))
+        say("  to say thank you, the author would genuinely love to hear from you:")
+        say("    " + paint(THANKS_CONTACT, CYAN))
 
 
 # ----------------------------------------------------------------------------

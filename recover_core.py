@@ -75,17 +75,17 @@ SMALL_BASE = 100_000
 
 MALWARE_PHRASE = "I accept the risks posed by malware"
 
-# A thank-you address or link shown once the sweep is done. Empty by default:
-# with nothing set, the closing note just wishes you well and asks for nothing.
-# The author can set a BTC/Lightning address or a sponsor link here to invite
-# an entirely optional tip.
-DONATION_ADDRESS = ""
+# A contact link shown once the sweep is done, so someone can say thanks if they
+# like. A GitHub Discussions page for the repo fits well - no email to harvest,
+# no real identity to leak. Empty by default: with nothing set, the closing note
+# just wishes them well and invites nothing.
+THANKS_CONTACT = ""
 
 __all__ = [
     "HERE", "MODE", "RULES", "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
     "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",
     "FRAG_ENDINGS_FILE", "MASK_FILE",
-    "SMALL_BASE", "MALWARE_PHRASE", "DONATION_ADDRESS", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
+    "SMALL_BASE", "MALWARE_PHRASE", "THANKS_CONTACT", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
     "read_pinned_checksum", "platform_label", "_wants_ignore_opencl",
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file",

@@ -177,21 +177,21 @@ class SubMenuTests(FlowHarness):
 
 
 class ClosingNoteTests(FlowHarness):
-    def test_warm_close_asks_for_nothing_without_an_address(self):
-        self.patch("DONATION_ADDRESS", "")
+    def test_warm_close_invites_nothing_without_a_contact(self):
+        self.patch("THANKS_CONTACT", "")
         self.drive([])
         recover_ui.closing_note()
         screen = self.screen()
         self.assertIn("glad", screen.lower())
-        self.assertNotIn("tip to the author", screen)
+        self.assertNotIn("love to hear from you", screen)
 
-    def test_donation_line_shows_only_when_an_address_is_set(self):
-        self.patch("DONATION_ADDRESS", "bc1qexampleaddressnotreal")
+    def test_thanks_line_shows_only_when_a_contact_is_set(self):
+        self.patch("THANKS_CONTACT", "https://github.com/example/repo/discussions")
         self.drive([])
         recover_ui.closing_note()
         screen = self.screen()
-        self.assertIn("tip to the author", screen)
-        self.assertIn("bc1qexampleaddressnotreal", screen)
+        self.assertIn("love to hear from you", screen)
+        self.assertIn("github.com/example/repo/discussions", screen)
 
 
 if __name__ == "__main__":

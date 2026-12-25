@@ -379,6 +379,27 @@ class SeenBatchTests(unittest.TestCase):
         self.assertTrue(recover._batch_completed(dud))  # both count as finished
         self.assertTrue(recover._batch_completed(win))
 
+    def test_crack_position_prefers_pos_and_converts_a_legacy_tried(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        Path("frags.txt").write_text("alpha\n")
+        Path("four.rule").write_text(":\n$0\n$1\n$2\n")       # 4 rules
+        exact = ["-a", "0", "frags.txt"]
+        legacy = ["-a", "0", "frags.txt", "-r", "four.rule"]
+        recover.log(f"[t] RUN {recover._batch_signature(exact)}")
+        recover.log("    CRACKED (x) tried=12000000 pos=3000000")
+        recover.log(f"[t] RUN {recover._batch_signature(legacy)}")
+        recover.log("    CRACKED (x) tried=12000000")        # legacy: candidate count only
+        self.assertEqual(recover._batch_crack_position(exact), 3000000)   # pos= wins
+        self.assertEqual(recover._batch_crack_position(legacy), 3000000)  # 12M / 4 rules
+
+    def test_a_mask_batch_has_no_amplifier_conversion(self):
+        self.assertIsNone(recover._amplifier(["-a", "3", "?d?d?d"]))
+        self.assertEqual(recover._amplifier(["-a", "0", "w.txt"]), 1)
+
     def test_the_same_batch_against_a_different_wallet_is_not_seen(self):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)

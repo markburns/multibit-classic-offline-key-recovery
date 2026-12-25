@@ -330,7 +330,7 @@ class CrackedBatchRerunTests(FlowHarness):
         Path("rockyou.txt").write_text("a\n")
         Path("hash.txt").write_text("$multibit$1*aa*bb")
         args = ["-a", "0", "rockyou.txt"]
-        self._log(args, "CRACKED (password kept in memory only) tried=85394980864")
+        self._log(args, "CRACKED (password kept in memory only) tried=85394980864 pos=14000000")
         seen = []
         self.patch("_show_progress", lambda *a, **k: None)
         self.patch("_progress_line", lambda *a, **k: "")
@@ -341,7 +341,7 @@ class CrackedBatchRerunTests(FlowHarness):
         batch = seen[0]
         self.assertIn("--skip", batch)
         self.assertEqual(int(batch[batch.index("--skip") + 1]),
-                         85394980864 - recover_ui.WINNER_SKIP_MARGIN)
+                         14000000 - recover_ui.WINNER_SKIP_MARGIN)   # from pos=, not tried=
 
     def test_a_no_match_batch_still_skips(self):
         Path("rockyou.txt").write_text("a\n")
@@ -476,7 +476,7 @@ class WinnerReshowTests(FlowHarness):
         def __init__(self, cmd, **kw):
             self.cmd = list(cmd)
             self.returncode = None
-            self.stdout = iter(['{"progress":[42000],"devices":[]}\n',
+            self.stdout = iter(['{"progress":[42000],"restore_point":7,"devices":[]}\n',
                                 "$multibit$1*salt*ct:MYSECRET\n"])
 
         def wait(self, timeout=None):
@@ -501,7 +501,7 @@ class WinnerReshowTests(FlowHarness):
         self.assertEqual(pw, "MYSECRET")
         winner = recover_ui.load_prefs().get("winner")
         self.assertEqual(winner["args"], ["-a", "0", "rockyou.txt"])
-        self.assertEqual(winner["near"], 42000)
+        self.assertEqual(winner["near"], 7)     # the restore point, not progress[0]
         self.assertNotIn("MYSECRET", json.dumps(recover_ui.load_prefs()))
 
     def test_reshow_reruns_the_winning_batch_with_a_skip(self):

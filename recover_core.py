@@ -134,7 +134,7 @@ __all__ = [
     "_prepend_rule", "_sample_chunks", "write_prepend_rules", "_mask_escape",
     "_fast_wordmask", "record_speed", "last_speed", "human_duration",
     "_file_fingerprint", "_signature", "_batch_signature", "_args_seen", "_batch_completed",
-    "_batch_cracked", "_batch_crack_position",
+    "_batch_cracked", "_batch_crack_position", "_amplifier",
     "restore_path", "resume_flags", "_escape_literal",
     "describe_shape", "_length_choices", "_mask_of", "_enumerate_side",
     "compile_shape", "decrypt_to_wif", "build_cmd", "clean_path",
@@ -834,28 +834,64 @@ def _batch_cracked(args):
     return False
 
 
+def _amplifier(args):
+    """Candidates produced per base-keyspace step, for converting a candidate
+    count into the --skip position. For -a 0 that's the product of the rule
+    counts of its -r files (1 with no rules), since hashcat counts the dictionary
+    as the keyspace and amplifies each word by the rules. Returns None for other
+    attack modes, where the relationship differs and we don't convert."""
+    mode = "0"
+    amp = 1
+    i = 0
+    while i < len(args):
+        if args[i] == "-a" and i + 1 < len(args):
+            mode = args[i + 1]
+            i += 2
+            continue
+        if args[i] == "-r" and i + 1 < len(args):
+            amp *= rule_count(args[i + 1])
+            i += 2
+            continue
+        i += 1
+    return amp if mode == "0" else None
+
+
+def _parse_field(line, key):
+    if key in line:
+        try:
+            return int(line.split(key, 1)[1].split()[0])
+        except ValueError:
+            pass
+    return None
+
+
 def _batch_crack_position(args):
-    """The keyspace position recorded when this batch cracked (the 'tried=N' on
-    its CRACKED line), so a re-run can jump back near it with --skip instead of
-    searching from zero. None if there's no such record."""
+    """The base-keyspace position where this batch cracked - the unit --skip
+    wants - so a re-run jumps back near it instead of searching from zero. Reads
+    'pos=N' straight. Older logs recorded only the candidate count ('tried=N');
+    for -a 0 that converts exactly by dividing by the rule count. None when there
+    is nothing usable."""
     p = Path("runlog.txt")
     if not p.exists():
         return None
     sig = _batch_signature(args)
-    current = found = None
+    current = pos = tried = None
     for line in p.read_text().splitlines():
         i = line.find(" RUN ")
         if i != -1:
             current = line[i + 5:].strip()
             continue
-        if current == sig:
+        if current == sig and line.strip().lower().startswith("cracked"):
             low = line.strip().lower()
-            if low.startswith("cracked") and "tried=" in low:
-                try:
-                    found = int(low.split("tried=", 1)[1].split()[0])
-                except ValueError:
-                    pass
-    return found
+            pos = _parse_field(low, "pos=") if "pos=" in low else pos
+            tried = _parse_field(low, "tried=") if "tried=" in low else tried
+    if pos is not None:
+        return pos
+    if tried is not None:
+        amp = _amplifier(args)
+        if amp:
+            return tried // amp
+    return None
 
 
 # ----------------------------------------------------------------------------

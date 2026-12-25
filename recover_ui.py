@@ -453,10 +453,13 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
 
     def _consume(run_cmd):
         """Run hashcat once, stream its output, and return
-        (password, returncode, searched, measured, interrupted)."""
+        (password, returncode, searched, measured, interrupted, base_pos).
+        base_pos is hashcat's restore point - the base-keyspace position in the
+        unit --skip wants (words for -a 0), not the amplified candidate count."""
         _show_progress("  setting up on your graphics card (a few seconds)...")
         password = None
         searched = 0
+        base_pos = 0
         measured = 0.0
         detail = open(DETAIL_LOG, "a")
         detail.write(f"\n===== {stamp}  hashcat {' '.join(args)} =====\n")
@@ -482,6 +485,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                             continue
                         done = (obj.get("progress") or [0])[0]
                         searched = done
+                        base_pos = obj.get("restore_point", base_pos)
                         if done >= 5_000_000:      # ignore tiny batches: their rate is
                             hs = sum(d.get("speed", 0)             # fixed overhead, not
                                      for d in obj.get("devices", []))  # throughput
@@ -503,16 +507,16 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
             log("    stopped by you")
             if interruptible:
                 raise                   # let an unattended loop halt, not just this batch
-            return password, proc.returncode, searched, measured, True
+            return password, proc.returncode, searched, measured, True, base_pos
         finally:
             try:
                 proc.stdout.close()
             except Exception:
                 pass
             detail.close()
-        return password, proc.returncode, searched, measured, False
+        return password, proc.returncode, searched, measured, False, base_pos
 
-    password, rc, searched, measured, interrupted = _consume(cmd)
+    password, rc, searched, measured, interrupted, base_pos = _consume(cmd)
 
     if resuming and not interrupted and password is None and rc != 1 and searched == 0:
         # hashcat's restore file pins the directory it was created in and jumps
@@ -520,7 +524,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         # once finding nothing. Drop the stale restore and run from the start.
         restore_path(args).unlink(missing_ok=True)
         say(paint("  ⤸ couldn't pick up last time's progress - running this batch fresh", DIM))
-        password, rc, searched, measured, interrupted = _consume(build_cmd(hashcat, args))
+        password, rc, searched, measured, interrupted, base_pos = _consume(build_cmd(hashcat, args))
 
     if interrupted:
         return None
@@ -534,11 +538,12 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     tried = searched or (count or 0)
     if password:
         say(paint("  🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌", BOLD, GREEN))
-        if skip is None:          # remember which batch won, and roughly where, so
-            prefs = load_prefs()  # it can be re-run fast if the password gets lost
-            prefs["winner"] = {"args": args, "near": int(searched)}
+        if skip is None:          # remember which batch won, and the base-keyspace
+            prefs = load_prefs()  # position (--skip unit), so it re-runs fast if lost
+            prefs["winner"] = {"args": args, "near": int(base_pos)}
             save_prefs(prefs)
-        log(f"    CRACKED (password kept in memory only, never written) tried={tried}")
+        log(f"    CRACKED (password kept in memory only, never written) "
+            f"tried={tried} pos={int(base_pos)}")
         return password
     if rc == 1:
         say(paint("  no match - next", DIM))
@@ -1775,7 +1780,10 @@ def _edit_setup(wordlist):
             say("  Type a number from the list.")
 
 
-WINNER_SKIP_MARGIN = 500_000_000      # re-run this far before the crack point
+WINNER_SKIP_MARGIN = 50_000           # re-run this many base-keyspace steps (words
+                                      # for -a 0) before the crack point. Small: one
+                                      # status tick is well under this, and the rules
+                                      # amplify each step into many candidates.
 
 
 def _reshow_password(hashcat):

@@ -810,7 +810,6 @@ def reveal_here(pw):
     key only surfaces behind the offline re-check and the camera gate, and the
     screen is wiped after."""
     rule()
-    say("  Now point the tool at your .key file - read here, never sent anywhere.")
     key_path = _saved_key_path()
     if not key_path:
         path_hint()

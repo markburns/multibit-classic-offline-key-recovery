@@ -606,10 +606,10 @@ def confirm_offline(what):
 
 
 CAMERA_CHECKS = [
-    "No camera or phone pointed at the screen?",
-    "No screen-share, call, or screen recording running?",
-    "No TV or second display mirroring this screen?",
-    "No one able to read over your shoulder?",
+    "Camera and phones away from the screen?",
+    "Screen-share, calls, and recording all off?",
+    "TV and second-display mirroring off?",
+    "Alone, with no one able to read over your shoulder?",
 ]
 
 
@@ -620,7 +620,7 @@ def camera_warning(what):
     and the secret stays hidden."""
     rule()
     say(paint("  About to put " + what + " on screen.", BOLD, YELLOW))
-    say("  Check each of these, one at a time. Any 'no' and I won't show it.")
+    say("  Answer yes only if each is true. The first 'no' stops it - nothing shows.")
     say()
     for check in CAMERA_CHECKS:
         if not yesno("  " + check, default_yes=False):

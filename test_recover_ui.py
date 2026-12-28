@@ -348,7 +348,7 @@ class RenderTreeTests(unittest.TestCase):
         self.assertIn("...2 more queued", out)               # 4 queued, 2 shown, 2 hidden
         self.assertEqual(out.count("· "), 2)                 # only two queued leaves drawn
 
-    def test_shows_example_candidates_coloured_under_each_shape(self):
+    def test_shows_example_candidates_in_their_own_column(self):
         self._in_tmp()
         Path("frags-bases.txt").write_text("hunter\n")
         Path("frags.txt").write_text("hunter\n")
@@ -356,9 +356,10 @@ class RenderTreeTests(unittest.TestCase):
         node = ((("chunks",), ("list",)), 0)
         snap = [{"node": node, "ring": 0, "parent": None, "seconds": 2, "status": "done"}]
         out = recover_ui._render_tree(snap, "frags.txt", "words.txt", examples=2)
-        self.assertIn('"hunter', out)                        # a quoted sample from the chunk
+        self.assertIn("EXAMPLE", out)                        # the column has a header
+        self.assertIn("hunter", out)                         # a sample from the chunk
         bare = recover_ui._render_tree(snap, "frags.txt", "words.txt", examples=0)
-        self.assertNotIn('"hunter', bare)                    # examples can be turned off
+        self.assertNotIn("hunter", bare)                     # examples can be turned off
 
     def test_size_in_words_and_short_eta(self):
         self.assertEqual(recover_ui._size_words(41000), "41 thousand")

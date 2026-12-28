@@ -1489,6 +1489,7 @@ def _paint_shape(segments, radius):
 
 
 _GUTTER_W = 4 + 2 + 12 + 2 + 14 + 2 + 5 + 1    # eta, size, bar, status columns
+_EXAMPLE_W = 24                                # the example column, before the tree
 
 
 def _sample_pool(path, cap=256):
@@ -1529,21 +1530,34 @@ def _example_parts(node, frags, wordlist, rng):
     return parts
 
 
-def _example_rows(node, frags, wordlist, n):
-    """Up to n distinct example candidates for a shape, each a coloured string.
-    Seeded from the shape so a shape always shows the same examples."""
+def _example_cell(parts, width):
+    """One example candidate as a coloured string padded to `width` visible
+    columns, or ellipsised dim if it would overflow."""
+    text = "".join(t for t, _c in parts)
+    if len(text) <= width:
+        body = "".join(paint(t, c) for t, c in parts)
+        return body + " " * (width - len(text))
+    return paint(text[:width - 1] + "…", DIM)
+
+
+def _example_cells(node, frags, wordlist, n, width):
+    """Up to n distinct example candidates for a shape, each a width-padded
+    coloured cell. Seeded from the shape so the examples are stable; short by n
+    is padded with blanks so a column always has n rows to fill."""
     rng = random.Random(repr(node))
-    seen, rows = set(), []
+    seen, cells = set(), []
     for _ in range(n * 6):
         parts = _example_parts(node, frags, wordlist, rng)
         text = "".join(t for t, _c in parts)
         if text in seen:
             continue
         seen.add(text)
-        rows.append(paint('"', DIM) + "".join(paint(t, c) for t, c in parts) + paint('"', DIM))
-        if len(rows) >= n:
+        cells.append(_example_cell(parts, width))
+        if len(cells) >= n:
             break
-    return rows
+    while len(cells) < n:
+        cells.append(" " * width)
+    return cells
 
 
 def _render_tree(snapshot, frags, wordlist, current=None, next_peek=2, examples=2):
@@ -1560,7 +1574,9 @@ def _render_tree(snapshot, frags, wordlist, current=None, next_peek=2, examples=
         (roots if e["parent"] is None else children.setdefault(e["parent"], [])).append(e["node"])
     order = lambda node: by_node[node]["seconds"]
     status_of = lambda node: "running" if node == current else by_node[node]["status"]
-    lines = [paint(" ETA         SIZE  REGION          STATUS  SHAPE", BOLD)]
+    header = (f"{'ETA':>4}  {'SIZE':>12}  {'REGION':<14}  {'STATE':<5} "
+              + f"{'EXAMPLE':<{_EXAMPLE_W}} " + "SHAPE")
+    lines = [paint(header, BOLD)]
 
     def emit(node, prefix, is_last, is_root):
         e = by_node[node]
@@ -1572,7 +1588,9 @@ def _render_tree(snapshot, frags, wordlist, current=None, next_peek=2, examples=
         connector = "" if is_root else ("└─ " if is_last else "├─ ")
         gutter = (f"{_short_eta(e['seconds']):>4}  {_size_words(size):>12}  {bar}  "
                   + paint(f"{statword:<5}", RED if status == 'parked' else DIM) + " ")
-        lines.append(gutter + paint(prefix + connector, DIM)
+        cells = _example_cells(node, frags, wordlist, examples, _EXAMPLE_W) if examples else []
+        first = (cells[0] + " ") if cells else ""
+        lines.append(gutter + first + paint(prefix + connector, DIM)
                      + paint(glyph, gcolour) + " " + _paint_shape(node[0], node[1]))
         kids = sorted(children.get(node, []), key=order)
         covered = [k for k in kids if status_of(k) != "pending"]
@@ -1580,14 +1598,15 @@ def _render_tree(snapshot, frags, wordlist, current=None, next_peek=2, examples=
         shown = sorted(covered + queued[:next_peek], key=order)
         hidden = len(queued) - min(len(queued), next_peek)
         spine = prefix + ("" if is_root else ("   " if is_last else "│  "))
+        ex_pad = " " * (_EXAMPLE_W + 1) if examples else ""
         if examples:
             ex_lead = spine + ("│  " if shown or hidden else "   ")
-            for row in _example_rows(node, frags, wordlist, examples):
-                lines.append(" " * _GUTTER_W + paint(ex_lead, DIM) + row)
+            for cell in cells[1:]:
+                lines.append(" " * _GUTTER_W + cell + " " + paint(ex_lead, DIM))
         for i, ch in enumerate(shown):
             emit(ch, spine, i == len(shown) - 1 and not hidden, False)
         if hidden:
-            lines.append(" " * _GUTTER_W + paint(spine + "└─ "
+            lines.append(" " * _GUTTER_W + ex_pad + paint(spine + "└─ "
                          + f"...{hidden} more queued", DIM))
 
     roots = sorted(roots, key=order)

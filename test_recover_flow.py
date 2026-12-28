@@ -572,6 +572,56 @@ class CameraGateTests(FlowHarness):
         self.assertEqual(len(asked), 2)                  # stopped at the failing check
 
 
+class SearchPauseTests(FlowHarness):
+    class FakeFrontier:
+        def __init__(self, parked=()):
+            self._parked = list(parked)
+        def snapshot(self):
+            return []
+        def parked(self):
+            return self._parked
+        def unpark(self, key):
+            pass
+        def ran(self, node):
+            pass
+
+    def setUp(self):
+        super().setUp()
+        self.patch("_draw_coverage", lambda *a, **k: None)   # no real tree in these
+
+    def _pause(self, answers, frontier=None, **kw):
+        self.drive(answers)
+        return recover_ui._search_paused("hc", frontier or self.FakeFrontier(),
+                                         "frags.txt", "rockyou.txt", **kw)
+
+    def test_enter_keeps_searching(self):
+        self.assertEqual(self._pause([""]), ("resume", None))
+
+    def test_q_quits(self):
+        self.assertEqual(self._pause(["q"]), ("quit", None))
+
+    def test_out_of_quick_enter_also_quits(self):
+        self.assertEqual(self._pause([""], out_of_quick=True), ("quit", None))
+
+    def test_picking_a_parked_shape_runs_it(self):
+        node = ((("chunks",), ("list",)), 0)
+        fr = self.FakeFrontier(parked=[("k", node, 3600)])
+        ran = []
+        self.patch("_node_plan", lambda n, f, w: {"kind": "two", "args": ["-a", "0", "x"], "size": 1})
+        self.patch("_describe_built", lambda shape: "a shape")
+        self.patch("_run_built", lambda *a, **k: ran.append(k.get("quiet")) or "FOUNDPW")
+        self.assertEqual(self._pause(["1"], frontier=fr), ("found", "FOUNDPW"))
+        self.assertEqual(ran, [True])                    # the parked run is quiet too
+
+    def test_a_parked_shape_that_misses_resumes(self):
+        node = ((("chunks",), ("list",)), 0)
+        fr = self.FakeFrontier(parked=[("k", node, 3600)])
+        self.patch("_node_plan", lambda n, f, w: {"kind": "two", "args": ["-a", "0", "x"], "size": 1})
+        self.patch("_describe_built", lambda shape: "a shape")
+        self.patch("_run_built", lambda *a, **k: None)
+        self.assertEqual(self._pause(["1"], frontier=fr), ("resume", None))
+
+
 class WinnerReshowTests(FlowHarness):
     class _CrackPopen:
         def __init__(self, cmd, **kw):

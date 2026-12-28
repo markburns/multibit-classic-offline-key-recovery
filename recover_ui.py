@@ -393,7 +393,7 @@ def _suggested_endings(wordlist):
 # ----------------------------------------------------------------------------
 
 def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
-               interruptible=False, skip=None):
+               interruptible=False, skip=None, quiet=False, on_progress=None):
     """Run one batch of password guesses. Return the cracked password or None.
 
     hashcat is chatty, which can look alarming. So we don't show its raw
@@ -401,20 +401,25 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     into one calm progress line, and tuck the full technical output into
     hashcat-details.log in case you ever want to look.
 
+    quiet means the caller draws the screen (the unattended coverage view): this
+    prints no header, command or chatter, and sends each progress line to
+    on_progress instead of straight to the screen. The command still lands in
+    hashcat-details.log, so the detail is there when wanted.
+
     The command itself (including --potfile-disable, which stops hashcat writing
     the password anywhere) is built by recover_core.build_cmd. The password is
     read from hashcat's output and kept in memory only - never logged.
     """
+    show = (lambda *a, **k: None) if quiet else say
+    emit_progress = on_progress or _show_progress
     args = _fast_wordmask(args)      # turn a slow small-base -a 6 into a fast -a 3
     Path(RUNS_DIR).mkdir(exist_ok=True)
-    if confirm:
-        rule()
-    else:
-        say()
+    if not quiet:
+        rule() if confirm else say()
     if explain:
-        say(paint("▸ ", CYAN) + paint(explain, BOLD))
+        show(paint("▸ ", CYAN) + paint(explain, BOLD))
     if example:
-        say(paint("    e.g. " + example, BLUE))
+        show(paint("    e.g. " + example, BLUE))
     seen = _args_seen(args)
 
     if not confirm and skip is None:
@@ -424,11 +429,11 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                     else _batch_crack_position(args))   # from prefs, or the runlog's tried=
             if near is not None:
                 skip = max(0, int(near) - WINNER_SKIP_MARGIN)
-            say(paint("  ↻ this batch already found your password - re-running to show it", CYAN))
+            show(paint("  ↻ this batch already found your password - re-running to show it", CYAN))
             if skip is None:
-                say(paint("    (searching it again from the start; this can take a while)", DIM))
+                show(paint("    (searching it again from the start; this can take a while)", DIM))
         elif _batch_completed(args):
-            say(paint("  ↻ already searched this batch - skipping", DIM))
+            show(paint("  ↻ already searched this batch - skipping", DIM))
             return None
     elif confirm and seen:
         say(paint("  ↻ already tried this exact batch (see runlog.txt)", YELLOW))
@@ -443,9 +448,9 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         resuming = restore_path(args).exists()
         cmd = build_cmd(hashcat, args) + resume_flags(args)
     if resuming:
-        say(paint("  ⤸ picking up where this batch left off last time", CYAN))
+        show(paint("  ⤸ picking up where this batch left off last time", CYAN))
     shown = " ".join([os.path.basename(cmd[0]), *cmd[1:]])
-    say(paint("    $ " + shown, DIM))
+    show(paint("    $ " + shown, DIM))
     if confirm and not yesno("  Run it?", default_yes=not seen):
         say(paint("  skipped", DIM))
         return None
@@ -457,7 +462,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         (password, returncode, searched, measured, interrupted, base_pos).
         base_pos is hashcat's restore point - the base-keyspace position in the
         unit --skip wants (words for -a 0), not the amplified candidate count."""
-        _show_progress("  setting up on your graphics card (a few seconds)...")
+        emit_progress("  setting up on your graphics card (a few seconds)...")
         password = None
         searched = 0
         base_pos = 0
@@ -492,7 +497,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                                      for d in obj.get("devices", []))  # throughput
                             record_speed(hs)
                             measured = max(measured, hs)
-                        _show_progress(_progress_line(obj, count, offset))
+                        emit_progress(_progress_line(obj, count, offset))
                         continue
                     detail.write(piece + "\n")
             proc.wait()
@@ -504,7 +509,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                 proc.kill()
             if sys.stdout.isatty():
                 print()
-            say("  Stopped. Run this batch again and it picks up from here, not the start.")
+            show("  Stopped. Run this batch again and it picks up from here, not the start.")
             log("    stopped by you")
             if interruptible:
                 raise                   # let an unattended loop halt, not just this batch
@@ -524,13 +529,13 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         # back there on resume; if the word list has since moved, it exits at
         # once finding nothing. Drop the stale restore and run from the start.
         restore_path(args).unlink(missing_ok=True)
-        say(paint("  ⤸ couldn't pick up last time's progress - running this batch fresh", DIM))
+        show(paint("  ⤸ couldn't pick up last time's progress - running this batch fresh", DIM))
         password, rc, searched, measured, interrupted, base_pos = _consume(build_cmd(hashcat, args))
 
     if interrupted:
         return None
 
-    if sys.stdout.isatty():
+    if sys.stdout.isatty() and not quiet:
         print()          # finish the in-place progress line
 
     if measured:         # learn this machine's real rate for the batch's class
@@ -538,7 +543,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
 
     tried = (offset + searched) or (count or 0)
     if password:
-        say(paint("  🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌", BOLD, GREEN))
+        show(paint("  🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌", BOLD, GREEN))
         if skip is None:          # remember which batch won, and the base-keyspace
             prefs = load_prefs()  # position (--skip unit), so it re-runs fast if lost
             prefs["winner"] = {"args": args, "near": int(base_pos)}
@@ -547,10 +552,10 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
             f"tried={tried} pos={int(base_pos)}")
         return password
     if rc == 1:
-        say(paint("  no match - next", DIM))
+        show(paint("  no match - next", DIM))
         log(f"    no match tried={tried}")
     else:
-        say(paint(f"  hashcat stopped (code {rc}). See {DETAIL_LOG}.", YELLOW))
+        show(paint(f"  hashcat stopped (code {rc}). See {DETAIL_LOG}.", YELLOW))
         log(f"    stopped, code {rc}")
         restore_path(args).unlink(missing_ok=True)
     return None
@@ -873,22 +878,23 @@ def closing_note():
 # step 4: the shape-builder and the blind ladder
 # ----------------------------------------------------------------------------
 
-def _run_plan(hashcat, plan, frags_for_bake, interruptible=False):
+def _run_plan(hashcat, plan, frags_for_bake, interruptible=False, quiet=False, on_progress=None):
     """Run one compiled plan (plain args, or a bake-into-wordlist job)."""
     if "args" in plan:
         return run_attack(hashcat, plan["args"], f"Shape: {plan['desc']}.",
-                          plan["count"], confirm=False, interruptible=interruptible)
+                          plan["count"], confirm=False, interruptible=interruptible,
+                          quiet=quiet, on_progress=on_progress)
 
     if "combo" in plan:        # two remembered words: prepend one to the other
         wf = plan["combo"]
         if count_lines(wf) > 100_000:
-            say("  That's two words drawn from a very large list - too many pairs")
-            say("  to run quickly. Narrow it to specific chunks you remember.")
+            (on_progress or say)("  That's two words from a very large list - too many")
             return None
         write_prepend_rules(wf)
         args = ["-a", "0", wf, "-r", FRAG_RULE_FILE]
         return run_attack(hashcat, args, f"Shape: {plan['desc']}.",
-                          plan["count"], confirm=False, interruptible=interruptible)
+                          plan["count"], confirm=False, interruptible=interruptible,
+                          quiet=quiet, on_progress=on_progress)
 
     bake = plan["bake"]
     base_words = Path(frags_for_bake).read_text().splitlines()
@@ -901,7 +907,8 @@ def _run_plan(hashcat, plan, frags_for_bake, interruptible=False):
     else:
         args = plan["charset"] + ["-a", "7", plan["othermask"], str(out)]
     return run_attack(hashcat, args, f"Shape: {plan['desc']}.",
-                      plan["count"], confirm=False, interruptible=interruptible)
+                      plan["count"], confirm=False, interruptible=interruptible,
+                      quiet=quiet, on_progress=on_progress)
 
 
 # ----------------------------------------------------------------------------
@@ -1389,13 +1396,15 @@ def build_attempt(hashcat, frags, wordlist):
         return None
 
 
-def _run_built(hashcat, built, label, interruptible=False):
+def _run_built(hashcat, built, label, interruptible=False, quiet=False, on_progress=None):
     """Run a compiled plan of any kind and return the cracked password or None."""
     if built["kind"] == "two":
         return run_attack(hashcat, built["args"], label, built["size"],
-                          confirm=False, interruptible=interruptible)
+                          confirm=False, interruptible=interruptible,
+                          quiet=quiet, on_progress=on_progress)
     for plan in built["plans"]:
-        pw = _run_plan(hashcat, plan, built["source"], interruptible=interruptible)
+        pw = _run_plan(hashcat, plan, built["source"], interruptible=interruptible,
+                       quiet=quiet, on_progress=on_progress)
         if pw:
             return pw
     return None
@@ -1672,6 +1681,73 @@ def _calibrate(hashcat, frags, wordlist, rates):
     return rates
 
 
+def _draw_coverage(snapshot, frags, wordlist, current=None):
+    """Clear the screen and redraw the search as the coverage tree, with counts
+    above it and the running shape marked. The live progress for that shape
+    prints on the line just below, updated in place (see _show_progress)."""
+    clear_screen()
+    tally = {"done": 0, "pending": 0, "parked": 0}
+    for e in snapshot:
+        tally[e["status"]] += 1
+    say(paint("  Searching on its own.", BOLD) + paint("   Ctrl-C to pause.", DIM))
+    say(paint(f"  {tally['done']} done · {tally['pending']} queued · "
+              f"{tally['parked']} parked", DIM))
+    say()
+    say(_render_tree(snapshot, frags, wordlist, current=current))
+    say()
+
+
+def _search_paused(hashcat, frontier, frags, wordlist, current=None, out_of_quick=False):
+    """Paused by Ctrl-C, or out of quick shapes. Show the coverage and let them
+    keep searching, start a parked long-shot, or quit. Details for every attempt
+    live in the logs. Returns (action, password): action is 'resume', 'quit' or
+    'found'."""
+    while True:
+        _draw_coverage(frontier.snapshot(), frags, wordlist, current=current)
+        current = None
+        parked = frontier.parked()
+        say(paint("  Every quick shape has been tried." if out_of_quick else "  Paused.", BOLD))
+        say(paint(f"  The exact command for every attempt is in runlog.txt and "
+                  f"{DETAIL_LOG}.", DIM))
+        say()
+        if parked:
+            say(paint("  Parked long-shots (slow) you can start:", BOLD))
+            for i, (_k, node, secs) in enumerate(parked, 1):
+                say(f"    {paint(f'{i:>2}', BOLD, CYAN)}  ~{human_duration(secs):<14} "
+                    + _paint_shape(node[0], node[1]))
+            say()
+        if not out_of_quick:
+            say("    Enter   keep searching the quick shapes")
+        if parked:
+            say("    number  start that parked long-shot (can run a long time)")
+        say("    q       stop and go back to the menu")
+        raw = ask("  > ").strip().lower()
+        if raw == "q" or (raw == "" and out_of_quick):
+            return ("quit", None)
+        if raw == "":
+            return ("resume", None)
+        if raw.isdigit() and parked and 1 <= int(raw) <= len(parked):
+            key, node, _secs = parked[int(raw) - 1]
+            frontier.unpark(key)
+            try:
+                built = _node_plan(node, frags, wordlist)
+            except ValueError:
+                frontier.ran(node)
+                continue
+            _draw_coverage(frontier.snapshot(), frags, wordlist, current=node)
+            try:
+                pw = _run_built(hashcat, built, _describe_built(list(node[0])),
+                                interruptible=True, quiet=True, on_progress=_show_progress)
+            except KeyboardInterrupt:
+                current = node
+                continue
+            frontier.ran(node)
+            if pw:
+                return ("found", pw)
+            return ("resume", None)
+        # unrecognised: redraw and ask again
+
+
 def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
                max_shapes=200, budget_seconds=None):
     """Search outward from the known shapes on its own: run the closest, cheapest
@@ -1686,12 +1762,6 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
                   "search on my own.", YELLOW))
         return None
     banner("Searching on its own")
-    say("  I'll try shapes close to what you know, cheapest first, and work")
-    say("  outward. Anything that would take longer than " +
-        paint(human_duration(ceiling), BOLD) + " is parked, not run.")
-    say(paint("  Ctrl-C skips a slow shape and moves on; it then asks if you want "
-              "to quit.", DIM))
-    say()
     rates = dict(load_prefs().get("rates", {}))
     rates = _calibrate(hashcat, frags, wordlist, rates)
     frontier = Frontier(seeds, shape_neighbours,
@@ -1699,50 +1769,41 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
                         ceiling=ceiling)
     started = datetime.datetime.now()
     ran = 0
-    stopped_at = None
     while ran < max_shapes:
         if budget_seconds and (datetime.datetime.now() - started).total_seconds() > budget_seconds:
-            rule()
-            say("  Reached the time budget. Run me again to carry on.")
-            break
+            _draw_coverage(frontier.snapshot(), frags, wordlist)
+            say(paint("  Reached the time budget. Run me again to carry on.", BOLD))
+            return None
         node = frontier.next()
         if node is None:
-            if _offer_unpark(frontier):
+            action, pw = _search_paused(hashcat, frontier, frags, wordlist, out_of_quick=True)
+            if action == "found":
+                return pw
+            if action == "resume":
                 continue
-            rule()
-            say(paint("  That's every shape within the time limit, and nothing "
-                      "left is quick.", BOLD))
-            break
+            return None
         try:
             built = _node_plan(node, frags, wordlist)
         except ValueError:
             frontier.ran(node)                  # unrunnable shape: step past it
             continue
-        snap = frontier.snapshot()
-        tally = {"done": 0, "pending": 0, "parked": 0}
-        for e in snap:
-            tally[e["status"]] += 1
-        say(paint(f"  [{tally['done']} done · {tally['pending']} queued · "
-                  f"{tally['parked']} parked]", DIM))
+        _draw_coverage(frontier.snapshot(), frags, wordlist, current=node)
         try:
             pw = _run_built(hashcat, built, _describe_built(list(node[0])),
-                            interruptible=True)
+                            interruptible=True, quiet=True, on_progress=_show_progress)
         except KeyboardInterrupt:
-            say()
-            if ask(paint("  Stopped this shape. Enter to keep searching the next "
-                         "one, or 'q' to quit: ", BOLD)).strip().lower() == "q":
-                stopped_at = node
-                break
-            frontier.ran(node)         # skip this shape for now; a later run retries it
+            action, pw = _search_paused(hashcat, frontier, frags, wordlist, current=node)
+            if action == "found":
+                return pw
+            if action == "quit":
+                return None
+            frontier.ran(node)         # resume: step past the shape we interrupted
             continue
         ran += 1
         if pw:
             return pw
         rates.update(load_prefs().get("rates", {}))   # fold in what the run just measured
         frontier.ran(node)
-    say()
-    say(paint("  Coverage so far:", BOLD))
-    say(_render_tree(frontier.snapshot(), frags, wordlist, current=stopped_at))
     return None
 
 

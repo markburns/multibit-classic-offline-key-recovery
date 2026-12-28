@@ -392,32 +392,6 @@ class CalibrationTests(unittest.TestCase):
         self.assertNotIn("wordlist", probes)
 
 
-class OfferUnparkTests(unittest.TestCase):
-    def _parked_frontier(self):
-        node = ((("chunks",),), 0)
-        f = recover_core.Frontier([node], lambda n: [], lambda n: 100.0, ceiling=10)
-        self.assertIsNone(f.next())                  # the only shape is over the ceiling
-        self.assertTrue(f.parked())
-        return f, node
-
-    def _answer(self, text):
-        old = sys.stdin
-        sys.stdin = io.StringIO(text)
-        self.addCleanup(setattr, sys, "stdin", old)
-
-    def test_a_chosen_longshot_is_promoted_to_run(self):
-        f, node = self._parked_frontier()
-        self._answer("1\n")
-        self.assertTrue(recover_ui._offer_unpark(f))
-        self.assertEqual(f.next(), node)             # now runnable
-
-    def test_pressing_enter_leaves_everything_parked(self):
-        f, node = self._parked_frontier()
-        self._answer("\n")
-        self.assertFalse(recover_ui._offer_unpark(f))
-        self.assertIsNone(f.next())                  # still parked
-
-
 class CompileAffixTests(unittest.TestCase):
     """A chunk wrapping a single dictionary word - from the big list OR the
     short common list - is runnable; two separate words with parts between them

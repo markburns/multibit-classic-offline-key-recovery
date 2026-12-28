@@ -1605,32 +1605,6 @@ def _seed_shapes(frags, wordlist):
     return seeds
 
 
-def _offer_unpark(frontier):
-    """When the search runs out of quick shapes, show the parked long-shots and
-    let someone promote one to run despite its time (the 'I'll leave it running
-    for a month' case). Returns True if one was unparked, so the loop goes on."""
-    parked = frontier.parked()
-    if not parked:
-        return False
-    rule()
-    say(paint("  Everything quick has been tried. These long-shots are parked:", BOLD))
-    say()
-    for i, (_key, node, seconds) in enumerate(parked, 1):
-        say(f"  {paint(f'{i:>2}', BOLD, CYAN)}  ~{human_duration(seconds):<16} "
-            + _paint_shape(node[0], node[1]))
-    say()
-    say(paint("  Unparking one runs it despite the time - it could take days or "
-              "weeks.", DIM))
-    raw = ask("  number to run anyway, or Enter to stop: ").strip()
-    if not raw.isdigit() or not (1 <= int(raw) <= len(parked)):
-        return False
-    key, node, seconds = parked[int(raw) - 1]
-    say(paint(f"  Unparked. This runs for about {human_duration(seconds)} unless "
-              "it hits or you stop it (Ctrl-C).", YELLOW))
-    frontier.unpark(key)
-    return True
-
-
 def _seed_probe_args(frags, wordlist):
     """One representative batch per attack class to measure this machine's real
     rate before any long run: the rules/combinator batches the seeds actually

@@ -462,12 +462,29 @@ class SignWalkthroughTests(FlowHarness):
         self.assertIn("phone or another computer", screen)
         self.assertIn("confirmations", screen)
 
-    def test_broadcasting_here_warns_about_wifi_and_needs_a_yes(self):
+    def test_it_asks_you_to_send_then_wait_for_confirmations(self):
+        self.drive([""])
+        prompts = []
+        self.patch("pause", lambda prompt="": prompts.append(prompt))
+        recover_ui.broadcast_step()
+        self.assertTrue(any("Sent" in p for p in prompts))   # confirms the send happened
+        screen = self.screen().lower()
+        self.assertIn("block explorer", screen)
+        self.assertIn("six confirmations", screen)
+
+    def test_another_device_says_keep_this_one_offline_until_confirmed(self):
+        self.drive([""])
+        recover_ui.broadcast_step()
+        screen = self.screen().lower()
+        self.assertIn("offline until then", screen)
+        self.assertIn("wifi back on", screen)
+
+    def test_broadcasting_here_warns_about_wifi_and_does_not_tell_you_to_stay_offline(self):
         self.drive(["y", "y"])                        # this machine, then understand+proceed
         recover_ui.broadcast_step()
         screen = self.screen().lower()
-        self.assertIn("wifi back on", screen)
-        self.assertIn("reconnect", screen)
+        self.assertIn("wifi back on", screen)         # the up-front warning
+        self.assertNotIn("offline until then", screen)  # already online, so no hold-off line
 
     def test_broadcasting_here_can_be_talked_out_of(self):
         self.drive(["y", "n"])                        # this machine, then no

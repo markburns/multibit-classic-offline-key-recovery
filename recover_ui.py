@@ -688,19 +688,24 @@ def broadcast_step():
     them say they understand that before they reconnect."""
     rule()
     say(paint("  BROADCAST - the signed transaction holds no key, so this part is safe.", BOLD))
-    if yesno("  Broadcast from THIS machine, rather than your phone or another computer?",
-             default_yes=False):
+    here = yesno("  Broadcast from THIS machine, rather than your phone or another computer?",
+                 default_yes=False)
+    if here:
         rule()
         say(paint("  Careful: this machine had your key and password on it.", YELLOW))
         say("  To broadcast here you turn its wifi back on - the one risky moment.")
-        if yesno("  Understand that, and still broadcast from here?", default_yes=False):
-            say("  OK. Reconnect, broadcast, then move anything valuable off this machine.")
-        else:
+        if not yesno("  Understand that, and still broadcast from here?", default_yes=False):
+            here = False
             say("  Safer. Keep this machine offline; use your phone or another computer.")
     else:
-        say("  Good. Send it from your phone or another computer; keep this one offline.")
+        say("  Good. Send it from your phone or another computer.")
     rule()
-    say(paint("  Done at about six confirmations - then the coins are settled.", BOLD))
+    pause("  Broadcast it when you're ready. Sent? Press Enter. ")
+    say("  Now watch it confirm: look up your receive address on a block explorer,")
+    say("  from another device. Wait for about six confirmations - that's settled.")
+    if not here:
+        say("  Keep THIS machine offline until then; only once confirmed is it safe")
+        say("  to turn its wifi back on.")
 
 
 def reveal_standalone():
@@ -857,8 +862,8 @@ def handoff_to_tails(pw):
 
 def closing_note():
     rule()
-    say(paint("  That's the sweep done - the coins are on their way. 🎉", BOLD, GREEN))
-    say("  After it confirms, retire the old wallet. Genuinely glad this worked out.")
+    say(paint("  Once it's confirmed, retire the old wallet. 🎉", BOLD, GREEN))
+    say("  Genuinely glad this worked out.")
     if THANKS_CONTACT:
         say()
         say("  This tool is free, and that won't change. If it helped and you'd like")

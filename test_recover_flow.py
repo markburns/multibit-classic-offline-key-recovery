@@ -455,12 +455,25 @@ class SignWalkthroughTests(FlowHarness):
         # address asked 3 times (two no's + a yes), then the fee once
         self.assertEqual(asked.count(asked[0]), 3)
 
-    def test_broadcast_step_points_at_another_device_and_confirmations(self):
-        self.drive([])
+    def test_broadcast_defaults_to_another_device(self):
+        self.drive([""])                              # blank -> not this machine
         recover_ui.broadcast_step()
         screen = self.screen().lower()
-        self.assertIn("different device", screen)
+        self.assertIn("phone or another computer", screen)
         self.assertIn("confirmations", screen)
+
+    def test_broadcasting_here_warns_about_wifi_and_needs_a_yes(self):
+        self.drive(["y", "y"])                        # this machine, then understand+proceed
+        recover_ui.broadcast_step()
+        screen = self.screen().lower()
+        self.assertIn("wifi back on", screen)
+        self.assertIn("reconnect", screen)
+
+    def test_broadcasting_here_can_be_talked_out_of(self):
+        self.drive(["y", "n"])                        # this machine, then no
+        recover_ui.broadcast_step()
+        screen = self.screen().lower()
+        self.assertIn("keep this machine offline", screen)
 
 
 class WinRevealTests(FlowHarness):

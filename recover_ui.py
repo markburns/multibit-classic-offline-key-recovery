@@ -682,22 +682,25 @@ def sign_walkthrough():
 
 
 def broadcast_step():
-    """The last step. The signed transaction carries no key, so where it's sent
-    from doesn't risk the coins - but turning this machine back online does, if
-    malware ever reached it. So point them at a different device, and say why."""
+    """The last step, paced. The signed transaction carries no key, so sending it
+    is safe - but broadcasting from THIS machine means putting it, with the key
+    and password having been on it, back online. If they pick this machine, make
+    them say they understand that before they reconnect."""
     rule()
-    say(paint("  BROADCAST - the signed transaction holds no key.", BOLD))
-    say("  Send it from a DIFFERENT device - your phone, your everyday computer.")
-    say("  The risky moment was never the signing; it's putting THIS machine back")
-    say("  online after your key and password have been on it. Leave it offline.")
-    say("  Your wallet (or any block explorer's broadcast box) does the sending.")
-    say()
-    say("  Broadcasting here instead is the less-safe path. If you actively choose")
-    say("  it anyway - low risk, but a real one - do it knowing why it's second best.")
-    say()
-    say(paint("  \"Broadcast\" isn't the finish line - about six confirmations is.", BOLD))
-    say("  After that the coins are settled in your new wallet and the old key is")
-    say("  just paper.")
+    say(paint("  BROADCAST - the signed transaction holds no key, so this part is safe.", BOLD))
+    if yesno("  Broadcast from THIS machine, rather than your phone or another computer?",
+             default_yes=False):
+        rule()
+        say(paint("  Careful: this machine had your key and password on it.", YELLOW))
+        say("  To broadcast here you turn its wifi back on - the one risky moment.")
+        if yesno("  Understand that, and still broadcast from here?", default_yes=False):
+            say("  OK. Reconnect, broadcast, then move anything valuable off this machine.")
+        else:
+            say("  Safer. Keep this machine offline; use your phone or another computer.")
+    else:
+        say("  Good. Send it from your phone or another computer; keep this one offline.")
+    rule()
+    say(paint("  Done at about six confirmations - then the coins are settled.", BOLD))
 
 
 def reveal_standalone():
@@ -856,10 +859,7 @@ def handoff_to_tails(pw):
 def closing_note():
     rule()
     say(paint("  That's the sweep done - the coins are on their way. 🎉", BOLD, GREEN))
-    say("  Once the transaction confirms, retire the old wallet and this password.")
-    say()
-    say("  We're genuinely glad this worked out. If it's a life-changing amount,")
-    say("  we couldn't be happier that it's back with you.")
+    say("  After it confirms, retire the old wallet. Genuinely glad this worked out.")
     if THANKS_CONTACT:
         say()
         say("  This tool is free, and that won't change. If it helped and you'd like")

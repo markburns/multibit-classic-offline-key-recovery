@@ -581,10 +581,14 @@ SWEEP_HERE = "here"      # unlock the key and sign on this machine
 SWEEP_TAILS = "tails"    # carry the password to a clean machine and reveal there
 
 
-def _print_password(pw):
+def _print_password(pw, on_paper=False):
     say()
-    say("  Your password - write it on paper, exactly, character for character.")
-    say(paint("  ON SCREEN ONLY, not saved. It's useless without your .key file:", RED))
+    if on_paper:
+        say("  Your password - write it on paper, exactly, character for character.")
+        say(paint("  ON SCREEN ONLY, not saved. It's useless without your .key file:", RED))
+    else:
+        say("  Your password - the one the search found.")
+        say(paint("  ON SCREEN ONLY, not saved.", RED))
     say()
     say("    " + paint(pw, BOLD, GREEN))
 
@@ -638,10 +642,14 @@ def _hide_after():
     clear_screen()
 
 
-def _show_key_and_guide(wif):
+def _show_key_and_guide(wif, pw=None):
     """Show the WIF once, walk the sweep one step at a time, wipe it, then the
     broadcast step. Sweep, sign and broadcast are the person's to run; we only
-    produce the key and talk them through it."""
+    produce the key and talk them through it. When pw is given (path A, where the
+    search found it and they've never seen it), show the password too, behind the
+    same gate - the menu promises it and it's theirs to see."""
+    if pw:
+        _print_password(pw)
     _print_wif(wif)
     sign_walkthrough()
     _hide_after()
@@ -827,14 +835,14 @@ def reveal_here(pw):
         say("  Couldn't find a .key file there. Re-run and give the path - nothing's lost.")
         return
     confirm_offline("Opening your wallet file")
-    if not camera_warning("your PRIVATE KEY (it controls the coins)"):
+    if not camera_warning("your PASSWORD and PRIVATE KEY (they control the coins)"):
         say("  Okay - not showing it. Come back from the menu when the screen's private.")
         return
     wif = decrypt_to_wif(key_path, pw)
     if not wif:
         say("  Couldn't unlock the key (wrong .key file, or openssl missing).")
         return
-    _show_key_and_guide(wif)
+    _show_key_and_guide(wif, pw)
 
 
 def handoff_to_tails(pw):
@@ -849,7 +857,7 @@ def handoff_to_tails(pw):
     if not camera_warning("your PASSWORD (to write on paper)"):
         say("  Okay - not showing it. Come back from the menu when the screen's private.")
         return
-    _print_password(pw)
+    _print_password(pw, on_paper=True)
     pause("  Written it down, exactly, character for character? Press Enter to wipe it. ")
     clear_screen()
     rule()

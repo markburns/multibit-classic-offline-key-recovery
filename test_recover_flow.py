@@ -483,7 +483,7 @@ class SignWalkthroughTests(FlowHarness):
 
 
 class WinRevealTests(FlowHarness):
-    def test_the_password_never_prints_and_only_the_wif_shows(self):
+    def test_both_the_password_and_the_wif_show_behind_the_gate(self):
         Path("w.key").write_text("x")
         self.patch("_saved_key_path", lambda: "w.key")
         self.patch("decrypt_to_wif", lambda k, pw: "Kyfakewifvalue extradata")
@@ -492,8 +492,8 @@ class WinRevealTests(FlowHarness):
         self.drive([])
         recover_ui.win("SECRETPW123")
         screen = self.screen()
-        self.assertNotIn("SECRETPW123", screen)         # password is used, never shown
-        self.assertIn("Kyfakewifvalue", screen)         # only the WIF surfaces
+        self.assertIn("SECRETPW123", screen)            # the password they hunted for
+        self.assertIn("Kyfakewifvalue", screen)         # and the WIF to sweep with
 
     def test_declining_the_camera_gate_shows_nothing(self):
         Path("w.key").write_text("x")

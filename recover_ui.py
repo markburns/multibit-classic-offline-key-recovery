@@ -796,15 +796,9 @@ def win(pw):
     has to travel. Default to doing it here if no choice was stored."""
     banner("FOUND IT")
     say(paint("  The password is found. 🎉", BOLD, GREEN))
-    say("  It's on this computer only - held in memory, not saved, not sent anywhere.")
+    say("  It stays on this computer - in memory, not saved, not sent anywhere.")
     if load_prefs().get("sweep_where", SWEEP_HERE) == SWEEP_TAILS:
         return handoff_to_tails(pw)
-    say()
-    say("  Next, on this same machine, the tool opens your wallet file with it and")
-    say("  shows you the private key, which is what your wallet sweeps. The password")
-    say("  stays off the screen by default - not kept from you, just hidden so a")
-    say("  camera or screen-share can't catch it. It's your file and your coins; the")
-    say("  tool only runs locally and talks you through the rest.")
     reveal_here(pw)
 
 
@@ -813,15 +807,13 @@ def reveal_here(pw):
     key only surfaces behind the offline re-check and the camera gate, and the
     screen is wiped after."""
     rule()
-    say("  Point the tool at your .key file - the wallet file you already have.")
-    say("  It's read right here on this computer, never uploaded or sent anywhere.")
+    say("  Now point the tool at your .key file - read here, never sent anywhere.")
     key_path = _saved_key_path()
     if not key_path:
         path_hint()
         key_path = resolve_input(clean_path(ask("  Path to your .key file: ")))
     if not key_path or not Path(key_path).exists():
-        say("  Couldn't find a .key file there. Re-run and give the path when you're")
-        say("  ready to sweep - nothing's lost.")
+        say("  Couldn't find a .key file there. Re-run and give the path - nothing's lost.")
         return
     confirm_offline("Opening your wallet file")
     if not camera_warning("your PRIVATE KEY (it controls the coins)"):
@@ -840,9 +832,8 @@ def handoff_to_tails(pw):
     .key. Show it behind the camera gate, let them write it, wipe it, then lay
     out how to continue on Tails."""
     rule()
-    say("  You chose to unlock and sign on a clean machine. The password has to")
-    say("  travel there - on paper, nowhere else. On its own it's useless; it")
-    say("  only works together with your .key file.")
+    say("  You'll sign on a clean machine, so the password travels there - on paper.")
+    say("  On its own it's useless; it needs your .key file too.")
     confirm_offline("Showing your password")
     if not camera_warning("your PASSWORD (to write on paper)"):
         say("  Okay - not showing it. Come back from the menu when the screen's private.")

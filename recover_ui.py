@@ -700,12 +700,11 @@ def broadcast_step():
     else:
         say("  Good. Send it from your phone or another computer.")
     rule()
-    pause("  Broadcast it when you're ready. Sent? Press Enter. ")
-    say("  Now watch it confirm: look up your receive address on a block explorer,")
-    say("  from another device. Wait for about six confirmations - that's settled.")
+    pause("  Broadcast it now. Sent? Press Enter. ")
+    pause("  Find it by your receive address on a block explorer. Showing up? Press Enter. ")
+    pause("  Wait for about six confirmations. There yet? Press Enter. ")
     if not here:
-        say("  Keep THIS machine offline until then; only once confirmed is it safe")
-        say("  to turn its wifi back on.")
+        pause("  Safe to turn wifi back on here now. Done? Press Enter. ")
 
 
 def reveal_standalone():
@@ -862,8 +861,7 @@ def handoff_to_tails(pw):
 
 def closing_note():
     rule()
-    say(paint("  Once it's confirmed, retire the old wallet. 🎉", BOLD, GREEN))
-    say("  Genuinely glad this worked out.")
+    say(paint("  Retire the old wallet. Genuinely glad this worked out. 🎉", BOLD, GREEN))
     if THANKS_CONTACT:
         say()
         say("  This tool is free, and that won't change. If it helped and you'd like")

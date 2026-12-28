@@ -455,42 +455,31 @@ class SignWalkthroughTests(FlowHarness):
         # address asked 3 times (two no's + a yes), then the fee once
         self.assertEqual(asked.count(asked[0]), 3)
 
-    def test_broadcast_defaults_to_another_device(self):
-        self.drive([""])                              # blank -> not this machine
+    def _broadcast(self, answers):
+        self.drive(answers)
+        self.patch("pause", lambda prompt="": self.said.append(prompt))  # capture the step prompts
         recover_ui.broadcast_step()
-        screen = self.screen().lower()
-        self.assertIn("phone or another computer", screen)
-        self.assertIn("confirmations", screen)
+        return self.screen().lower()
 
-    def test_it_asks_you_to_send_then_wait_for_confirmations(self):
-        self.drive([""])
-        prompts = []
-        self.patch("pause", lambda prompt="": prompts.append(prompt))
-        recover_ui.broadcast_step()
-        self.assertTrue(any("Sent" in p for p in prompts))   # confirms the send happened
-        screen = self.screen().lower()
-        self.assertIn("block explorer", screen)
-        self.assertIn("six confirmations", screen)
+    def test_broadcast_default_sends_elsewhere_then_walks_send_and_wait(self):
+        s = self._broadcast([""])                     # blank -> not this machine
+        self.assertIn("phone or another computer", s)
+        self.assertIn("sent?", s)                     # each step is its own confirmation
+        self.assertIn("block explorer", s)
+        self.assertIn("confirmations", s)
 
-    def test_another_device_says_keep_this_one_offline_until_confirmed(self):
-        self.drive([""])
-        recover_ui.broadcast_step()
-        screen = self.screen().lower()
-        self.assertIn("offline until then", screen)
-        self.assertIn("wifi back on", screen)
+    def test_another_device_holds_off_reconnecting_until_confirmed(self):
+        s = self._broadcast([""])
+        self.assertIn("safe to turn wifi back on here", s)
 
-    def test_broadcasting_here_warns_about_wifi_and_does_not_tell_you_to_stay_offline(self):
-        self.drive(["y", "y"])                        # this machine, then understand+proceed
-        recover_ui.broadcast_step()
-        screen = self.screen().lower()
-        self.assertIn("wifi back on", screen)         # the up-front warning
-        self.assertNotIn("offline until then", screen)  # already online, so no hold-off line
+    def test_broadcasting_here_warns_and_skips_the_holdoff(self):
+        s = self._broadcast(["y", "y"])               # this machine, understand + proceed
+        self.assertIn("one risky moment", s)          # the up-front warning
+        self.assertNotIn("safe to turn wifi back on here", s)  # already online
 
     def test_broadcasting_here_can_be_talked_out_of(self):
-        self.drive(["y", "n"])                        # this machine, then no
-        recover_ui.broadcast_step()
-        screen = self.screen().lower()
-        self.assertIn("keep this machine offline", screen)
+        s = self._broadcast(["y", "n"])               # this machine, then no
+        self.assertIn("keep this machine offline", s)
 
 
 class WinRevealTests(FlowHarness):

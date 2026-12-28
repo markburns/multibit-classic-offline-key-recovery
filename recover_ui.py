@@ -14,6 +14,7 @@ import datetime
 import json
 import os
 import random
+import re
 import string
 import subprocess
 import sys
@@ -1448,22 +1449,6 @@ def _short_eta(seconds):
     return f"{s // 2_592_000}mo"
 
 
-def _eta_band(seconds):
-    if seconds < 60:
-        return GREEN
-    if seconds < 3600:
-        return YELLOW
-    return RED
-
-
-def _log_bar(size, filled, band, width=14):
-    """A bar whose length is the order of magnitude of `size` (one cell per
-    decade), filled if the shape has run. Hue is the time band."""
-    cells = width if size == float("inf") else max(1, min(width, len(str(int(size)))))
-    done = cells if filled else 0
-    return paint("█" * done, band) + paint("░" * (cells - done), DIM) + " " * (width - cells)
-
-
 def _paint_shape(segments, radius):
     """A shape coloured by part type: chunk cyan, word gold, symbols magenta,
     digits blue, literals quoted. Structure (+, brackets) stays grey."""
@@ -1488,8 +1473,15 @@ def _paint_shape(segments, radius):
     return line
 
 
-_GUTTER_W = 4 + 2 + 12 + 2 + 14 + 2 + 5 + 1    # eta, size, bar, status columns
-_EXAMPLE_W = 24                                # the example column, before the tree
+_NUM_HEAD = "Number of passwords"
+_NUM_W = len(_NUM_HEAD)                         # the size column, headed by its own label
+_GUTTER_W = 4 + 2 + _NUM_W + 2                  # eta + number columns
+_PATTERN_W = 46                                 # pad the tree so EXAMPLES lines up after it
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _vlen(s):
+    return len(_ANSI.sub("", s))
 
 
 def _sample_pool(path, cap=256):
@@ -1530,43 +1522,30 @@ def _example_parts(node, frags, wordlist, rng):
     return parts
 
 
-def _example_cell(parts, width):
-    """One example candidate as a coloured string padded to `width` visible
-    columns, or ellipsised dim if it would overflow."""
-    text = "".join(t for t, _c in parts)
-    if len(text) <= width:
-        body = "".join(paint(t, c) for t, c in parts)
-        return body + " " * (width - len(text))
-    return paint(text[:width - 1] + "…", DIM)
-
-
-def _example_cells(node, frags, wordlist, n, width):
-    """Up to n distinct example candidates for a shape, each a width-padded
-    coloured cell. Seeded from the shape so the examples are stable; short by n
-    is padded with blanks so a column always has n rows to fill."""
+def _examples(node, frags, wordlist, n):
+    """Up to n distinct coloured example candidates for a shape, stable per
+    shape (seeded from it), so you can see what it actually throws at the hash."""
     rng = random.Random(repr(node))
-    seen, cells = set(), []
+    seen, out = set(), []
     for _ in range(n * 6):
         parts = _example_parts(node, frags, wordlist, rng)
         text = "".join(t for t, _c in parts)
         if text in seen:
             continue
         seen.add(text)
-        cells.append(_example_cell(parts, width))
-        if len(cells) >= n:
+        out.append("".join(paint(t, c) for t, c in parts))
+        if len(out) >= n:
             break
-    while len(cells) < n:
-        cells.append(" " * width)
-    return cells
+    return out
 
 
 def _render_tree(snapshot, frags, wordlist, current=None, next_peek=2, examples=2):
-    """The search as a coloured tree: a left gutter of ETA / size / bar / status,
-    then the lineage and the shape, with a dim row of `examples` believable
-    candidates under each. Shows every shape that has run and, under each, the
-    cheapest `next_peek` queued shapes - the rest collapse into a '...N more
-    queued' line, so a long run stays readable. current is the node running
-    now."""
+    """The search as a coloured tree: a left gutter of ETA and the number of
+    passwords, then the lineage and the pattern, then a trailing EXAMPLES column
+    of `examples` believable candidates for that pattern. Shows every pattern
+    that has run and, under each, the cheapest `next_peek` queued ones - the rest
+    collapse into a '...N more queued' line, so a long run stays readable.
+    current is the node running now."""
     by_node = {e["node"]: e for e in snapshot}
     children = {}
     roots = []
@@ -1574,8 +1553,7 @@ def _render_tree(snapshot, frags, wordlist, current=None, next_peek=2, examples=
         (roots if e["parent"] is None else children.setdefault(e["parent"], [])).append(e["node"])
     order = lambda node: by_node[node]["seconds"]
     status_of = lambda node: "running" if node == current else by_node[node]["status"]
-    header = (f"{'ETA':>4}  {'SIZE':>12}  {'REGION':<14}  {'STATE':<5} "
-              + f"{'EXAMPLE':<{_EXAMPLE_W}} " + "SHAPE")
+    header = f"{'ETA':>4}  {_NUM_HEAD:>{_NUM_W}}  {'PATTERN':<{_PATTERN_W}} EXAMPLES"
     lines = [paint(header, BOLD)]
 
     def emit(node, prefix, is_last, is_root):
@@ -1583,30 +1561,26 @@ def _render_tree(snapshot, frags, wordlist, current=None, next_peek=2, examples=
         status = status_of(node)
         size, _cls = _node_cost(node, frags, wordlist)
         glyph, gcolour = _GLYPH[status]
-        bar = _log_bar(size, status in ("done", "running"), _eta_band(e["seconds"]))
-        statword = {"parked": "PARK", "running": "now"}.get(status, "")
         connector = "" if is_root else ("└─ " if is_last else "├─ ")
-        gutter = (f"{_short_eta(e['seconds']):>4}  {_size_words(size):>12}  {bar}  "
-                  + paint(f"{statword:<5}", RED if status == 'parked' else DIM) + " ")
-        cells = _example_cells(node, frags, wordlist, examples, _EXAMPLE_W) if examples else []
-        first = (cells[0] + " ") if cells else ""
-        lines.append(gutter + first + paint(prefix + connector, DIM)
-                     + paint(glyph, gcolour) + " " + _paint_shape(node[0], node[1]))
+        gutter = f"{_short_eta(e['seconds']):>4}  {_size_words(size):>{_NUM_W}}  "
+        tree = (paint(prefix + connector, DIM) + paint(glyph, gcolour)
+                + " " + _paint_shape(node[0], node[1]))
+        if examples:
+            ex = paint("   ", DIM).join(_examples(node, frags, wordlist, examples))
+            pad = " " * max(2, _PATTERN_W - _vlen(tree))
+            lines.append(gutter + tree + pad + ex)
+        else:
+            lines.append(gutter + tree)
         kids = sorted(children.get(node, []), key=order)
         covered = [k for k in kids if status_of(k) != "pending"]
         queued = [k for k in kids if status_of(k) == "pending"]
         shown = sorted(covered + queued[:next_peek], key=order)
         hidden = len(queued) - min(len(queued), next_peek)
         spine = prefix + ("" if is_root else ("   " if is_last else "│  "))
-        ex_pad = " " * (_EXAMPLE_W + 1) if examples else ""
-        if examples:
-            ex_lead = spine + ("│  " if shown or hidden else "   ")
-            for cell in cells[1:]:
-                lines.append(" " * _GUTTER_W + cell + " " + paint(ex_lead, DIM))
         for i, ch in enumerate(shown):
             emit(ch, spine, i == len(shown) - 1 and not hidden, False)
         if hidden:
-            lines.append(" " * _GUTTER_W + ex_pad + paint(spine + "└─ "
+            lines.append(" " * _GUTTER_W + paint(spine + "└─ "
                          + f"...{hidden} more queued", DIM))
 
     roots = sorted(roots, key=order)

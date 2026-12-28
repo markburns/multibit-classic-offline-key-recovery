@@ -186,6 +186,7 @@ class RevealTests(FlowHarness):
         self.patch("clean_path", lambda s: "w.key")
         self.patch("decrypt_to_wif", lambda p, pw: "Kyfakewifvaluehere extradata")
         self.patch("camera_warning", lambda what: True)
+        self.patch("sign_walkthrough", lambda: None)
         self.drive(["w.key", "hunter2"])             # key, password (camera stubbed clear)
         recover_ui.reveal_standalone()
         screen = self.screen()
@@ -433,13 +434,26 @@ class ChooseSweepLocationTests(FlowHarness):
         self.assertEqual(recover_ui.choose_sweep_location(), recover_ui.SWEEP_HERE)
 
 
-class SweepReminderTests(FlowHarness):
-    def test_reminders_cover_the_address_and_the_total_fee(self):
-        self.drive([])
-        recover_ui.sweep_reminders()
+class SignWalkthroughTests(FlowHarness):
+    def test_walkthrough_gates_the_address_and_the_fee(self):
+        self.drive(["y", "y"])                       # address ok, fee ok
+        recover_ui.sign_walkthrough()
         screen = self.screen().lower()
-        self.assertIn("destination address", screen)
-        self.assertIn("total fee", screen)
+        self.assertIn("destination matches your address", screen)
+        self.assertIn("fee", screen)
+        self.assertIn("don't send it yet", screen)
+
+    def test_a_no_on_the_address_keeps_asking_before_moving_on(self):
+        asked = []
+        # say no to the address check twice, then yes; yes to the fee
+        answers = iter(["n", "n", "y", "y"])
+        self.patch("yesno", lambda q, default_yes=True: asked.append(q) or next(answers) == "y")
+        self.drive([])
+        recover_ui.sign_walkthrough()
+        screen = self.screen().lower()
+        self.assertIn("address-swapping malware", screen)   # the warning showed
+        # address asked 3 times (two no's + a yes), then the fee once
+        self.assertEqual(asked.count(asked[0]), 3)
 
     def test_broadcast_step_points_at_another_device_and_confirmations(self):
         self.drive([])
@@ -455,6 +469,7 @@ class WinRevealTests(FlowHarness):
         self.patch("_saved_key_path", lambda: "w.key")
         self.patch("decrypt_to_wif", lambda k, pw: "Kyfakewifvalue extradata")
         self.patch("camera_warning", lambda what: True)
+        self.patch("sign_walkthrough", lambda: None)
         self.drive([])
         recover_ui.win("SECRETPW123")
         screen = self.screen()
@@ -477,6 +492,7 @@ class WinRevealTests(FlowHarness):
         self.patch("_saved_key_path", lambda: "w.key")
         self.patch("decrypt_to_wif", lambda k, pw: "Kyfakewif here")
         self.patch("camera_warning", lambda what: True)
+        self.patch("sign_walkthrough", lambda: None)
         online = [True, True, False]                     # offline only after two re-checks
         self.patch("network_reachable", lambda *a, **k: online.pop(0) if online else False)
         self.drive(["", ""])                             # Enter, Enter (the two re-checks)
@@ -490,6 +506,7 @@ class WinRevealTests(FlowHarness):
         self.patch("_saved_key_path", lambda: "w.key")
         self.patch("decrypt_to_wif", lambda k, pw: "Kyfakewif here")
         self.patch("camera_warning", lambda what: True)
+        self.patch("sign_walkthrough", lambda: None)
         self.patch("network_reachable", lambda *a, **k: True)
         self.drive([recover_ui.MALWARE_PHRASE])
         recover_ui.win("SECRETPW123")

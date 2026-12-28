@@ -634,24 +634,51 @@ def _hide_after():
 
 
 def _show_key_and_guide(wif):
-    """Show the WIF once, with the two checks that matter, then hand the sweep
-    to the person and their wallet. Sweep, sign and broadcast are theirs to run;
-    we only produce the key."""
+    """Show the WIF once, walk the sweep one step at a time, wipe it, then the
+    broadcast step. Sweep, sign and broadcast are the person's to run; we only
+    produce the key and talk them through it."""
     _print_wif(wif)
-    sweep_reminders()
-    rule()
-    say(paint("  SIGN - you run this part, in your wallet, still offline:", BOLD))
-    say("  Send to your OWN receive address. A hardware wallet is safest: you")
-    say("  confirm the address on the device itself. Paste the key above into")
-    say("  the sweep box, check the address and the total fee, create the")
-    say("  transaction - but don't send it yet.")
-    say("    Electrum:  Wallet ▸ Private keys ▸ Sweep")
-    say("      " + paint("https://electrum.readthedocs.io/en/latest/faq.html", CYAN))
-    say("    Sparrow:   Tools ▸ Sweep Private Key")
-    say("      " + paint("https://sparrowwallet.com/docs/", CYAN))
+    sign_walkthrough()
     _hide_after()
     broadcast_step()
     closing_note()
+
+
+def _must_confirm(question, *advice):
+    """A check you can't skip past: ask, and keep asking until it's confirmed.
+    On a 'no', say what to fix first. Ctrl-C still stops the whole thing."""
+    while not yesno(question, default_yes=False):
+        for line in advice:
+            say("     " + paint(line, YELLOW))
+
+
+def sign_walkthrough():
+    """Guide the sweep one action at a time, still offline, pausing after each so
+    nothing is rushed. The destination address and the fee are the two places a
+    mistake loses the coins, so those are gates: they ask, and won't move on
+    until you confirm them."""
+    rule()
+    say(paint("  SIGN - you do this in your wallet, still offline. One step at a time.", BOLD))
+    say()
+    say("  1. Open your wallet's sweep tool:")
+    say("       Electrum:  Wallet ▸ Private keys ▸ Sweep")
+    say("         " + paint("https://electrum.readthedocs.io/en/latest/faq.html", CYAN))
+    say("       Sparrow:   Tools ▸ Sweep Private Key")
+    say("         " + paint("https://sparrowwallet.com/docs/", CYAN))
+    pause("     Sweep tool open? Press Enter. ")
+    say("  2. Paste the private key shown above into the sweep box.")
+    pause("     Pasted? Press Enter. ")
+    say("  3. Set the destination to your OWN receive address, then check it.")
+    _must_confirm("  Destination matches your address, character for character?",
+                  "Don't sign yet. Address-swapping malware rewrites it. Fix the",
+                  "address - a hardware wallet confirms it on its own screen - then yes.")
+    say("  4. Read the TOTAL fee, in BTC and in your own currency.")
+    _must_confirm("  Fee read and it looks right?",
+                  "Check the number, don't just accept what's prefilled. Too low only",
+                  "waits; too high is gone for good. Old wallets sit in many pieces, so",
+                  "the fee can look large - read it, don't guess.")
+    say("  5. Create the transaction - but DON'T send it yet.")
+    pause("     Transaction created, and NOT sent? Press Enter. ")
 
 
 def broadcast_step():
@@ -759,18 +786,6 @@ def choose_sweep_location():
     prefs["sweep_where"] = where
     save_prefs(prefs)
     return where
-
-
-def sweep_reminders():
-    rule()
-    say(paint("  Two checks matter most, whatever wallet you use:", BOLD))
-    say(paint("   • Verify the destination address", BOLD) + " character for character before")
-    say("     you sign. Address-swapping malware changes it; a hardware wallet")
-    say("     lets you confirm it on the device's own screen.")
-    say(paint("   • Read the TOTAL fee", BOLD) + " in BTC and your own currency before sending.")
-    say("     Too low only waits; too high is gone for good. Old wallets sit in")
-    say("     many pieces, so the fee can look large — check the number, don't")
-    say("     just accept what's prefilled.")
 
 
 def win(pw):

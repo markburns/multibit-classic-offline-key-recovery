@@ -605,15 +605,27 @@ def confirm_offline(what):
             return
 
 
+CAMERA_CHECKS = [
+    "No camera or phone pointed at the screen?",
+    "No screen-share, call, or screen recording running?",
+    "No TV or second display mirroring this screen?",
+    "No one able to read over your shoulder?",
+]
+
+
 def camera_warning(what):
     """A deliberate gate before a secret is shown: nothing appears until the
-    person confirms their surroundings are private."""
+    person confirms their surroundings are private. Each check is its own
+    question, asked one at a time, so none is skimmed; the first 'no' stops it
+    and the secret stays hidden."""
     rule()
     say(paint("  About to put " + what + " on screen.", BOLD, YELLOW))
-    say("  First make sure nothing can see it: no camera or phone pointed at the")
-    say("  screen, no screen-share or recording running, no TV mirroring, no one")
-    say("  reading over your shoulder.")
-    return yesno("  All clear - show it now?", default_yes=False)
+    say("  Check each of these, one at a time. Any 'no' and I won't show it.")
+    say()
+    for check in CAMERA_CHECKS:
+        if not yesno("  " + check, default_yes=False):
+            return False
+    return True
 
 
 def _hide_after():

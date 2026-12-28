@@ -185,7 +185,8 @@ class RevealTests(FlowHarness):
         Path("w.key").write_text("x")
         self.patch("clean_path", lambda s: "w.key")
         self.patch("decrypt_to_wif", lambda p, pw: "Kyfakewifvaluehere extradata")
-        self.drive(["w.key", "hunter2", "y"])        # key, password, camera-clear
+        self.patch("camera_warning", lambda what: True)
+        self.drive(["w.key", "hunter2"])             # key, password (camera stubbed clear)
         recover_ui.reveal_standalone()
         screen = self.screen()
         self.assertIn("Kyfakewifvaluehere", screen)
@@ -453,7 +454,8 @@ class WinRevealTests(FlowHarness):
         Path("w.key").write_text("x")
         self.patch("_saved_key_path", lambda: "w.key")
         self.patch("decrypt_to_wif", lambda k, pw: "Kyfakewifvalue extradata")
-        self.drive(["y"])                               # camera: all clear
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
         recover_ui.win("SECRETPW123")
         screen = self.screen()
         self.assertNotIn("SECRETPW123", screen)         # password is used, never shown
@@ -464,7 +466,8 @@ class WinRevealTests(FlowHarness):
         decrypted = []
         self.patch("_saved_key_path", lambda: "w.key")
         self.patch("decrypt_to_wif", lambda k, pw: decrypted.append(1) or "Kyfake")
-        self.drive(["n"])                               # camera: not clear
+        self.patch("camera_warning", lambda what: False)
+        self.drive([])
         recover_ui.win("SECRETPW123")
         self.assertNotIn("Kyfake", self.screen())
         self.assertEqual(decrypted, [])                 # never even unlocked
@@ -473,9 +476,10 @@ class WinRevealTests(FlowHarness):
         Path("w.key").write_text("x")
         self.patch("_saved_key_path", lambda: "w.key")
         self.patch("decrypt_to_wif", lambda k, pw: "Kyfakewif here")
+        self.patch("camera_warning", lambda what: True)
         online = [True, True, False]                     # offline only after two re-checks
         self.patch("network_reachable", lambda *a, **k: online.pop(0) if online else False)
-        self.drive(["", "", "y"])                        # Enter, Enter (re-check), camera y
+        self.drive(["", ""])                             # Enter, Enter (the two re-checks)
         recover_ui.win("SECRETPW123")
         screen = self.screen()
         self.assertIn("still reach the internet", screen)
@@ -485,8 +489,9 @@ class WinRevealTests(FlowHarness):
         Path("w.key").write_text("x")
         self.patch("_saved_key_path", lambda: "w.key")
         self.patch("decrypt_to_wif", lambda k, pw: "Kyfakewif here")
+        self.patch("camera_warning", lambda what: True)
         self.patch("network_reachable", lambda *a, **k: True)
-        self.drive([recover_ui.MALWARE_PHRASE, "y"])
+        self.drive([recover_ui.MALWARE_PHRASE])
         recover_ui.win("SECRETPW123")
         self.assertIn("at your own risk", self.screen())
         self.assertIn("Kyfakewif", self.screen())
@@ -500,7 +505,8 @@ class WinHandoffToTailsTests(FlowHarness):
         self._choose_tails()
         unlocked = []
         self.patch("decrypt_to_wif", lambda k, pw: unlocked.append(1) or "Kyfake")
-        self.drive(["y"])                               # camera: all clear
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
         recover_ui.win("CARRYME123")
         screen = self.screen()
         self.assertIn("CARRYME123", screen)             # password must travel on paper
@@ -510,9 +516,24 @@ class WinHandoffToTailsTests(FlowHarness):
 
     def test_tails_path_respects_the_camera_gate(self):
         self._choose_tails()
-        self.drive(["n"])                               # camera: not clear
+        self.patch("camera_warning", lambda what: False)
+        self.drive([])
         recover_ui.win("CARRYME123")
         self.assertNotIn("CARRYME123", self.screen())   # nothing shown when declined
+
+
+class CameraGateTests(FlowHarness):
+    def test_all_clear_shows_only_after_every_check_is_yes(self):
+        self.drive(["y"] * len(recover_ui.CAMERA_CHECKS))
+        self.assertTrue(recover_ui.camera_warning("your KEY"))
+
+    def test_a_single_no_stops_the_gate_and_skips_the_rest(self):
+        asked = []
+        # say yes to everything except the second check
+        self.patch("yesno", lambda q, default_yes=True: asked.append(q) or (len(asked) != 2))
+        self.drive([])
+        self.assertFalse(recover_ui.camera_warning("your KEY"))
+        self.assertEqual(len(asked), 2)                  # stopped at the failing check
 
 
 class WinnerReshowTests(FlowHarness):

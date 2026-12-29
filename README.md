@@ -8,6 +8,19 @@ It is built to be **easy to trust**: it works offline, it shows you every
 command before it runs, and it never sends your wallet, key, or password
 anywhere.
 
+**On this machine** — crack the password, reveal the key, and sweep, all offline here:
+
+![A full run on one machine: reading the .key file, trying batches of guesses,
+finding the password, then revealing the key and walking through the sweep.](docs/demo.gif)
+
+**On a clean Tails machine** — crack here, carry the password on paper, reveal the key offline on Tails:
+
+![A run that stops once the password is found, shows it to write down, and hands
+off to a clean Tails machine for the reveal.](docs/tails-demo.gif)
+
+> The wallet, password (`hunter2`) and key in these recordings were forged just
+> for the demo — no real wallet is involved.
+
 ---
 
 ## Is this safe to run?

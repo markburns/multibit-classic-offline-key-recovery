@@ -1,0 +1,10 @@
+MultiBit Classic had a bug with non-Latin passwords. When it stored your
+wallet, it kept only the low byte of each character - so Japanese, Arabic,
+Cyrillic, emoji, even an accented letter like e-acute, were saved in a mangled
+form, not as you typed them.
+
+A normal guess therefore never matches, because the bytes it tries aren't the
+bytes your wallet actually used. This pass re-encodes the parts you remember the
+same mangled way MultiBit did, so hashcat tests the real bytes. If it finds the
+password, I'll show it as you'd recognise it and handle the mangling for you
+when you reveal the key.

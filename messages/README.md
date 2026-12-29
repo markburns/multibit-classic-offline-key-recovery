@@ -18,4 +18,5 @@ exactly what is shown and when.
 | `step3-fragments.txt` | Step 3, asking for the bits of the password you recall |
 | `step4-batches.txt` | Step 4, introducing the batches of guesses |
 | `shape-intro.txt`   | the "describe the shape of your password" helper |
+| `nonlatin.txt`      | the MultiBit non-Latin password fix, explaining the bug |
 | `no-luck.txt`       | the end screen when nothing matched this round |

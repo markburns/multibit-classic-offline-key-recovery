@@ -184,7 +184,7 @@ class RevealTests(FlowHarness):
     def test_reveal_prints_the_wif_from_key_and_password(self):
         Path("w.key").write_text("x")
         self.patch("clean_path", lambda s: "w.key")
-        self.patch("decrypt_to_wif", lambda p, pw: "Kyfakewifvaluehere extradata")
+        self.patch("decrypt_best", lambda p, pw: ("Kyfakewifvaluehere extradata", b""))
         self.patch("camera_warning", lambda what: True)
         self.patch("sign_walkthrough", lambda: None)
         self.drive(["w.key", "hunter2"])             # key, password (camera stubbed clear)
@@ -196,7 +196,7 @@ class RevealTests(FlowHarness):
     def test_reveal_reports_a_bad_decrypt_without_crashing(self):
         Path("w.key").write_text("x")
         self.patch("clean_path", lambda s: "w.key")
-        self.patch("decrypt_to_wif", lambda p, pw: None)
+        self.patch("decrypt_best", lambda p, pw: (None, None))
         self.drive(["w.key", "wrongpw"])
         recover_ui.reveal_standalone()
         self.assertIn("Couldn't decrypt", self.screen())
@@ -486,7 +486,7 @@ class WinRevealTests(FlowHarness):
     def test_both_the_password_and_the_wif_show_behind_the_gate(self):
         Path("w.key").write_text("x")
         self.patch("_saved_key_path", lambda: "w.key")
-        self.patch("decrypt_to_wif", lambda k, pw: "Kyfakewifvalue extradata")
+        self.patch("decrypt_best", lambda k, pw: ("Kyfakewifvalue extradata", b""))
         self.patch("camera_warning", lambda what: True)
         self.patch("sign_walkthrough", lambda: None)
         self.drive([])
@@ -499,7 +499,7 @@ class WinRevealTests(FlowHarness):
         Path("w.key").write_text("x")
         decrypted = []
         self.patch("_saved_key_path", lambda: "w.key")
-        self.patch("decrypt_to_wif", lambda k, pw: decrypted.append(1) or "Kyfake")
+        self.patch("decrypt_best", lambda k, pw: decrypted.append(1) or ("Kyfake", b""))
         self.patch("camera_warning", lambda what: False)
         self.drive([])
         recover_ui.win("SECRETPW123")
@@ -509,7 +509,7 @@ class WinRevealTests(FlowHarness):
     def test_a_reachable_network_blocks_until_the_risk_phrase(self):
         Path("w.key").write_text("x")
         self.patch("_saved_key_path", lambda: "w.key")
-        self.patch("decrypt_to_wif", lambda k, pw: "Kyfakewif here")
+        self.patch("decrypt_best", lambda k, pw: ("Kyfakewif here", b""))
         self.patch("camera_warning", lambda what: True)
         self.patch("sign_walkthrough", lambda: None)
         online = [True, True, False]                     # offline only after two re-checks
@@ -523,7 +523,7 @@ class WinRevealTests(FlowHarness):
     def test_typing_the_risk_phrase_goes_ahead_online(self):
         Path("w.key").write_text("x")
         self.patch("_saved_key_path", lambda: "w.key")
-        self.patch("decrypt_to_wif", lambda k, pw: "Kyfakewif here")
+        self.patch("decrypt_best", lambda k, pw: ("Kyfakewif here", b""))
         self.patch("camera_warning", lambda what: True)
         self.patch("sign_walkthrough", lambda: None)
         self.patch("network_reachable", lambda *a, **k: True)
@@ -540,7 +540,7 @@ class WinHandoffToTailsTests(FlowHarness):
     def test_tails_path_shows_the_password_to_carry_and_never_unlocks_here(self):
         self._choose_tails()
         unlocked = []
-        self.patch("decrypt_to_wif", lambda k, pw: unlocked.append(1) or "Kyfake")
+        self.patch("decrypt_best", lambda k, pw: unlocked.append(1) or ("Kyfake", b""))
         self.patch("camera_warning", lambda what: True)
         self.drive([])
         recover_ui.win("CARRYME123")

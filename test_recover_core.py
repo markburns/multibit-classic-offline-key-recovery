@@ -1144,5 +1144,126 @@ class WorkdirTests(unittest.TestCase):
         self.assertEqual(recover.resolve_input("wallet.key"), "wallet.key")
 
 
+class MultibitTruncateTests(unittest.TestCase):
+    def test_ascii_is_unchanged(self):
+        self.assertEqual(recover.multibit_truncate("monkey123"), b"monkey123")
+
+    def test_bergeron_examples(self):
+        # from pascal-bergeron.com: 't' -> 0x74, the euro sign -> 0xAC
+        self.assertEqual(recover.multibit_truncate("t"), b"\x74")
+        self.assertEqual(recover.multibit_truncate("\u20ac"), b"\xac")
+
+    def test_latin1_accent_keeps_its_code_point_byte(self):
+        self.assertEqual(recover.multibit_truncate("caf\u00e9"), b"caf\xe9")
+
+    def test_each_bmp_char_becomes_one_low_byte(self):
+        # Cyrillic 'пароль' -> one byte per letter, the low byte of each
+        word = "\u043f\u0430\u0440\u043e\u043b\u044c"
+        self.assertEqual(recover.multibit_truncate(word),
+                         bytes(ord(c) & 0xFF for c in word))
+        self.assertEqual(len(recover.multibit_truncate(word)), len(word))
+
+    def test_astral_char_truncates_each_surrogate(self):
+        # U+10437 is a surrogate pair D801 DC37 in UTF-16; each unit's low byte
+        self.assertEqual(recover.multibit_truncate("\U00010437"), b"\x01\x37")
+
+
+class HasNonAsciiTests(unittest.TestCase):
+    def test_plain_ascii_is_false(self):
+        self.assertFalse(recover.has_non_ascii("hunter2!"))
+
+    def test_accent_is_true(self):
+        self.assertTrue(recover.has_non_ascii("caf\u00e9"))
+
+
+class WriteTruncatedWordlistTests(unittest.TestCase):
+    def setUp(self):
+        self._cwd = os.getcwd()
+        d = tempfile.mkdtemp()
+        os.chdir(d)
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+
+    def test_writes_raw_bytes_one_per_line(self):
+        written, skipped = recover.write_truncated_wordlist(["t", "\u20ac"], "out.txt")
+        self.assertEqual((written, skipped), (2, 0))
+        self.assertEqual(Path("out.txt").read_bytes(), b"t\n\xac\n")
+
+    def test_dedupes_identical_byte_forms(self):
+        # two different strings whose truncation collides keep only the first
+        written, _ = recover.write_truncated_wordlist(["\u0141", "A"], "out.txt")  # both -> 0x41
+        self.assertEqual(written, 1)
+        self.assertEqual(Path("out.txt").read_bytes(), b"A\n")
+
+    def test_skips_candidates_with_newline_or_null_bytes(self):
+        # U+010A -> 0x0A (newline), U+0100 -> 0x00 (null): both unusable in a list
+        written, skipped = recover.write_truncated_wordlist(["\u010a", "\u0100", "ok"], "out.txt")
+        self.assertEqual((written, skipped), (1, 2))
+        self.assertEqual(Path("out.txt").read_bytes(), b"ok\n")
+
+
+class LooksLikeWifTests(unittest.TestCase):
+    def test_a_wif_is_recognised(self):
+        self.assertTrue(recover.looks_like_wif(
+            "L4mXp2qR7sT9vWcZ3bN6dF8gH1jK5nQ4rS7tU2wX9yZ3aB6cD8eF 2020-01-15"))
+
+    def test_random_bytes_are_not(self):
+        self.assertFalse(recover.looks_like_wif("\ufffd\ufffd\x07q\x00plain nonsense"))
+
+    def test_empty_is_not(self):
+        self.assertFalse(recover.looks_like_wif(""))
+
+
+@unittest.skipUnless(shutil.which("openssl"), "needs openssl")
+class DecryptStrippedRoundTripTests(unittest.TestCase):
+    """A password MultiBit stored with its high bytes stripped round-trips only
+    when the exact stripped bytes reach openssl. Uses openssl to build the .key,
+    the same way the real wallet was made, so it runs only where openssl exists."""
+    WIF = "L4mXp2qR7sT9vWcZ3bN6dF8gH1jK5nQ4rS7tU2wX9yZ3aB6cD8eF\n"
+
+    def setUp(self):
+        self._cwd = os.getcwd()
+        d = tempfile.mkdtemp()
+        os.chdir(d)
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+
+    def _make_key(self, pw_bytes, plaintext):
+        import subprocess
+        env = {k.encode(): v.encode() for k, v in os.environ.items()
+               if k.isascii() and v.isascii()}
+        env[b"MB_PASS"] = pw_bytes
+        enc = subprocess.run(
+            [b"openssl", b"enc", b"-e", b"-aes-256-cbc", b"-md", b"md5",
+             b"-pass", b"env:MB_PASS"],
+            input=plaintext, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        Path("wallet.key").write_text(base64.b64encode(enc.stdout).decode())
+        return "wallet.key"
+
+    def test_stripped_bytes_decrypt_and_utf8_does_not(self):
+        pw = "caf\u00e9\u20ac"
+        raw = recover.multibit_truncate(pw)
+        key = self._make_key(raw, self.WIF.encode())
+        # the raw stripped bytes reveal the WIF
+        self.assertIn("L4mXp2qR7sT9", recover.decrypt_to_wif(key, pw, pw_bytes=raw))
+        # feeding the UTF-8 form instead does not
+        self.assertFalse(recover.looks_like_wif(recover.decrypt_to_wif(key, pw)))
+
+    def test_decrypt_best_finds_the_stripped_form(self):
+        pw = "\u043f\u0430\u0440\u043e\u043b\u044c"   # 'пароль'
+        raw = recover.multibit_truncate(pw)
+        key = self._make_key(raw, self.WIF.encode())
+        wif, used = recover.decrypt_best(key, pw)
+        self.assertTrue(recover.looks_like_wif(wif))
+        self.assertEqual(used, raw)
+
+    def test_decrypt_best_leaves_an_ascii_password_on_the_normal_path(self):
+        pw = "hunter2"
+        key = self._make_key(pw.encode("utf-8"), self.WIF.encode())
+        wif, used = recover.decrypt_best(key, pw)
+        self.assertTrue(recover.looks_like_wif(wif))
+        self.assertEqual(used, b"hunter2")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -466,5 +466,52 @@ class ClearHistoryTests(unittest.TestCase):
         self.assertEqual(len(list(Path(recover_ui.RUNS_DIR).glob("*.restore"))), 1)
 
 
+class MultibitHitTests(unittest.TestCase):
+    """_multibit_hit maps hashcat's reported (lossy) match bytes back to the
+    readable remembered text, including any digits/symbols hashcat appended."""
+
+    def _lossy(self, text):
+        # what run_attack hands back: the matched bytes, decoded the lossy way
+        return recover_ui.multibit_truncate(text).decode("utf-8", "replace")
+
+    def test_plain_wordlist_hit_returns_the_candidate(self):
+        cands = ["caf\u00e9", "th\u00e9"]
+        hit = recover_ui._multibit_hit(cands, self._lossy("caf\u00e9"), None)
+        self.assertEqual(hit, "caf\u00e9")
+
+    def test_hybrid_hit_reattaches_the_digit_suffix(self):
+        cands = ["\u30d1\u30b9", "caf\u00e9"]            # 'パス', 'café'
+        hit = recover_ui._multibit_hit(cands, self._lossy("caf\u00e92013"), 4)
+        self.assertEqual(hit, "caf\u00e92013")
+
+    def test_unreconstructable_falls_back_to_hashcats_text(self):
+        hit = recover_ui._multibit_hit(["caf\u00e9"], "something-else", None)
+        self.assertEqual(hit, "something-else")
+
+
+class NonLatinQuestionTests(unittest.TestCase):
+    def setUp(self):
+        self._cwd = os.getcwd()
+        d = tempfile.mkdtemp()
+        os.chdir(d)
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self._old_ask = recover_ui.ask
+        self._old_say = recover_ui.say
+        recover_ui.say = lambda *a, **k: None
+        self.addCleanup(setattr, recover_ui, "ask", self._old_ask)
+        self.addCleanup(setattr, recover_ui, "say", self._old_say)
+
+    def test_yes_is_stored(self):
+        recover_ui.ask = lambda q: "y"
+        self.assertTrue(recover_ui._ask_nonlatin())
+        self.assertTrue(recover_ui.load_prefs().get("nonlatin"))
+
+    def test_no_is_stored(self):
+        recover_ui.ask = lambda q: "n"
+        self.assertFalse(recover_ui._ask_nonlatin())
+        self.assertFalse(recover_ui.load_prefs().get("nonlatin"))
+
+
 if __name__ == "__main__":
     unittest.main()

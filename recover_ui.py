@@ -740,7 +740,7 @@ def reveal_standalone():
     if not pw:
         say("  No password given - nothing to do.")
         return
-    wif = decrypt_to_wif(key_path, pw)
+    wif, _used = decrypt_best(key_path, pw)
     if not wif:
         say("  Couldn't decrypt. Check the password character for character, and")
         say("  that this is the right .key file. (openssl must be installed too.)")
@@ -839,7 +839,7 @@ def reveal_here(pw):
     if not camera_warning("your PASSWORD and PRIVATE KEY (they control the coins)"):
         say("  Okay - not showing it. Come back from the menu when the screen's private.")
         return
-    wif = decrypt_to_wif(key_path, pw)
+    wif, _used = decrypt_best(key_path, pw)
     if not wif:
         say("  Couldn't unlock the key (wrong .key file, or openssl missing).")
         return
@@ -1367,6 +1367,96 @@ def _ask_part(frags, wordlist, segments=()):
         say("    Give a whole number like 3, or a range like 2-4.")
         return _ask_part(frags, wordlist, segments)
     return ("set", cls, lo, hi)
+
+
+def _ask_nonlatin():
+    """The start question: did the password have non-Latin or accented characters?
+    MultiBit mangled those when it stored them, so they need a different pass.
+    Stores the answer so the home screen and first run can offer that pass."""
+    rule()
+    say(paint("  Did your password have any non-Latin or accented characters?", BOLD))
+    say("  For example Japanese, Arabic, Cyrillic or Greek letters, emoji, or Latin")
+    say("  letters with accents like é, ñ, ü. Plain a-z, A-Z, 0-9 and symbols: no.")
+    yes = yesno("  Any such characters (or not sure)?", default_yes=False)
+    prefs = load_prefs()
+    prefs["nonlatin"] = yes
+    save_prefs(prefs)
+    if yes:
+        say(paint("  Noted. MultiBit had a bug that stored those wrong, so I'll also try", DIM))
+        say(paint("  a pass that matches how it actually saved them.", DIM))
+    return yes
+
+
+def _multibit_hit(candidates, lossy_pw, suffix_len):
+    """A non-Latin batch cracked. hashcat reports the matching BYTES, which lose
+    detail once decoded, so rather than trust that text we find which remembered
+    candidate (plus any trailing digits/symbols hashcat added) reproduces exactly
+    those bytes, and return its real, readable text. Falls back to hashcat's text
+    if nothing reproduces it."""
+    suffix = lossy_pw[-suffix_len:] if suffix_len else ""
+    for cand in candidates:
+        full = cand + suffix
+        if multibit_truncate(full).decode("utf-8", "replace") == lossy_pw:
+            return full
+    return lossy_pw
+
+
+def multibit_nonlatin_fix(hashcat, wordlist):
+    """The MultiBit non-Latin pass: re-encode the remembered text the buggy way
+    MultiBit stored it, then test those exact bytes. Returns the cracked password
+    (as readable text) or None."""
+    banner("MultiBit non-Latin password fix")
+    say(text("nonlatin"))
+    bases = [b for b in _load_bases() if has_non_ascii(b)]
+    if not bases:
+        rule()
+        say("  Type the part(s) of your password that had the non-Latin or accented")
+        say("  characters, exactly as they looked - one per line, Enter to finish.")
+        typed = []
+        while True:
+            line = ask(f"  part #{len(typed) + 1} (or Enter to finish): ")
+            if not line:
+                break
+            typed.append(line)
+        bases = [b for b in typed if has_non_ascii(b)]
+        dropped = len(typed) - len(bases)
+        if dropped:
+            say(paint(f"  (ignored {dropped} with only plain characters - the bug "
+                      f"doesn't change those)", DIM))
+        if not bases:
+            rule()
+            say(paint("  Nothing with non-Latin characters to try.", YELLOW))
+            return None
+
+    candidates = expand_fragments(bases, _load_endings(wordlist))
+    written, skipped = write_truncated_wordlist(candidates, MULTIBIT_WORDLIST)
+    rule()
+    if not written:
+        say(paint("  Couldn't build any candidates from that.", YELLOW))
+        return None
+    say(paint(f"  Re-encoded {written} candidate(s) the way MultiBit stored them.", BOLD))
+    if skipped:
+        say(paint(f"  ({skipped} couldn't go in a wordlist - their bytes hit a line "
+                  f"break or null.)", DIM))
+    say("  These are the parts you remember, plus common endings, in MultiBit's")
+    say("  mangled form. Now testing them against your wallet.")
+
+    attacks = [
+        (["-a", "0", MULTIBIT_WORDLIST], None,
+         "your remembered text, MultiBit-encoded"),
+        (["-a", "6", MULTIBIT_WORDLIST, "?d?d?d?d"], 4,
+         "then 4 digits (a year or PIN)"),
+        (["-a", "6", MULTIBIT_WORDLIST, "?s?s"], 2,
+         "then one or two symbols"),
+    ]
+    for args, suffix_len, title in attacks:
+        pw = run_attack(hashcat, args, title, confirm=True)
+        if pw is not None:
+            return _multibit_hit(candidates, pw, suffix_len)
+    rule()
+    say("  No match from the non-Latin pass. If you remember more, add it")
+    say("  (edit setup, then chunks) and run this again.")
+    return None
 
 
 def build_attempt(hashcat, frags, wordlist):
@@ -1975,6 +2065,8 @@ def home(hashcat):
         say("  " + paint(" 3", BOLD, CYAN) + "  edit my setup (chunks, word list, wallet)")
         say("  " + paint(" 4", BOLD, CYAN) + "  what I've tried, or start over")
         say("  " + paint(" 5", BOLD, CYAN) + "  write hashcat scripts to run myself (advanced)")
+        say("  " + paint(" 6", BOLD, CYAN) + "  try the MultiBit non-Latin password fix"
+            + paint("   (Japanese, Cyrillic, accents, ...)", DIM))
         say("  " + paint(" 0", BOLD) + "  quit")
         say()
         raw = ask("  number, or Enter to search: ").strip() or "1"
@@ -1984,8 +2076,8 @@ def home(hashcat):
                 win(pw)
                 return
             continue
-        if not (raw.isdigit() and 0 <= int(raw) <= 5):
-            say("  Type a number from 0 to 5, or just Enter to search.")
+        if not (raw.isdigit() and 0 <= int(raw) <= 6):
+            say("  Type a number from 0 to 6, or just Enter to search.")
             continue
         choice = int(raw)
         if choice == 0:
@@ -2003,6 +2095,8 @@ def home(hashcat):
             _history_menu()
         elif choice == 5:
             graduate(hashcat, frags)
+        elif choice == 6:
+            pw = multibit_nonlatin_fix(hashcat, wordlist)
         if pw:
             win(pw)
             return
@@ -2066,6 +2160,7 @@ def first_run_setup(hashcat):
     say()
     say("  The guessing needs no internet. If you need the password list I'll fetch")
     say("  it first, then tell you to disconnect before any guessing starts.")
+    _ask_nonlatin()
     prep_heads_up()
     rule()
     if not yesno("  Ready to start?"):
@@ -2127,6 +2222,10 @@ def first_run_setup(hashcat):
     runnable = [b for b in batches if frags or not b[1]]
     for i, (batch_args, _needs, title, count, example) in enumerate(runnable, 1):
         pw = run_attack(hashcat, batch_args, f"Batch {i}: {title}", count, example=example)
+        if pw:
+            return pw
+    if load_prefs().get("nonlatin"):
+        pw = multibit_nonlatin_fix(hashcat, wordlist)
         if pw:
             return pw
     say()

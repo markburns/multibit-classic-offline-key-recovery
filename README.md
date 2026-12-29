@@ -17,9 +17,6 @@ finding the password, then revealing the key and walking through the sweep.](doc
 ![A run that stops once the password is found, shows it to write down, and hands
 off to a clean Tails machine for the reveal.](docs/tails-demo.gif)
 
-> The wallet, password (`hunter2`) and key in these recordings were forged just
-> for the demo. No real wallet is involved.
-
 Only ever do this for a wallet **you own**. Keep your computer offline and work
 on a **copy** of your `.key` file. If you want to know why it is safe to run
 before you start, read [How to trust this](docs/trust.md).
@@ -74,6 +71,7 @@ The guide is split so you only read the part you need:
 | [Finding the password on a separate machine](docs/separate-machine.md) | let a faster or spare machine do the grinding while your `.key` stays put |
 | [If it finds your password](docs/moving-your-coins.md) | the sweep, step by step, and how to set the fee on an old wallet |
 | [The home screen and the files it makes](docs/everyday-use.md) | what every run lands on once you're set up, and what it writes to disk |
+| [Non-Latin and accented passwords](docs/non-latin-passwords.md) | the MultiBit bug that mangles Japanese, Cyrillic, accents, and the pass that works around it |
 | [Choosing a wordlist](docs/wordlists.md) | when rockyou isn't enough, and which lists to try next |
 | [Running hashcat by hand](docs/hashcat-by-hand.md) | drive hashcat yourself, with the attack modes and mask tokens explained |
 | [How to trust this](docs/trust.md) | the safety claims, the few functions to read, verifying the download, and the tests |

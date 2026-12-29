@@ -129,7 +129,9 @@ __all__ = [
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
     "read_pinned_checksum", "platform_label", "_wants_ignore_opencl",
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file",
-    "zero_swaps", "expand_fragments", "log", "load_prefs", "save_prefs", "_human",
+    "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
+    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "decrypt_best",
+    "log", "load_prefs", "save_prefs", "_human",
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
     "_prepend_rule", "_sample_chunks", "write_prepend_rules", "_mask_escape",
     "_fast_wordmask", "record_speed", "last_speed", "human_duration",
@@ -290,6 +292,76 @@ def expand_fragments(bases, suffixes):
                 for suffix in suffixes:
                     out.add(swapped + suffix)
     return sorted(out)
+
+
+# ----------------------------------------------------------------------------
+# the MultiBit non-ASCII password bug (Pascal Bergeron's finding)
+#
+# MultiBit Classic passed the typed password to Spongy Castle's
+# PKCS5PasswordToBytes, which narrows each 16-bit Java char to one byte with a
+# plain (byte) cast - keeping the low byte, discarding the high. So a character
+# above U+00FF (Cyrillic, Arabic, CJK, emoji) was stored as just its low byte,
+# and even a Latin-1 accented letter (e.g. é) was stored as one byte, not its
+# UTF-8 form. A cracker feeding UTF-8 candidates therefore hashes the wrong bytes
+# and misses, even with the right password. We replicate what MultiBit actually
+# hashed so hashcat tests the exact bytes the wallet used.
+#   pascal-bergeron.com/en/posts/multibit-corrupt-password
+
+MULTIBIT_WORDLIST = "frags-multibit.txt"
+
+
+def multibit_truncate(text):
+    """The bytes MultiBit Classic actually hashed for `text`: the low byte of
+    each UTF-16 code unit (what a Java (byte) cast of each char keeps). ASCII is
+    unchanged; anything above U+00FF loses its high byte(s). Verified against
+    Bergeron's examples: 't' -> 74, '€' -> AC."""
+    return text.encode("utf-16-be")[1::2]
+
+
+def has_non_ascii(text):
+    return any(ord(c) > 0x7F for c in text)
+
+
+def write_truncated_wordlist(words, out_path=MULTIBIT_WORDLIST):
+    """Write each candidate as the raw bytes MultiBit would have hashed, one per
+    line, for hashcat to test. Deduped. Skips any whose stripped bytes contain a
+    NUL, newline or carriage return, which a line-based wordlist can't carry (and
+    which openssl couldn't later read back from an env var). Returns
+    (written, skipped)."""
+    seen = set()
+    written = skipped = 0
+    with open(out_path, "wb") as f:
+        for w in words:
+            b = multibit_truncate(w)
+            if not b or b in seen:
+                continue
+            if any(c in b for c in (0x00, 0x0A, 0x0D)):
+                skipped += 1
+                continue
+            seen.add(b)
+            f.write(b + b"\n")
+            written += 1
+    return written, skipped
+
+
+_B58 = set("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")
+
+
+def looks_like_wif(text):
+    """True if the decrypted text holds at least one WIF private key (base58,
+    starting 5/K/L, ~51-52 chars). Distinguishes a correct decrypt from the
+    random bytes a wrong password yields, so a reveal can try more than one
+    password encoding and keep the one that works."""
+    if not text:
+        return False
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        tok = line.split()[0]
+        if tok[:1] in "5KL" and 50 <= len(tok) <= 53 and set(tok) <= _B58:
+            return True
+    return False
 
 
 def log(line):
@@ -672,9 +744,14 @@ def _fast_wordmask(args):
     wordlist, mask = rest
     if not Path(wordlist).is_file() or count_lines(wordlist) > SMALL_BASE:
         return args
+    try:
+        text = Path(wordlist).read_text()
+    except UnicodeDecodeError:
+        return args          # a raw-byte list (the MultiBit non-Latin one): let
+        #                      hashcat read it natively instead of rewriting it
     charsets, kept = _split_custom_charsets(args[:i])
     prefix = "".join(c + "," for c in charsets)
-    words = [w for w in Path(wordlist).read_text().splitlines() if w]
+    words = [w for w in text.splitlines() if w]
     Path(MASK_FILE).write_text(
         "\n".join(prefix + _mask_escape(w) + mask for w in words) + "\n")
     return kept + ["-a", "3", MASK_FILE]
@@ -1639,11 +1716,18 @@ def compile_shape(segments, wordfile, n_words):
     return plans, None
 
 
-def decrypt_to_wif(key_path, pw):
+def decrypt_to_wif(key_path, pw, pw_bytes=None):
     """Decrypt the .key to its private-key text, on screen only. Return text or None.
 
     openssl (if present) does the AES step. The password is passed through an
     environment variable, not the command line, and nothing is written to disk.
+
+    pw_bytes, when given, is the exact password byte sequence to use instead of
+    pw's UTF-8 form - needed for a password MultiBit stored with its high bytes
+    stripped (see multibit_truncate). Those bytes can't survive a str env var on
+    POSIX (the value is re-encoded as UTF-8), so they go through a bytes env dict,
+    which execve takes verbatim. On Windows that path isn't available, so a
+    non-Latin password can only be revealed on macOS/Linux/Tails.
     """
     if not shutil.which("openssl"):
         return None
@@ -1652,17 +1736,44 @@ def decrypt_to_wif(key_path, pw):
         blob = base64.b64decode(b"".join(raw.split()))
     except Exception:
         return None
-    env = dict(os.environ, MB_PASS=pw)
     try:
-        out = subprocess.run(
-            ["openssl", "enc", "-d", "-aes-256-cbc", "-md", "md5", "-pass", "env:MB_PASS"],
-            input=blob, env=env,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        )
+        if pw_bytes is not None and os.name == "posix":
+            env = {k.encode(): v.encode() for k, v in os.environ.items()
+                   if k.isascii() and v.isascii()}
+            env[b"MB_PASS"] = pw_bytes
+            argv = [b"openssl", b"enc", b"-d", b"-aes-256-cbc", b"-md", b"md5",
+                    b"-pass", b"env:MB_PASS"]
+        else:
+            secret = pw if pw_bytes is None else pw_bytes.decode("latin-1")
+            env = dict(os.environ, MB_PASS=secret)
+            argv = ["openssl", "enc", "-d", "-aes-256-cbc", "-md", "md5",
+                    "-pass", "env:MB_PASS"]
+        out = subprocess.run(argv, input=blob, env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except Exception:
         return None
     text = out.stdout.decode("utf-8", "replace")
     return text if text.strip() else None
+
+
+def decrypt_best(key_path, pw):
+    """Reveal the key for a typed password, trying both encodings MultiBit might
+    have used: the normal one (pw as UTF-8) and the buggy high-byte-stripped one
+    (multibit_truncate). Returns (wif_text, pw_bytes_used), or (None, None). The
+    stripped form is only tried when it differs, i.e. the password has non-ASCII
+    characters, and only its result is accepted when it actually decrypts to a
+    WIF - so an ordinary password is unaffected."""
+    plain = decrypt_to_wif(key_path, pw)
+    if looks_like_wif(plain):
+        return plain, pw.encode("utf-8")
+    if has_non_ascii(pw):
+        tb = multibit_truncate(pw)
+        stripped = decrypt_to_wif(key_path, pw, pw_bytes=tb)
+        if looks_like_wif(stripped):
+            return stripped, tb
+    # nothing decrypted cleanly: fall back to the normal attempt's raw output, so
+    # the caller still shows something rather than silently nothing
+    return plain, pw.encode("utf-8")
 
 
 def build_cmd(hashcat, args):

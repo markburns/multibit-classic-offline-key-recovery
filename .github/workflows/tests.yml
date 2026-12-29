@@ -18,8 +18,11 @@ jobs:
         python-version: ["3.9", "3.12"]
         exclude:
           # ubuntu-latest is now 26.04, which has no 3.9 build in setup-python.
-          # 3.9 still runs on the Windows and macOS runners.
+          # macos 3.9 runners sit queued for ages; Windows still covers 3.9 and
+          # macos 3.12 covers macOS, so that cell adds little.
           - os: ubuntu-latest
+            python-version: "3.9"
+          - os: macos-latest
             python-version: "3.9"
     steps:
       - uses: actions/checkout@v4

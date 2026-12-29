@@ -16,6 +16,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.9", "3.12"]
+        exclude:
+          # ubuntu-latest is now 26.04, which has no 3.9 build in setup-python.
+          # 3.9 still runs on the Windows and macOS runners.
+          - os: ubuntu-latest
+            python-version: "3.9"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

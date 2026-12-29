@@ -1,6 +1,6 @@
-rockyou is a list of 14 million real passwords that leaked in 2009.
-It's the standard starting point. If your password resembled anything
-common, it may be in here.
+rockyou is a list of 14 million real passwords that leaked in 2009, the
+standard starting point. If your password resembled anything common, it
+may be in here.
 
 Do you already have rockyou.txt? If so, give me the path.
 Otherwise I can download it for you from SecLists (a well-known,

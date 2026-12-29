@@ -1,0 +1,68 @@
+# The home screen and the files it makes
+
+Part of the [MultiBit `.key` password recovery](../README.md) docs.
+
+## The home screen
+
+Once a wallet is set up, every run lands here. It continues from whatever's on
+disk, nothing re-asked, and leads with the search:
+
+```
+  Where to from here?
+  wallet loaded  ·  3 chunks  ·  word list ready  ·  2.1 billion guesses tried
+
+   1  search on its own   recommended - point it at the hash and walk away
+   2  build an attempt myself
+   3  edit my setup (chunks, word list, wallet)
+   4  what I've tried, or start over
+   5  write hashcat scripts to run myself (advanced)
+   0  quit
+
+  number, or Enter to search:
+```
+
+- **Search on its own** (press Enter) works outward from the shapes near your
+  chunks, cheapest first, and keeps going until it finds the password, you stop
+  it, or everything left would take too long. Walk away and leave it. Stop with
+  Ctrl-C; it resumes from where it stopped next time, nothing lost.
+- **Build an attempt** walks you through a password part by part, any length. For
+  each part you pick what KIND it is: one of your chunks, a word from the list, a
+  common word, some digits or symbols, letters, *anything*, or exact text you
+  type. It builds and runs *exactly* that, sized in plain English first. No
+  pattern is baked in; you compose whatever shape you suspect. (A chunk followed
+  by a few unknown characters? That's a chunk, then "anything" with a length.)
+- **Edit my setup** is where you add or remove chunks (type a new one to add it,
+  or its number with a minus like `-2`), re-point the word list or the wallet, or
+  see the common endings measured from *your* word list.
+- It **skips anything you've already run**, so the running total only climbs and
+  you never repeat work. **What I've tried** lists your runs, and lets you *start
+  over* (clear the history) when you want a clean slate.
+
+Other things that help, any time:
+
+- Add more fragments (**edit my setup → chunks**). More things you actually
+  remember moves the needle further than any wordlist.
+- Open `frags.txt` in a text editor and add exact spellings you recall.
+- Try other password lists: see [Choosing a wordlist](wordlists.md).
+- For full control, run any hashcat attack while still keeping the log:
+  `python3 recover.py --run -- <args>`, explained in
+  [Running hashcat by hand](hashcat-by-hand.md).
+
+## The files it makes
+
+Everything stays in the folder you run it from:
+
+| File | What it is |
+|------|------------|
+| `hash.txt` | the one-line target pulled from your `.key` |
+| `frags.txt` | the fragment variations it built from what you typed |
+| `runlog.txt` | a log of every batch of guesses you've run and its result (never the password) |
+| `hashcat-details.log` | hashcat's full technical output, if you want to dig in (never the password) |
+| `shape-baked.txt` | a temporary word list, only when a shape has a word in the middle |
+| `rockyou.txt` | the password list (if you downloaded it) |
+| `my-attacks.sh` / `my-attacks.bat` | editable example hashcat commands, written by the “write hashcat scripts” option |
+| `workshop.rule` | a temporary hashcat rule file written for a chunk+word attempt |
+
+The recovered password is **never** written to a file; it's shown on screen only.
+These working files are listed in `.gitignore` so you never accidentally share
+them.

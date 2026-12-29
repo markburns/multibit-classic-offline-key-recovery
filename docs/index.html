@@ -64,7 +64,7 @@
     theme: "asciinema"
   };
   AsciinemaPlayer.create("demo.cast", document.getElementById("player-here"), opts);
-  AsciinemaPlayer.create("tails-demo.cast", document.getElementById("player-tails"), opts);
+  AsciinemaPlayer.create("tails-demo.cast", document.getElementById("player-tails"), { ...opts, cols: 132 });
 </script>
 </body>
 </html>

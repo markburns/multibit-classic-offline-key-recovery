@@ -2209,23 +2209,24 @@ def _go_back_prompt():
 
 def _collect_setup():
     """The three setup questions, one cleared screen each, with a one-step back.
-    Back is its own prompt, not folded into a question, so a fragment that
-    happens to be 'b' is never mistaken for it. Returns (key_path, wordlist,
-    frags)."""
+    The back/next prompt sits at the foot of a step, under what it just showed,
+    so it never lands on a cleared screen. It stays its own prompt, not folded
+    into a question, so a fragment that happens to be 'b' is never mistaken for
+    it. Returns (key_path, wordlist, frags)."""
     key_path = wordlist = frags = None
     i = 0
     while i < 3:
         clear_screen()
-        if i > 0 and _go_back_prompt():
-            i -= 1
-            continue
         if i == 0:
             key_path = do_hash_step()
+            pause("  Press Enter for the next step. ")
+            i = 1
         elif i == 1:
             wordlist = do_rockyou_step()
+            i = 0 if _go_back_prompt() else 2
         else:
             frags = do_fragments_step(wordlist)
-        i += 1
+            i = 3
     return key_path, wordlist, frags
 
 

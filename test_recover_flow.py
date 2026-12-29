@@ -379,7 +379,7 @@ class WizardStepTests(FlowHarness):
     def test_steps_run_in_order_going_forward(self):
         calls = []
         self._patch_steps(calls)
-        self.drive(["", ""])                     # continue past steps 2 and 3
+        self.drive([""])                         # Enter at the step-2 foot: carry on
         key, words, frags = recover_ui._collect_setup()
         self.assertEqual([c for c in calls if c != "clear"],
                          ["hash", "rockyou", "frags"])
@@ -388,25 +388,27 @@ class WizardStepTests(FlowHarness):
     def test_b_goes_back_one_step(self):
         calls = []
         self._patch_steps(calls)
-        self.drive(["b", "", ""])                # at step 2 go back to 1, then on
+        self.drive(["b", ""])                    # at the step-2 foot go back to 1, then on
         recover_ui._collect_setup()
         self.assertEqual([c for c in calls if c != "clear"],
-                         ["hash", "hash", "rockyou", "frags"])
+                         ["hash", "rockyou", "hash", "rockyou", "frags"])
 
     def test_the_screen_clears_once_per_step(self):
         calls = []
         self._patch_steps(calls)
-        self.drive(["", ""])
+        self.drive([""])
         recover_ui._collect_setup()
         self.assertEqual(calls.count("clear"), 3)
 
-    def test_no_back_prompt_on_the_first_step(self):
+    def test_first_step_advances_without_a_back_option(self):
         calls = []
         self._patch_steps(calls)
         asked = []
         self.patch("ask", lambda q="": asked.append(q) or "")
         recover_ui._collect_setup()
-        self.assertEqual(len(asked), 2)          # steps 2 and 3 only
+        self.assertEqual(len(asked), 2)          # step 1's pause, then step 2's back prompt
+        self.assertNotIn("go back", asked[0])    # leaving step 1 can't go anywhere back
+        self.assertIn("go back", asked[1])       # leaving step 2 can return to step 1
 
 
 class PrepBeforeOfflineTests(FlowHarness):

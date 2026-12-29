@@ -557,5 +557,48 @@ class RamQuestionTests(unittest.TestCase):
         self.assertEqual(asked, [True])
 
 
+class WipeFlowTests(unittest.TestCase):
+    def setUp(self):
+        self.said = []
+        self.addCleanup(os.chdir, os.getcwd())   # _do_wipe chdirs to LAUNCH_DIR
+        self._save = {n: getattr(recover_ui, n)
+                      for n in ("current_workdir", "wipe_workdir", "say", "yesno",
+                                "rule", "in_ram_mode")}
+        for n, v in self._save.items():
+            self.addCleanup(setattr, recover_ui, n, v)
+        recover_ui.say = lambda msg="": self.said.append(msg)
+        recover_ui.rule = lambda: None
+        recover_ui.in_ram_mode = lambda: False
+
+    def test_offer_does_not_prompt_or_wipe_when_nothing_was_written(self):
+        # the --reveal flow: no working folder exists, so it must not ask and
+        # must not wipe (this is the path that used to shred the repo).
+        recover_ui.current_workdir = lambda: None
+        recover_ui.yesno = lambda *a, **k: self.fail("must not ask to wipe")
+        recover_ui.wipe_workdir = lambda *a, **k: self.fail("must not wipe")
+        self.assertFalse(recover_ui._offer_wipe(default_yes=True, reason="r"))
+
+    def test_do_wipe_with_no_workdir_wipes_nothing(self):
+        recover_ui.current_workdir = lambda: None
+        recover_ui.wipe_workdir = lambda *a, **k: self.fail("must not wipe")
+        recover_ui._do_wipe()
+        self.assertIn("nothing to wipe", "\n".join(self.said))
+
+    def test_do_wipe_targets_the_working_folder_not_the_cwd(self):
+        target = Path("/some/launch/tmp")
+        got = []
+        recover_ui.current_workdir = lambda: target
+        recover_ui.wipe_workdir = lambda wd: got.append(wd) or 3
+        recover_ui._do_wipe()
+        self.assertEqual(got, [target])
+        self.assertIn("Wiped 3 working file(s).", "\n".join(self.said))
+
+    def test_do_wipe_reports_a_guard_refusal(self):
+        recover_ui.current_workdir = lambda: Path("/not/the/workdir")
+        recover_ui.wipe_workdir = lambda wd: -1
+        recover_ui._do_wipe()
+        self.assertIn("won't shred it", "\n".join(self.said))
+
+
 if __name__ == "__main__":
     unittest.main()

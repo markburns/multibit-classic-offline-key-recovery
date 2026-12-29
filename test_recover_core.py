@@ -1114,9 +1114,11 @@ class WorkdirTests(unittest.TestCase):
         self._cwd = os.getcwd()
         self._in = recover._IN_WORKDIR
         self._launch = recover.LAUNCH_DIR
+        self._wd = recover._WORKDIR_PATH
         self.addCleanup(os.chdir, self._cwd)
         self.addCleanup(setattr, recover, "_IN_WORKDIR", self._in)
         self.addCleanup(setattr, recover, "LAUNCH_DIR", self._launch)
+        self.addCleanup(setattr, recover, "_WORKDIR_PATH", self._wd)
 
     def test_enter_workdir_creates_and_enters_tmp_under_launch_dir(self):
         d = tempfile.mkdtemp()
@@ -1127,6 +1129,17 @@ class WorkdirTests(unittest.TestCase):
         recover.enter_workdir()
         self.assertEqual(Path(os.getcwd()).resolve(), (Path(d) / "tmp").resolve())
         self.assertTrue((Path(d) / "tmp").is_dir())
+
+    def test_current_workdir_is_none_until_entered_then_the_tmp_dir(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.chdir(d)
+        self.addCleanup(os.chdir, self._cwd)
+        recover.LAUNCH_DIR = Path(d)
+        recover._WORKDIR_PATH = None
+        self.assertIsNone(recover.current_workdir())
+        recover.enter_workdir()
+        self.assertEqual(recover.current_workdir().resolve(), (Path(d) / "tmp").resolve())
 
     def test_typed_relative_path_resolves_against_the_launch_dir(self):
         recover.LAUNCH_DIR = Path("/home/someone")
@@ -1263,6 +1276,31 @@ class WipeWorkdirTests(unittest.TestCase):
         Path("tmp").mkdir()
         self.assertEqual(recover.wipe_workdir(Path("tmp")), 0)
         self.assertFalse(Path("tmp").exists())
+
+    def test_guarded_dir_returns_minus_one_and_keeps_its_contents(self):
+        # stand the temp dir in as the launch folder: handing that same folder to
+        # wipe_workdir (the --reveal mix-up) must refuse and keep every file.
+        orig = recover.LAUNCH_DIR
+        self.addCleanup(setattr, recover, "LAUNCH_DIR", orig)
+        recover.LAUNCH_DIR = Path(self.outer)
+        keep = Path(self.outer) / "keepme.txt"
+        keep.write_text("not a working file")
+        self.assertEqual(recover.wipe_workdir(Path(self.outer)), -1)
+        self.assertTrue(keep.exists())
+
+
+class UnsafeWipeTargetTests(unittest.TestCase):
+    def test_launch_tool_home_and_root_are_all_refused(self):
+        root = Path(Path.home().anchor or "/")
+        for p in (recover.LAUNCH_DIR, recover.HERE, Path.home(), root):
+            self.assertTrue(recover.unsafe_wipe_target(Path(p)), p)
+
+    def test_a_parent_of_the_tool_is_refused(self):
+        self.assertTrue(recover.unsafe_wipe_target(recover.HERE.parent))
+
+    def test_a_dedicated_working_subfolder_is_allowed(self):
+        self.assertFalse(recover.unsafe_wipe_target(recover.LAUNCH_DIR / "tmp"))
+        self.assertFalse(recover.unsafe_wipe_target(Path("/dev/shm/multibit-recover")))
 
 
 class RamWorkdirTests(unittest.TestCase):

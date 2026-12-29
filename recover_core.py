@@ -50,6 +50,7 @@ WORK_DIR = "tmp"
 LAUNCH_DIR = Path.cwd()
 _IN_WORKDIR = False
 _RAM_MODE = False
+_WORKDIR_PATH = None
 
 
 def ram_workdir_base():
@@ -68,7 +69,7 @@ def enter_workdir(ram=False):
     """Switch into the working directory where every generated file lives. With
     ram=True and a tmpfs available, that directory is in RAM (nothing touches the
     disk); otherwise it's ./tmp under the launch folder. Returns the directory."""
-    global _IN_WORKDIR, _RAM_MODE
+    global _IN_WORKDIR, _RAM_MODE, _WORKDIR_PATH
     base = ram_workdir_base() if ram else None
     if base is not None:
         d = base / "multibit-recover"
@@ -79,11 +80,19 @@ def enter_workdir(ram=False):
     d.mkdir(parents=True, exist_ok=True)
     os.chdir(d)
     _IN_WORKDIR = True
+    _WORKDIR_PATH = d
     return d
 
 
 def in_ram_mode():
     return _RAM_MODE
+
+
+def current_workdir():
+    """The dedicated working folder this run created, or None if the tool never
+    entered one. The --reveal flow writes nothing to disk and so has no workdir;
+    None is the signal that there is nothing to wipe."""
+    return _WORKDIR_PATH
 
 
 def secure_delete(path):
@@ -107,14 +116,36 @@ def secure_delete(path):
     return True
 
 
+def unsafe_wipe_target(workdir):
+    """True if `workdir` is a directory we must never shred: the launch folder,
+    the tool's own folder, the home directory, a filesystem root, or any parent
+    of the tool or the launch folder. Only a dedicated sub-folder is safe to
+    wipe - this is the guard that stops a wipe from eating the whole repo when
+    the caller's idea of the working directory is wrong (e.g. the --reveal flow,
+    which never changes into one)."""
+    try:
+        target = workdir.resolve()
+    except OSError:
+        return True
+    launch = LAUNCH_DIR.resolve()
+    guarded = {Path(target.anchor or "/"), Path.home().resolve(), launch, HERE}
+    if target in guarded:
+        return True
+    return any(target in anchor.parents for anchor in (HERE, launch))
+
+
 def wipe_workdir(workdir):
     """Shred every file under `workdir` (overwrite then unlink) and remove the
-    tree. Returns the count of files removed. Idempotent: a missing directory is
-    zero. The caller must not be inside `workdir` (chdir out first), or the
-    directory itself can't be removed on some systems."""
+    tree. Returns the count of files removed, or -1 if `workdir` is not a safe
+    dedicated working folder (see unsafe_wipe_target) and nothing was touched.
+    Idempotent: a missing directory is zero. The caller must not be inside
+    `workdir` (chdir out first), or the directory itself can't be removed on
+    some systems."""
     workdir = Path(workdir)
     if not workdir.exists():
         return 0
+    if unsafe_wipe_target(workdir):
+        return -1
     removed = 0
     for root, dirs, files in os.walk(workdir, topdown=False):
         for name in files:
@@ -194,7 +225,8 @@ THANKS_CONTACT = ""
 
 __all__ = [
     "HERE", "MODE", "RULES", "WORK_DIR", "LAUNCH_DIR", "enter_workdir", "resolve_input",
-    "ram_workdir_base", "in_ram_mode", "secure_delete", "wipe_workdir",
+    "ram_workdir_base", "in_ram_mode", "current_workdir", "secure_delete",
+    "unsafe_wipe_target", "wipe_workdir",
     "network_reachable",
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
     "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",

@@ -881,10 +881,18 @@ def handoff_to_tails(pw):
 def _do_wipe():
     """Shred the working files and remove the working folder. Steps out of it
     first so it can be removed. After this the session has no state, so callers
-    end rather than continue."""
-    workdir = Path.cwd()
+    end rather than continue. Only ever touches the dedicated working folder: if
+    there isn't one, or it isn't safe to shred, nothing is removed."""
+    workdir = current_workdir()
+    if workdir is None:
+        say(paint("  Nothing was written to disk this run - nothing to wipe.", DIM))
+        return
     os.chdir(LAUNCH_DIR)
     n = wipe_workdir(workdir)
+    if n < 0:
+        say(paint(f"  Left everything in place: {workdir} isn't the working folder, "
+                  "so I won't shred it.", YELLOW))
+        return
     say(paint(f"  Wiped {n} working file(s).", GREEN))
     if not in_ram_mode():
         say(paint("  On an SSD or USB stick, overwriting can't fully guarantee the old "
@@ -894,7 +902,11 @@ def _do_wipe():
 
 def _offer_wipe(default_yes, reason):
     """Offer to shred everything the tool wrote. Returns True if it wiped (the
-    caller should then end, since the working folder is gone)."""
+    caller should then end, since the working folder is gone). When the run
+    wrote nothing to disk - the --reveal flow - there is nothing to wipe, so it
+    doesn't ask (and never risks the folder the tool was launched from)."""
+    if current_workdir() is None:
+        return False
     rule()
     say(reason)
     if in_ram_mode():

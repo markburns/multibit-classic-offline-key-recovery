@@ -81,6 +81,9 @@ have to be). Treat `tmp/` as sensitive, and wipe it when you're done.
 The tool offers to wipe everything after a successful sweep, and you can trigger
 it yourself from **what I've tried, or start over** (the `w` option). It
 overwrites each working file with random bytes and deletes the `tmp/` folder.
+The wipe only ever touches that working folder — never the directory you launched
+from, your tool copy, or anything above it. The `--reveal` step writes nothing to
+disk, so there it has nothing to wipe and doesn't ask.
 
 One honest limit: on an SSD or a USB stick, overwriting in place is **not** a
 guarantee the old bytes are gone, because the drive may have written them to a

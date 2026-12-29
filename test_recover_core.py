@@ -1355,16 +1355,27 @@ class DecryptStrippedRoundTripTests(unittest.TestCase):
 
     def _make_key(self, pw_bytes, plaintext):
         import subprocess
-        env = {k.encode(): v.encode() for k, v in os.environ.items()
-               if k.isascii() and v.isascii()}
-        env[b"MB_PASS"] = pw_bytes
+        # Mirror decrypt_to_wif: bytes env + argv survive execve verbatim on
+        # POSIX; Windows CreateProcess only takes strings, so take the same
+        # latin-1 string path there (enough for ASCII passwords).
+        if os.name == "posix":
+            env = {k.encode(): v.encode() for k, v in os.environ.items()
+                   if k.isascii() and v.isascii()}
+            env[b"MB_PASS"] = pw_bytes
+            argv = [b"openssl", b"enc", b"-e", b"-aes-256-cbc", b"-md", b"md5",
+                    b"-pass", b"env:MB_PASS"]
+        else:
+            env = dict(os.environ, MB_PASS=pw_bytes.decode("latin-1"))
+            argv = ["openssl", "enc", "-e", "-aes-256-cbc", "-md", "md5",
+                    "-pass", "env:MB_PASS"]
         enc = subprocess.run(
-            [b"openssl", b"enc", b"-e", b"-aes-256-cbc", b"-md", b"md5",
-             b"-pass", b"env:MB_PASS"],
-            input=plaintext, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            argv, input=plaintext, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         Path("wallet.key").write_text(base64.b64encode(enc.stdout).decode())
         return "wallet.key"
 
+    @unittest.skipIf(os.name == "nt",
+                     "stripped high bytes can't pass through a Windows env var")
     def test_stripped_bytes_decrypt_and_utf8_does_not(self):
         pw = "caf\u00e9\u20ac"
         raw = recover.multibit_truncate(pw)
@@ -1374,6 +1385,8 @@ class DecryptStrippedRoundTripTests(unittest.TestCase):
         # feeding the UTF-8 form instead does not
         self.assertFalse(recover.looks_like_wif(recover.decrypt_to_wif(key, pw)))
 
+    @unittest.skipIf(os.name == "nt",
+                     "stripped high bytes can't pass through a Windows env var")
     def test_decrypt_best_finds_the_stripped_form(self):
         pw = "\u043f\u0430\u0440\u043e\u043b\u044c"   # 'пароль'
         raw = recover.multibit_truncate(pw)

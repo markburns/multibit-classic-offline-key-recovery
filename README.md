@@ -17,6 +17,11 @@ finding the password, then revealing the key and walking through the sweep.](doc
 ![A run that stops once the password is found, shows it to write down, and hands
 off to a clean Tails machine for the reveal.](docs/tails-demo.gif)
 
+**When the quick shapes miss** - the fast guesses don't land it, so the tool lays out the longer-shot attacks with time estimates; pick one and leave it running:
+
+![A run where the common shapes don't find the password, so the tool lists the
+parked longer-shot attacks with rough time estimates to choose from.](docs/unattended.gif)
+
 Only ever do this for a wallet **you own**. Keep your computer offline and work
 on a **copy** of your `.key` file. If you want to know why it is safe to run
 before you start, read [How to trust this](docs/trust.md).

@@ -43,6 +43,10 @@
   <p class="cap">Crack here, carry the password on paper, and reveal the key offline on Tails.</p>
   <div class="player" id="player-tails"></div>
 
+  <h2>When the quick shapes miss</h2>
+  <p class="cap">The fast guesses don’t land it, so the tool lays out the longer-shot attacks with time estimates — pick one and leave it running.</p>
+  <div class="player" id="player-search"></div>
+
   <div class="note">
     <strong>This is a demo wallet.</strong> The <code>.key</code>, password
     (<code>hunter2</code>) and private key shown here were forged just for the
@@ -65,6 +69,7 @@
   };
   AsciinemaPlayer.create("demo.cast", document.getElementById("player-here"), opts);
   AsciinemaPlayer.create("tails-demo.cast", document.getElementById("player-tails"), { ...opts, cols: 132 });
+  AsciinemaPlayer.create("unattended.cast", document.getElementById("player-search"), { ...opts, cols: 132 });
 </script>
 </body>
 </html>

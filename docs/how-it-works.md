@@ -19,6 +19,8 @@ It walks through four steps and explains each one as it goes:
    that use them, and keeps the plain whole-list sweeps as the fallback after:
    - each chunk you remember + a few digits (like a year on the end)
    - each chunk + one or two symbols
+   - each chunk + a stray trailing space, tab or line break (MultiBit kept those
+     bytes, so a password pasted from a spreadsheet can carry an invisible one)
    - each chunk + a word from the list (this one usually cracks "a bit I
      remember + some common word" passwords)
    - one chunk you remember + another chunk (passwords made of two bits)

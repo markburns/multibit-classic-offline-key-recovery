@@ -839,10 +839,13 @@ def reveal_here(pw):
     if not camera_warning("your PASSWORD and PRIVATE KEY (they control the coins)"):
         say("  Okay - not showing it. Come back from the menu when the screen's private.")
         return
-    wif, _used = decrypt_best(key_path, pw)
+    wif, used = decrypt_best(key_path, pw)
     if not wif:
         say("  Couldn't unlock the key (wrong .key file, or openssl missing).")
         return
+    if used != pw.encode("utf-8"):
+        say(paint("  (your password had an invisible trailing character, or one "
+                  "MultiBit stored specially; the key below already accounts for it)", DIM))
     _show_key_and_guide(wif, pw)
 
 
@@ -2200,6 +2203,11 @@ def first_run_setup(hashcat):
          "a chunk you remember, then one or two symbols.",
          n_frags * mask_keyspace("?s?s"),
          f"{c1}!, {c2}!@, {c3}#"),
+        (["-1", WS_CHARSET_HEX, "--hex-charset", "--increment", "-a", "6", frags, "?1?1"], True,
+         "a chunk you remember, then a stray space, tab or line break\n"
+         "  (an invisible slip from pasting - MultiBit kept those bytes).",
+         n_frags * (4 + 4 * 4),
+         f"'{c1} ', '{c2}' + a line break, '{c3}' + tab"),
         (["-a", "0", wordlist, "-r", FRAG_RULE_FILE], True,
          "a chunk you remember, then a word from the list.",
          n_frags * n_words,

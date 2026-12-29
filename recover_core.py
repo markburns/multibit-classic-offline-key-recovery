@@ -131,6 +131,7 @@ __all__ = [
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
     "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "decrypt_best",
+    "WS_CHARSET_HEX", "ws_trailings",
     "log", "load_prefs", "save_prefs", "_human",
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
     "_prepend_rule", "_sample_chunks", "write_prepend_rules", "_mask_escape",
@@ -342,6 +343,26 @@ def write_truncated_wordlist(words, out_path=MULTIBIT_WORDLIST):
             f.write(b + b"\n")
             written += 1
     return written, skipped
+
+
+# A password pasted from a spreadsheet or another field often carries a stray
+# trailing space, tab, or line break the person never sees. MultiBit hashed
+# those bytes as part of the password, so the real password can be "theirs" plus
+# one or two of these. hashcat tests them as a mask of this exact byte set (given
+# as hex so a carriage return and newline survive - a .hcchr file would have them
+# stripped as its own line ending). The same bytes drive the reveal's fallback.
+WS_CHARSET_HEX = "20090d0a"           # space, tab, CR, LF
+_WS_BYTES = bytes.fromhex(WS_CHARSET_HEX)
+
+
+def ws_trailings(max_len=2):
+    """Every trailing run of 1..max_len whitespace/control bytes a pasted
+    password might carry, as bytes - for the reveal to retry a found or typed
+    password that is right but for an invisible trailing character."""
+    out = []
+    for n in range(1, max_len + 1):
+        out.extend(bytes(combo) for combo in itertools.product(_WS_BYTES, repeat=n))
+    return out
 
 
 _B58 = set("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")
@@ -735,8 +756,9 @@ def _fast_wordmask(args):
     custom charsets move INTO the file as leading comma columns on each line
     (?l?u,word?1?1) instead of staying on the command line. Anything that isn't
     this shape is returned unchanged."""
-    if "-a" not in args:
-        return args
+    if "-a" not in args or "--hex-charset" in args:
+        return args          # a hex-charset hybrid (the whitespace pass) can't be
+        #                      folded into a comma-column mask file; run it as-is
     i = args.index("-a")
     rest = args[i + 2:]
     if args[i + 1] != "6" or len(rest) != 2:
@@ -1757,22 +1779,32 @@ def decrypt_to_wif(key_path, pw, pw_bytes=None):
 
 
 def decrypt_best(key_path, pw):
-    """Reveal the key for a typed password, trying both encodings MultiBit might
-    have used: the normal one (pw as UTF-8) and the buggy high-byte-stripped one
-    (multibit_truncate). Returns (wif_text, pw_bytes_used), or (None, None). The
-    stripped form is only tried when it differs, i.e. the password has non-ASCII
-    characters, and only its result is accepted when it actually decrypts to a
-    WIF - so an ordinary password is unaffected."""
+    """Reveal the key for a typed or found password, trying the encodings and
+    trailing bytes MultiBit might have stored, and keeping whichever actually
+    decrypts to a WIF. Returns (wif_text, pw_bytes_used), or the normal attempt's
+    raw output if none decrypts cleanly. The variations:
+
+      - pw as UTF-8 (the ordinary case: tried first, nothing else runs if it works)
+      - pw high-byte-stripped (multibit_truncate), only when pw has non-ASCII
+      - either of those plus a trailing space / tab / CR / LF run (1-2 bytes), the
+        invisible paste artifact
+
+    An ordinary password decrypts on the first try, so the extra attempts only run
+    when the plain one fails - they never change a clean result."""
     plain = decrypt_to_wif(key_path, pw)
     if looks_like_wif(plain):
         return plain, pw.encode("utf-8")
+    bases = [pw.encode("utf-8")]
     if has_non_ascii(pw):
-        tb = multibit_truncate(pw)
-        stripped = decrypt_to_wif(key_path, pw, pw_bytes=tb)
-        if looks_like_wif(stripped):
-            return stripped, tb
-    # nothing decrypted cleanly: fall back to the normal attempt's raw output, so
-    # the caller still shows something rather than silently nothing
+        bases.append(multibit_truncate(pw))
+    for base in bases:
+        for tail in [b""] + ws_trailings():
+            cand = base + tail
+            if cand == pw.encode("utf-8"):
+                continue                       # already tried as `plain`
+            wif = decrypt_to_wif(key_path, pw, pw_bytes=cand)
+            if looks_like_wif(wif):
+                return wif, cand
     return plain, pw.encode("utf-8")
 
 

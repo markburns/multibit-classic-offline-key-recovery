@@ -1214,6 +1214,19 @@ class LooksLikeWifTests(unittest.TestCase):
         self.assertFalse(recover.looks_like_wif(""))
 
 
+class WsTrailingsTests(unittest.TestCase):
+    def test_counts_and_membership(self):
+        tails = recover.ws_trailings(2)
+        self.assertEqual(len(tails), 4 + 16)            # 4 one-byte + 16 two-byte
+        self.assertIn(b"\r\n", tails)                   # the Excel-paste CR+LF
+        self.assertIn(b" ", tails)
+        self.assertIn(b"\t", tails)
+
+    def test_length_one_only(self):
+        self.assertEqual(sorted(recover.ws_trailings(1)),
+                         sorted([b" ", b"\t", b"\r", b"\n"]))
+
+
 @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
 class DecryptStrippedRoundTripTests(unittest.TestCase):
     """A password MultiBit stored with its high bytes stripped round-trips only
@@ -1263,6 +1276,19 @@ class DecryptStrippedRoundTripTests(unittest.TestCase):
         wif, used = recover.decrypt_best(key, pw)
         self.assertTrue(recover.looks_like_wif(wif))
         self.assertEqual(used, b"hunter2")
+
+    def test_decrypt_best_recovers_a_trailing_crlf(self):
+        # the wallet was made with "secret\r\n"; the person types/finds "secret"
+        key = self._make_key(b"secret\r\n", self.WIF.encode())
+        wif, used = recover.decrypt_best(key, "secret")
+        self.assertTrue(recover.looks_like_wif(wif))
+        self.assertEqual(used, b"secret\r\n")
+
+    def test_decrypt_best_recovers_a_trailing_space(self):
+        key = self._make_key(b"hunter2 ", self.WIF.encode())
+        wif, used = recover.decrypt_best(key, "hunter2")
+        self.assertTrue(recover.looks_like_wif(wif))
+        self.assertEqual(used, b"hunter2 ")
 
 
 if __name__ == "__main__":

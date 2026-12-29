@@ -31,3 +31,7 @@
 
 __pycache__/
 *.pyc
+
+# Decrypted key material and decrypt scratch - NEVER commit these.
+dec*.txt
+*-dec.txt

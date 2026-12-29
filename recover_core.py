@@ -49,14 +49,87 @@ RULES = HERE / "rules" / "mutations.rule"
 WORK_DIR = "tmp"
 LAUNCH_DIR = Path.cwd()
 _IN_WORKDIR = False
+_RAM_MODE = False
 
 
-def enter_workdir():
-    d = LAUNCH_DIR / WORK_DIR
-    d.mkdir(exist_ok=True)
+def ram_workdir_base():
+    """A RAM-backed directory to hold the working files, or None if this system
+    has no obvious one. Linux and Tails expose a tmpfs at /dev/shm; nothing is
+    written to persistent disk there, and it clears on reboot. macOS and Windows
+    have no standard equivalent, so there RAM mode isn't offered."""
+    p = Path("/dev/shm")
+    try:
+        return p if p.is_dir() and os.access(p, os.W_OK) else None
+    except OSError:
+        return None
+
+
+def enter_workdir(ram=False):
+    """Switch into the working directory where every generated file lives. With
+    ram=True and a tmpfs available, that directory is in RAM (nothing touches the
+    disk); otherwise it's ./tmp under the launch folder. Returns the directory."""
+    global _IN_WORKDIR, _RAM_MODE
+    base = ram_workdir_base() if ram else None
+    if base is not None:
+        d = base / "multibit-recover"
+        _RAM_MODE = True
+    else:
+        d = LAUNCH_DIR / WORK_DIR
+        _RAM_MODE = False
+    d.mkdir(parents=True, exist_ok=True)
     os.chdir(d)
-    global _IN_WORKDIR
     _IN_WORKDIR = True
+    return d
+
+
+def in_ram_mode():
+    return _RAM_MODE
+
+
+def secure_delete(path):
+    """Overwrite a file with random bytes, then remove it. Best effort: the
+    overwrite is skipped on any error, and on an SSD or USB stick it is not a
+    guarantee (wear-levelling can leave the old bytes in a spare block). Returns
+    True if the file is gone afterwards."""
+    path = Path(path)
+    try:
+        size = path.stat().st_size
+        with open(path, "r+b", buffering=0) as f:
+            f.write(os.urandom(size))
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        pass
+    try:
+        path.unlink()
+    except OSError:
+        return not path.exists()
+    return True
+
+
+def wipe_workdir(workdir):
+    """Shred every file under `workdir` (overwrite then unlink) and remove the
+    tree. Returns the count of files removed. Idempotent: a missing directory is
+    zero. The caller must not be inside `workdir` (chdir out first), or the
+    directory itself can't be removed on some systems."""
+    workdir = Path(workdir)
+    if not workdir.exists():
+        return 0
+    removed = 0
+    for root, dirs, files in os.walk(workdir, topdown=False):
+        for name in files:
+            if secure_delete(Path(root) / name):
+                removed += 1
+        for name in dirs:
+            try:
+                (Path(root) / name).rmdir()
+            except OSError:
+                pass
+    try:
+        workdir.rmdir()
+    except OSError:
+        pass
+    return removed
 
 
 def network_reachable(host="1.1.1.1", port=443, timeout=2.0):
@@ -121,6 +194,7 @@ THANKS_CONTACT = ""
 
 __all__ = [
     "HERE", "MODE", "RULES", "WORK_DIR", "LAUNCH_DIR", "enter_workdir", "resolve_input",
+    "ram_workdir_base", "in_ram_mode", "secure_delete", "wipe_workdir",
     "network_reachable",
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
     "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",

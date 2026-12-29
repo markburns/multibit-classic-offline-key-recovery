@@ -27,7 +27,8 @@ class FlowHarness(unittest.TestCase):
         os.chdir(d)
         self.addCleanup(os.chdir, cwd)
         self.said = []
-        self.patch("enter_workdir", lambda: None)   # tests manage their own cwd
+        self.patch("enter_workdir", lambda *a, **k: None)   # tests manage their own cwd
+        self.patch("_do_wipe", lambda: None)                # never shred a test's tempdir
         self.patch("network_reachable", lambda *a, **k: False)  # never hit the real net
         self.patch("clear_screen", lambda: None)
 
@@ -92,6 +93,14 @@ class HomeScreenTests(FlowHarness):
         self.drive(["0"])
         recover_ui.home("hc")
         self.assertEqual(calls, [])
+
+    def test_quit_offers_to_wipe_and_declining_keeps_state(self):
+        self.patch("unattended", lambda *a, **k: None)
+        self.drive(["0", "n"])             # quit, then decline the wipe offer
+        recover_ui.home("hc")
+        screen = self.screen()
+        self.assertIn("Wipe the working files", screen)
+        self.assertIn("pick up where you left off", screen)
 
     def test_bad_input_reprompts_without_running_anything(self):
         calls = []

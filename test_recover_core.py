@@ -1214,6 +1214,80 @@ class LooksLikeWifTests(unittest.TestCase):
         self.assertFalse(recover.looks_like_wif(""))
 
 
+class SecureDeleteTests(unittest.TestCase):
+    def setUp(self):
+        self._cwd = os.getcwd()
+        self.d = tempfile.mkdtemp()
+        os.chdir(self.d)
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+
+    def test_overwrites_and_removes_a_file(self):
+        p = Path("secret.txt")
+        p.write_text("my remembered chunk")
+        self.assertTrue(recover.secure_delete(p))
+        self.assertFalse(p.exists())
+
+    def test_missing_file_is_tolerated(self):
+        self.assertTrue(recover.secure_delete(Path("nope.txt")))
+
+    def test_empty_file_is_removed(self):
+        p = Path("empty")
+        p.touch()
+        self.assertTrue(recover.secure_delete(p))
+        self.assertFalse(p.exists())
+
+
+class WipeWorkdirTests(unittest.TestCase):
+    def setUp(self):
+        self._cwd = os.getcwd()
+        self.outer = tempfile.mkdtemp()
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(shutil.rmtree, self.outer, ignore_errors=True)
+        os.chdir(self.outer)
+
+    def test_shreds_every_file_and_removes_the_tree(self):
+        wd = Path("tmp")
+        (wd / "sub").mkdir(parents=True)
+        for name in ("frags.txt", "frags-bases.txt", "hash.txt",
+                     "recover-prefs.json", "sub/chunk-masks.hcmask"):
+            (wd / name).write_text("x")
+        removed = recover.wipe_workdir(wd)
+        self.assertEqual(removed, 5)
+        self.assertFalse(wd.exists())
+
+    def test_missing_dir_is_zero(self):
+        self.assertEqual(recover.wipe_workdir(Path("gone")), 0)
+
+    def test_idempotent_on_empty_dir(self):
+        Path("tmp").mkdir()
+        self.assertEqual(recover.wipe_workdir(Path("tmp")), 0)
+        self.assertFalse(Path("tmp").exists())
+
+
+class RamWorkdirTests(unittest.TestCase):
+    def test_ram_base_is_a_dir_or_none(self):
+        base = recover.ram_workdir_base()
+        self.assertTrue(base is None or base.is_dir())
+
+    def test_enter_workdir_falls_back_to_disk_without_tmpfs(self):
+        self._cwd = os.getcwd()
+        d = tempfile.mkdtemp()
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        # restore the module globals enter_workdir mutates, so nothing leaks
+        self.addCleanup(setattr, recover, "LAUNCH_DIR", recover.LAUNCH_DIR)
+        self.addCleanup(setattr, recover, "_IN_WORKDIR", recover._IN_WORKDIR)
+        self.addCleanup(setattr, recover, "_RAM_MODE", recover._RAM_MODE)
+        recover.LAUNCH_DIR = Path(d)
+        old = recover.ram_workdir_base
+        recover.ram_workdir_base = lambda: None     # pretend no tmpfs
+        self.addCleanup(setattr, recover, "ram_workdir_base", old)
+        used = recover.enter_workdir(ram=True)
+        self.assertEqual(used.resolve(), (Path(d) / "tmp").resolve())
+        self.assertFalse(recover.in_ram_mode())
+
+
 class WsTrailingsTests(unittest.TestCase):
     def test_counts_and_membership(self):
         tails = recover.ws_trailings(2)

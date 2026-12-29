@@ -24,6 +24,13 @@ No second computer? At least switch Wi-Fi off while the search runs and while th
 key or password is on screen. Turn it back on only to fetch the word list up
 front and to send the coins at the end.
 
+One residue to know about: once you've run it, the `tmp/` folder holds the
+chunks you remember in plaintext, and if you carry the folder on a USB stick that
+stick carries them too. Wipe `tmp/` when you're finished (the tool offers to, or
+see [Wiping it all](everyday-use.md#wiping-it-all)), and don't reuse the stick
+for anything else without wiping it first. On amnesic Tails this doesn't apply,
+because nothing is written to disk.
+
 ## Broadcasting without putting the computer online
 
 A signed transaction is **not secret**. It can only move the coins to the

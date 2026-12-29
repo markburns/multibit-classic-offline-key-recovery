@@ -656,6 +656,8 @@ def _show_key_and_guide(wif, pw=None):
     _hide_after()
     broadcast_step()
     closing_note()
+    _offer_wipe(default_yes=True,
+                reason=paint("  The coins are on their way, so nothing here is needed now.", BOLD))
 
 
 def _must_confirm(question, *advice):
@@ -874,6 +876,36 @@ def handoff_to_tails(pw):
     say("      the private key offline and guides the sweep from there.")
     say()
     say("  Nothing secret has touched your network. The hard part is done.")
+
+
+def _do_wipe():
+    """Shred the working files and remove the working folder. Steps out of it
+    first so it can be removed. After this the session has no state, so callers
+    end rather than continue."""
+    workdir = Path.cwd()
+    os.chdir(LAUNCH_DIR)
+    n = wipe_workdir(workdir)
+    say(paint(f"  Wiped {n} working file(s).", GREEN))
+    if not in_ram_mode():
+        say(paint("  On an SSD or USB stick, overwriting can't fully guarantee the old "
+                  "bytes are gone (wear-levelling). For that, use amnesic Tails or "
+                  "full-disk encryption.", DIM))
+
+
+def _offer_wipe(default_yes, reason):
+    """Offer to shred everything the tool wrote. Returns True if it wiped (the
+    caller should then end, since the working folder is gone)."""
+    rule()
+    say(reason)
+    if in_ram_mode():
+        say(paint("  (RAM mode: these files are in memory and clear on reboot anyway.)", DIM))
+    say("  This overwrites and deletes the working files - your chunks, the hash,")
+    say("  the logs, all of it. Your .key file and your wordlist are not touched.")
+    if not yesno("  Wipe the working files now?", default_yes=default_yes):
+        say(paint("  Left in place.", DIM))
+        return False
+    _do_wipe()
+    return True
 
 
 def closing_note():
@@ -1989,10 +2021,18 @@ def _setup_status(frags, wordlist):
 def _history_menu():
     _show_history()
     say()
-    say("  " + paint("c", BOLD, CYAN) + "  start over (clear it all)      "
-        + paint("Enter", BOLD) + "  back")
-    if ask("  > ").strip().lower() == "c":
+    say("  " + paint("c", BOLD, CYAN) + "  start over (clear attempts, keep your setup)")
+    say("  " + paint("w", BOLD, CYAN)
+        + "  wipe everything from this computer (chunks, wallet, logs)")
+    say("  " + paint("Enter", BOLD) + "  back")
+    choice = ask("  > ").strip().lower()
+    if choice == "c":
         _clear_history()
+    elif choice == "w":
+        if _offer_wipe(default_yes=False,
+                       reason=paint("  Wipe everything the tool wrote on this computer.", BOLD)):
+            say("  Done. Run " + paint("python3 recover.py", CYAN) + " to start over.")
+            sys.exit(0)
 
 
 def _edit_setup(wordlist):
@@ -2084,8 +2124,12 @@ def home(hashcat):
             continue
         choice = int(raw)
         if choice == 0:
-            say("  Stopped for now. Run " + paint("python3 recover.py", CYAN)
-                + " to pick up where you left off.")
+            if _offer_wipe(default_yes=False, reason=paint("  Stopping for now.", BOLD)):
+                say("  All clear. Run " + paint("python3 recover.py", CYAN)
+                    + " to start fresh.")
+            else:
+                say("  Stopped for now. Run " + paint("python3 recover.py", CYAN)
+                    + " to pick up where you left off.")
             return
         pw = None
         if choice == 1:
@@ -2246,7 +2290,14 @@ def main():
     _enable_utf8()
     if "--reveal" in sys.argv[1:]:
         return reveal_standalone()
-    enter_workdir()
+    want_ram = "--ram" in sys.argv[1:]
+    enter_workdir(ram=want_ram)
+    if want_ram and not in_ram_mode():
+        say(paint("  --ram needs a RAM disk (tmpfs), which this system doesn't offer; "
+                  "using the tmp/ folder on disk instead.", YELLOW))
+    elif in_ram_mode():
+        say(paint("  RAM mode: working files are held in memory (/dev/shm), not on "
+                  "disk, and clear on reboot.", DIM))
     if "--run" in sys.argv[1:]:
         return run_custom(sys.argv[1:])
     hashcat = find_hashcat()

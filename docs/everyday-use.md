@@ -50,19 +50,54 @@ Other things that help, any time:
 
 ## The files it makes
 
-Everything stays in the folder you run it from:
+Everything stays in a `tmp/` folder inside the directory you run it from (or in
+RAM, if you start it with `--ram`; see below):
 
 | File | What it is |
 |------|------------|
 | `hash.txt` | the one-line target pulled from your `.key` |
 | `frags.txt` | the fragment variations it built from what you typed |
-| `runlog.txt` | a log of every batch of guesses you've run and its result (never the password) |
-| `hashcat-details.log` | hashcat's full technical output, if you want to dig in (never the password) |
+| `frags-bases.txt` | the chunks you typed, exactly as entered |
+| `frags-endings.json` | the endings you chose or it suggested |
+| `frags-multibit.txt` | your chunks re-encoded for the non-Latin pass (raw bytes) |
+| `frags-prepend.rule` / `workshop.rule` / `shape.rule` | your chunks baked into hashcat rules |
+| `chunk-masks.hcmask` | your chunks embedded in hashcat masks |
+| `runlog.txt` | a log of every batch run and its result (never the password) |
+| `hashcat-details.log` | hashcat's full technical output (never the password) |
 | `shape-baked.txt` | a temporary word list, only when a shape has a word in the middle |
 | `rockyou.txt` | the password list (if you downloaded it) |
+| `recover-prefs.json` | your preferences, and the path to your `.key` file |
+| `.recover-runs/` · `.recover-delta` | resume points, so a stopped batch picks up where it left off |
 | `my-attacks.sh` / `my-attacks.bat` | editable example hashcat commands, written by the “write hashcat scripts” option |
-| `workshop.rule` | a temporary hashcat rule file written for a chunk+word attempt |
 
 The recovered password is **never** written to a file; it's shown on screen only.
 These working files are listed in `.gitignore` so you never accidentally share
-them.
+them. But the chunks you remember **are** stored in plaintext across several of
+the files above (hashcat reads its word lists and rules as plain text, so they
+have to be). Treat `tmp/` as sensitive, and wipe it when you're done.
+
+## Wiping it all
+
+The tool offers to wipe everything after a successful sweep, and you can trigger
+it yourself from **what I've tried, or start over** (the `w` option). It
+overwrites each working file with random bytes and deletes the `tmp/` folder.
+
+One honest limit: on an SSD or a USB stick, overwriting in place is **not** a
+guarantee the old bytes are gone, because the drive may have written them to a
+spare block (wear-levelling). If you copied the folder onto a USB stick to run on
+another machine, that stick holds your chunks too. For a real guarantee, work on
+an amnesic Tails system (nothing is written to disk) or a full-disk-encrypted
+machine. You can also wipe by hand:
+
+```
+rm -rf tmp            # Mac / Linux
+rmdir /s /q tmp       # Windows
+```
+
+## Keeping the fragments in RAM only
+
+Start the tool with `python3 recover.py --ram` on Linux or Tails to keep all the
+working files in memory (`/dev/shm`) instead of on disk. Nothing is written to
+persistent storage, and everything clears on reboot. The trade-off: progress
+doesn't survive a reboot, and macOS and Windows have no standard RAM disk, so
+there the tool tells you and falls back to `tmp/` on disk.

@@ -51,7 +51,7 @@ Other things that help, any time:
 ## The files it makes
 
 Everything stays in a `tmp/` folder inside the directory you run it from (or in
-RAM, if you start it with `--ram`; see below):
+RAM, if you choose that when it asks; see below):
 
 | File | What it is |
 |------|------------|
@@ -96,8 +96,11 @@ rmdir /s /q tmp       # Windows
 
 ## Keeping the fragments in RAM only
 
-Start the tool with `python3 recover.py --ram` on Linux or Tails to keep all the
-working files in memory (`/dev/shm`) instead of on disk. Nothing is written to
-persistent storage, and everything clears on reboot. The trade-off: progress
-doesn't survive a reboot, and macOS and Windows have no standard RAM disk, so
-there the tool tells you and falls back to `tmp/` on disk.
+On Linux or Tails, the tool asks at the start where to keep the working files:
+on disk or in memory. In memory (`/dev/shm`) nothing is written to persistent
+storage and everything clears on reboot, so the chunks you typed never touch the
+disk. The trade-off is that a search can't span a reboot, which matters for a
+hard password you want to grind at over days or weeks; on disk it stops and
+resumes. It only asks on a fresh start, so resuming an existing search doesn't
+prompt again. macOS and Windows have no standard RAM disk, so there it doesn't
+ask and always uses the `tmp/` folder on disk.

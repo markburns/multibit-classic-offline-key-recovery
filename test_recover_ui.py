@@ -513,5 +513,49 @@ class NonLatinQuestionTests(unittest.TestCase):
         self.assertFalse(recover_ui.load_prefs().get("nonlatin"))
 
 
+class RamQuestionTests(unittest.TestCase):
+    def setUp(self):
+        self._cwd = os.getcwd()
+        self.d = Path(tempfile.mkdtemp())
+        os.chdir(self.d)
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.addCleanup(setattr, recover_ui, "say", recover_ui.say)
+        self.addCleanup(setattr, recover_ui, "rule", recover_ui.rule)
+        self.addCleanup(setattr, recover_ui, "yesno", recover_ui.yesno)
+        self.addCleanup(setattr, recover_ui, "ram_workdir_base", recover_ui.ram_workdir_base)
+        self.addCleanup(setattr, recover_ui, "LAUNCH_DIR", recover_ui.LAUNCH_DIR)
+        recover_ui.say = lambda *a, **k: None
+        recover_ui.rule = lambda *a, **k: None
+        recover_ui.LAUNCH_DIR = self.d
+
+    def test_no_ram_disk_means_disk_without_asking(self):
+        recover_ui.ram_workdir_base = lambda: None
+        recover_ui.yesno = lambda *a, **k: self.fail("should not ask")
+        self.assertFalse(recover_ui._decide_ram())
+
+    def test_a_disk_session_already_under_way_resumes_on_disk(self):
+        recover_ui.ram_workdir_base = lambda: self.d / "shm"
+        (self.d / recover_ui.WORK_DIR).mkdir()
+        (self.d / recover_ui.WORK_DIR / "hash.txt").write_text("x")
+        recover_ui.yesno = lambda *a, **k: self.fail("should not ask")
+        self.assertFalse(recover_ui._decide_ram())
+
+    def test_a_ram_session_already_under_way_resumes_in_ram(self):
+        shm = self.d / "shm"
+        (shm / "multibit-recover").mkdir(parents=True)
+        (shm / "multibit-recover" / "hash.txt").write_text("x")
+        recover_ui.ram_workdir_base = lambda: shm
+        recover_ui.yesno = lambda *a, **k: self.fail("should not ask")
+        self.assertTrue(recover_ui._decide_ram())
+
+    def test_a_fresh_start_asks(self):
+        recover_ui.ram_workdir_base = lambda: self.d / "shm"
+        asked = []
+        recover_ui.yesno = lambda *a, **k: asked.append(True) or True
+        self.assertTrue(recover_ui._decide_ram())
+        self.assertEqual(asked, [True])
+
+
 if __name__ == "__main__":
     unittest.main()

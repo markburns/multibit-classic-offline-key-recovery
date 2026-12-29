@@ -1404,6 +1404,41 @@ def _ask_part(frags, wordlist, segments=()):
     return ("set", cls, lo, hi)
 
 
+def _ask_ram():
+    """Ask whether to keep the working files in memory instead of on disk. The
+    honest trade-off: memory leaves nothing behind but clears on reboot, so a
+    search can't be stopped and resumed days later; disk resumes for weeks but
+    the chunks sit there until wiped."""
+    rule()
+    say(paint("  Where should I keep the working files?", BOLD))
+    say("  As it runs, this tool writes the chunks you remember into a working")
+    say("  folder, along with word lists, the hash from your .key, and logs. I can")
+    say("  keep that folder in memory instead of on your disk.")
+    say()
+    say("  " + paint("On disk", BOLD) + " lets a long search run for weeks. Stop any time,")
+    say("  reboot, come back, and it picks up where it left off. The chunks you")
+    say("  typed stay on disk until you wipe them (it offers to when you're done).")
+    say("  " + paint("In memory", BOLD) + " leaves nothing on disk at all. Cleaner and safer,")
+    say("  but it clears on reboot, so a search can't span reboots - each start is")
+    say("  fresh.")
+    return yesno("  Keep the working files in memory only?", default_yes=False)
+
+
+def _decide_ram():
+    """Decide where the working files go. Only Linux and Tails have a RAM disk,
+    so elsewhere it's always disk and nothing is asked. A search already under
+    way (on disk, or in memory this same boot) is resumed as it is; only a fresh
+    start asks."""
+    base = ram_workdir_base()
+    if base is None:
+        return False
+    if (LAUNCH_DIR / WORK_DIR / "hash.txt").is_file():
+        return False
+    if (base / "multibit-recover" / "hash.txt").is_file():
+        return True
+    return _ask_ram()
+
+
 def _ask_nonlatin():
     """The start question: did the password have non-Latin or accented characters?
     MultiBit mangled those when it stored them, so they need a different pass.
@@ -2290,14 +2325,10 @@ def main():
     _enable_utf8()
     if "--reveal" in sys.argv[1:]:
         return reveal_standalone()
-    want_ram = "--ram" in sys.argv[1:]
-    enter_workdir(ram=want_ram)
-    if want_ram and not in_ram_mode():
-        say(paint("  --ram needs a RAM disk (tmpfs), which this system doesn't offer; "
-                  "using the tmp/ folder on disk instead.", YELLOW))
-    elif in_ram_mode():
-        say(paint("  RAM mode: working files are held in memory (/dev/shm), not on "
-                  "disk, and clear on reboot.", DIM))
+    enter_workdir(ram=_decide_ram())
+    if in_ram_mode():
+        say(paint("  Keeping the working files in memory only. Nothing is written to "
+                  "disk, and it clears on reboot.", DIM))
     if "--run" in sys.argv[1:]:
         return run_custom(sys.argv[1:])
     hashcat = find_hashcat()

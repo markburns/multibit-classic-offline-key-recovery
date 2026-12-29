@@ -18,8 +18,8 @@ One thing to be clear about: the chunks you remember are stored in **plaintext**
 in the `tmp/` working folder (hashcat reads its word lists and rules as plain
 text, so they can't be encrypted while it runs). The recovered password is never
 written to disk, but the chunks and the hash are. Wipe `tmp/` when you're done
-(the tool offers to), run with `--ram` on Linux/Tails to keep it all in memory,
-or use amnesic Tails so nothing is written at all. See
+(the tool offers to), or on Linux/Tails answer the start question to keep it all
+in memory, or use amnesic Tails so nothing is written at all. See
 [Wiping it all](everyday-use.md#wiping-it-all).
 
 **Read the core.** The code is split so the part you must trust is small and

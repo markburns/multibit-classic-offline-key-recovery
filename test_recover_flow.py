@@ -28,6 +28,7 @@ class FlowHarness(unittest.TestCase):
         self.addCleanup(os.chdir, cwd)
         self.said = []
         self.patch("enter_workdir", lambda *a, **k: None)   # tests manage their own cwd
+        self.patch("_decide_ram", lambda: False)            # no RAM prompt during tests
         self.patch("_do_wipe", lambda: None)                # never shred a test's tempdir
         self.patch("network_reachable", lambda *a, **k: False)  # never hit the real net
         self.patch("clear_screen", lambda: None)

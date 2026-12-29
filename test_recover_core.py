@@ -1122,6 +1122,7 @@ class WorkdirTests(unittest.TestCase):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
         os.chdir(d)
+        self.addCleanup(os.chdir, self._cwd)   # Windows won't delete the cwd
         recover.LAUNCH_DIR = Path(d)
         recover.enter_workdir()
         self.assertEqual(Path(os.getcwd()).resolve(), (Path(d) / "tmp").resolve())
@@ -1131,7 +1132,7 @@ class WorkdirTests(unittest.TestCase):
         recover.LAUNCH_DIR = Path("/home/someone")
         recover._IN_WORKDIR = True
         self.assertEqual(recover.resolve_input("wallet.key"),
-                         os.path.join("/home/someone", "wallet.key"))
+                         os.path.join(str(recover.LAUNCH_DIR), "wallet.key"))
 
     def test_absolute_paths_are_left_alone(self):
         recover.LAUNCH_DIR = Path("/home/someone")

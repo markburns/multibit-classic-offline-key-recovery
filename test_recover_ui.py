@@ -281,29 +281,30 @@ class CustomRunArgvTests(unittest.TestCase):
 
 
 class AttackKitTests(unittest.TestCase):
+    def _in_tmp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        old = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, old)   # restore cwd before rmtree (Windows)
+
     def test_writes_both_scripts_with_the_safe_prefix(self):
-        with tempfile.TemporaryDirectory() as d:
-            old = os.getcwd()
-            os.chdir(d)
-            self.addCleanup(os.chdir, old)
-            names = recover_ui.write_attack_kit()
-            self.assertEqual(names, ["my-attacks.sh", "my-attacks.bat"])
-            sh = Path("my-attacks.sh").read_text()
-            bat = Path("my-attacks.bat").read_text()
-            self.assertIn("-m 22500 hash.txt --potfile-disable", sh)
-            self.assertIn("frags.txt", sh)
-            self.assertIn("-m 22500 hash.txt --potfile-disable", bat)
+        self._in_tmp()
+        names = recover_ui.write_attack_kit()
+        self.assertEqual(names, ["my-attacks.sh", "my-attacks.bat"])
+        sh = Path("my-attacks.sh").read_text()
+        bat = Path("my-attacks.bat").read_text()
+        self.assertIn("-m 22500 hash.txt --potfile-disable", sh)
+        self.assertIn("frags.txt", sh)
+        self.assertIn("-m 22500 hash.txt --potfile-disable", bat)
 
     def test_posix_script_quotes_masks_but_the_bat_does_not(self):
-        with tempfile.TemporaryDirectory() as d:
-            old = os.getcwd()
-            os.chdir(d)
-            self.addCleanup(os.chdir, old)
-            recover_ui.write_attack_kit()
-            sh = Path("my-attacks.sh").read_text()
-            bat = Path("my-attacks.bat").read_text()
-            self.assertIn("'?d?d?d?d'", sh)      # masks quoted so the shell won't glob them
-            self.assertIn(" ?d?d?d?d", bat)       # bat needs no quoting
+        self._in_tmp()
+        recover_ui.write_attack_kit()
+        sh = Path("my-attacks.sh").read_text()
+        bat = Path("my-attacks.bat").read_text()
+        self.assertIn("'?d?d?d?d'", sh)      # masks quoted so the shell won't glob them
+        self.assertIn(" ?d?d?d?d", bat)       # bat needs no quoting
 
 
 class RenderTreeTests(unittest.TestCase):

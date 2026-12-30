@@ -12,7 +12,10 @@ You don't have to take "it's safe" on faith. The claims are simple and checkable
   to check whether you're still online before it shows a secret: no data, not
   even a DNS lookup, just whether a socket opens. You can read both in
   `recover_core.py` (`download_file` and `network_reachable`); grep the code and
-  you'll find no other network use.
+  you'll find no other network use. You don't have to take that on trust either:
+  [`test_trust_boundary.py`](../test_trust_boundary.py) walks the source and
+  fails the suite if a network module or call ever appears outside those two
+  functions.
 - **It shows every command before running it, and asks you first.**
 - **It only writes into its own working folder.** That's `tmp/` under the folder
   you launch it from, or, if you choose it on Linux/Tails, a folder in RAM. The

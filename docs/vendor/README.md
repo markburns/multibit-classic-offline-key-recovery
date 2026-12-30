@@ -2,14 +2,15 @@
 
 These two files are the [asciinema-player](https://github.com/asciinema/asciinema-player)
 web player, vendored so the demo recordings on the docs site play without
-loading anything from a third-party CDN. They are the player's v3 line (the
-bundle exposes the `AsciinemaPlayer` global used in `../index.html`).
+loading anything from a third-party CDN. They are release v3.19.0 (the
+bundle exposes the `AsciinemaPlayer` global used in `../index.html`). The
+recordings are asciicast v3, which the player reads from v3.10 on.
 
 Recorded so anyone can check the copy here matches a clean download (SHA-256):
 
 ```
-b2954ab7899782e1c1359236e2039a2230b9e9fcfb70abc63ae0637186d5c1e5  asciinema-player.min.js
-4f1e20ee2fc8d116c9e78ef0e9afc3c05767e73ee207ec0214563ba6d75206aa  asciinema-player.css
+808731d0463da04f6426972a5f929f1030988e0a003444a83741d64a17a7f128  asciinema-player.min.js
+356c78feca80075c9f976a9cc078acd0b9ed02b4dba97718cc97d435f5d906e0  asciinema-player.css
 ```
 
 The player runs only on the GitHub Pages docs site, to play the `*.cast`

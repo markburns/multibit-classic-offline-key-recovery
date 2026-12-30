@@ -219,9 +219,10 @@ def do_rockyou_step():
 
     say(text("step2-rockyou"))
     say()
-    existing = clean_path(ask("Path to your rockyou.txt (or press Enter to download): "))
+    existing = resolve_input(clean_path(ask("Path to your rockyou.txt (or press Enter to download): ")))
     if existing:
         if Path(existing).exists():
+            _remember_wordlist(existing)
             return existing
         say("  I couldn't find that file; I'll offer to download instead.")
 
@@ -2066,6 +2067,22 @@ def _saved_key_path():
     return kp if kp and Path(kp).exists() else None
 
 
+def _remember_wordlist(path):
+    prefs = load_prefs()
+    prefs["wordlist"] = str(path)
+    save_prefs(prefs)
+
+
+def _current_wordlist():
+    """The word list to use: rockyou.txt in the working folder if it's here,
+    otherwise a custom one chosen on an earlier run and still present. Without
+    this, a list the person kept outside the folder was forgotten next run."""
+    if Path("rockyou.txt").is_file():
+        return "rockyou.txt"
+    saved = load_prefs().get("wordlist")
+    return saved if saved and Path(saved).exists() else None
+
+
 def _setup_status(frags, wordlist):
     """One line describing what's on disk, so the hub shows where you left off."""
     bases = _load_bases()
@@ -2154,7 +2171,7 @@ def home(hashcat):
     on disk - no setup questions re-asked - and leads with the search."""
     while True:
         frags = "frags.txt" if Path("frags.txt").is_file() else None
-        wordlist = "rockyou.txt" if Path("rockyou.txt").is_file() else None
+        wordlist = _current_wordlist()
         winner = load_prefs().get("winner")
         rule()
         say(paint("  Where to from here?", BOLD, CYAN))

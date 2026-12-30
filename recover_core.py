@@ -792,14 +792,16 @@ def _append_rule(word):
 # the same mechanism that recovered the real wallet.
 
 AFFIX_RULE_FILE = "shape.rule"
-# the 32 printable ASCII punctuation marks, minus space (a space in a rule file
-# would be read as a separator, so we leave it out of what we bake)
-_SYMBOLS = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+# The symbols we can BAKE into a rule file: the 32 printable ASCII punctuation
+# marks, minus space. A space can't go in here - it separates tokens in a rule
+# file - so a baked "symbol" slot covers one fewer character than a hashcat ?s
+# mask, which does include space (see _SYMBOLS / SET_CHARS below, used for masks).
+_RULE_SYMBOLS = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 _CHARSETS = {
     "d": string.digits,
     "l": string.ascii_lowercase,
     "u": string.ascii_uppercase,
-    "s": _SYMBOLS,
+    "s": _RULE_SYMBOLS,
 }
 _CHARSETS["a"] = _CHARSETS["l"] + _CHARSETS["u"] + _CHARSETS["d"] + _CHARSETS["s"]
 

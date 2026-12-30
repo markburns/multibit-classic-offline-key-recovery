@@ -618,5 +618,28 @@ class PrintableSampleTests(unittest.TestCase):
         self.assertEqual(recover_ui._printable("a\tb"), "a\tb")
         self.assertNotIn("\x1b", recover_ui._printable("a\x1bb"))
 
+
+class WordlistMemoryTests(unittest.TestCase):
+    def setUp(self):
+        self._cwd = os.getcwd()
+        self.d = Path(tempfile.mkdtemp())
+        os.chdir(self.d)
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+
+    def test_prefers_rockyou_in_the_working_folder(self):
+        Path("rockyou.txt").write_text("x")
+        self.assertEqual(recover_ui._current_wordlist(), "rockyou.txt")
+
+    def test_falls_back_to_a_remembered_custom_list(self):
+        custom = self.d / "mylist.txt"
+        custom.write_text("words")
+        recover_ui._remember_wordlist(str(custom))
+        self.assertEqual(recover_ui._current_wordlist(), str(custom))
+
+    def test_forgets_a_custom_list_that_is_gone(self):
+        recover_ui._remember_wordlist(str(self.d / "deleted.txt"))
+        self.assertIsNone(recover_ui._current_wordlist())
+
 if __name__ == "__main__":
     unittest.main()

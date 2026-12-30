@@ -93,7 +93,9 @@ class SaltedPaddingTests(unittest.TestCase):
                        (b"trailing space key\n", b"hunter2 "),
                        (b"sixteen bytes!!!", b"edge"),
                        (b"non latin low bytes\n", b"caf\xe9")]:
-            blob = encrypt_salted(pt, pw)
+            # A fixed salt: under a random one the wrong-password decrypt
+            # below ends in valid padding about once in 256 runs.
+            blob = encrypt_salted(pt, pw, salt=bytes(range(8)))
             self.assertEqual(aes_cbc.decrypt_salted(blob, pw), pt)
             self.assertIsNone(aes_cbc.decrypt_salted(blob, b"wrong-" + pw))
 

@@ -88,10 +88,24 @@ class SaltedPaddingTests(unittest.TestCase):
     def test_not_a_salted_blob_is_none(self):
         self.assertIsNone(aes_cbc.decrypt_salted(b"NOTSALT" + bytes(16), b"pw"))
 
+    def test_encrypt_salted_round_trips(self):
+        for pt, pw in [(b"a wallet key\n", b"hunter2"),
+                       (b"trailing space key\n", b"hunter2 "),
+                       (b"sixteen bytes!!!", b"edge"),
+                       (b"non latin low bytes\n", b"caf\xe9")]:
+            blob = encrypt_salted(pt, pw)
+            self.assertEqual(aes_cbc.decrypt_salted(blob, pw), pt)
+            self.assertIsNone(aes_cbc.decrypt_salted(blob, b"wrong-" + pw))
 
+
+@unittest.skipIf(os.name == "nt", "feeding openssl exact bytes needs a POSIX bytes env")
 @unittest.skipUnless(shutil.which("openssl"), "needs openssl for the cross-check")
 class OpensslEquivalenceTests(unittest.TestCase):
-    """Prove decrypt_salted reproduces `openssl enc -d -aes-256-cbc -md md5`."""
+    """Prove decrypt_salted reproduces `openssl enc -d -aes-256-cbc -md md5`.
+    POSIX only: passing a password's exact bytes to openssl relies on a bytes
+    env dict, which Windows' CreateProcess rejects. The FIPS-197 and NIST
+    vectors above cover correctness on every platform; this is the extra
+    cross-check where openssl is available."""
 
     def _encrypt_with_openssl(self, plaintext, password_bytes):
         env = {k.encode(): v.encode() for k, v in os.environ.items()
@@ -163,6 +177,19 @@ def _aes_cbc_encrypt(plaintext, key, iv):
         out.extend(enc)
         prev = enc
     return bytes(out)
+
+
+def encrypt_salted(plaintext, password, salt=None):
+    """Build an OpenSSL `Salted__` blob that aes_cbc.decrypt_salted reads back,
+    in pure Python so tests need no openssl and run on every platform. PKCS#7
+    pads, derives key+IV the EVP_BytesToKey way, encrypts CBC, prepends the magic
+    and salt. For tests only - the tool itself never encrypts."""
+    if salt is None:
+        salt = os.urandom(8)
+    pad = 16 - (len(plaintext) % 16)
+    padded = plaintext + bytes([pad]) * pad
+    key, iv = aes_cbc.evp_bytes_to_key(password, salt, 32, 16)
+    return b"Salted__" + salt + _aes_cbc_encrypt(padded, key, iv)
 
 
 if __name__ == "__main__":

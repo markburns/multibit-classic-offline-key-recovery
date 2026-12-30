@@ -1627,11 +1627,11 @@ class WsTrailingsTests(unittest.TestCase):
                          sorted([b" ", b"\t", b"\r", b"\n"]))
 
 
-@unittest.skipUnless(shutil.which("openssl"), "needs openssl")
 class DecryptStrippedRoundTripTests(unittest.TestCase):
     """A password MultiBit stored with its high bytes stripped round-trips only
-    when the exact stripped bytes reach openssl. Uses openssl to build the .key,
-    the same way the real wallet was made, so it runs only where openssl exists."""
+    when the exact stripped bytes reach the decryptor. The test .key is built in
+    pure Python (no openssl), the same Salted__ / EVP_BytesToKey / AES-CBC shape
+    the real wallet used, so this runs everywhere."""
     WIF = "KwFfpDsaF7yxCELuyrH9gP5XL7TAt5b9HPWC1xCQbmrxvhJgMQHb\n"
 
     def setUp(self):
@@ -1642,15 +1642,9 @@ class DecryptStrippedRoundTripTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
 
     def _make_key(self, pw_bytes, plaintext):
-        import subprocess
-        env = {k.encode(): v.encode() for k, v in os.environ.items()
-               if k.isascii() and v.isascii()}
-        env[b"MB_PASS"] = pw_bytes
-        enc = subprocess.run(
-            [b"openssl", b"enc", b"-e", b"-aes-256-cbc", b"-md", b"md5",
-             b"-pass", b"env:MB_PASS"],
-            input=plaintext, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        Path("wallet.key").write_text(base64.b64encode(enc.stdout).decode())
+        from test_aes_cbc import encrypt_salted
+        blob = encrypt_salted(plaintext, pw_bytes)
+        Path("wallet.key").write_text(base64.b64encode(blob).decode())
         return "wallet.key"
 
     def test_stripped_bytes_decrypt_and_utf8_does_not(self):

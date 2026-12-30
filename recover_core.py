@@ -1635,6 +1635,19 @@ class Frontier:
         return [(k, n, s) for k, (n, _r, s) in
                 sorted(self._parked.items(), key=lambda kv: kv[1][2])]
 
+    def requeue(self, node):
+        """Put back a node that next() handed out but that didn't finish (the
+        person interrupted it), so it runs again - hashcat resumes it from its
+        restore file. Its neighbours are NOT spawned, because it never completed;
+        only ran() does that. Returns False for a node already finished or never
+        in the frontier."""
+        k = self._key(node)
+        if k in self._done or k not in self._node:
+            return False
+        heapq.heappush(self._open, (self._ring.get(k, 0), self._secs.get(k, 0),
+                                    next(self._order), node))
+        return True
+
     def unpark(self, key):
         """Promote a parked shape into the run queue regardless of the ceiling
         (the 'run it for a month anyway' choice). Returns True if it was parked."""

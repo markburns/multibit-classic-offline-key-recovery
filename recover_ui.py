@@ -1964,7 +1964,10 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
                 return pw
             if action == "quit":
                 return None
-            frontier.ran(node)         # resume: step past the shape we interrupted
+            # resume: run the interrupted shape again (hashcat picks up from its
+            # restore file). Don't mark it done - it never finished, so its
+            # neighbours shouldn't be queued as if it had been fully searched.
+            frontier.requeue(node)
             continue
         ran += 1
         if pw:

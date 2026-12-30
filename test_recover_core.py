@@ -922,6 +922,24 @@ class FrontierTests(unittest.TestCase):
         self.assertEqual(f.next(), "a")
         self.assertIsNone(f.next())
 
+    def test_requeue_reruns_an_interrupted_shape_without_spawning_neighbours(self):
+        f = recover.Frontier(
+            [""], neighbours=lambda n: ["child"] if n == "" else [],
+            est_seconds=lambda n: 1, max_ring=5, ceiling=100)
+        node = f.next()                              # hand out the seed
+        self.assertEqual(node, "")
+        self.assertTrue(f.requeue(node))             # interrupted, not finished
+        self.assertEqual(f.next(), "")               # so it comes back to run again
+        statuses = {e["node"]: e["status"] for e in f.snapshot()}
+        self.assertEqual(statuses[""], "pending")    # not marked done
+        self.assertNotIn("child", statuses)          # neighbours not spawned yet
+
+    def test_requeue_refuses_a_finished_shape(self):
+        f = recover.Frontier([""], neighbours=lambda n: [],
+                             est_seconds=lambda n: 1, ceiling=100)
+        f.ran(f.next())
+        self.assertFalse(f.requeue(""))
+
     def test_a_shape_reached_two_ways_runs_once(self):
         nb = lambda n: ["x"] if n in ("a", "b") else (["a", "b"] if n == "" else [])
         f = recover.Frontier([""], nb, lambda n: 1, max_ring=3, ceiling=100)

@@ -1514,10 +1514,77 @@ class UnsafeHashcatArgsTests(unittest.TestCase):
 
     def test_look_alike_safe_options_still_pass(self):
         for args in (["-a", "0", "w.txt", "--restore-disable"],
-                     ["-a", "0", "w.txt", "--status", "--session", "mine"],
+                     ["-a", "0", "w.txt", "--status", "--status-timer", "5"],
                      ["-a", "0", "w.txt", "--hex-charset", "--skip", "10"],
+                     ["-a", "0", "w.txt", "--skip=10", "--limit=20"],
                      ["-M", "-S", "-i", "-a", "3", "?d?d"]):
             self.assertEqual(recover.unsafe_hashcat_args(args), [], args)
+
+    def test_a_value_glued_to_its_short_flag_is_not_read_as_more_flags(self):
+        for args in (["-a3", "?d?d"],
+                     ["-w3", "-a", "3", "?d?d"],
+                     ["-a", "3", "-1?l?d", "?1?1"],
+                     ["-a", "0", "w.txt", "-rout.rule"],
+                     ["-Oa3", "?d?d"]):
+            self.assertEqual(recover.unsafe_hashcat_args(args), [], args)
+
+    def test_every_batch_this_tool_builds_itself_passes(self):
+        batches = [
+            ["-a", "6", "frags.txt", "?d?d?d?d"],
+            ["-1", recover.WS_CHARSET_HEX, "--hex-charset", "--increment",
+             "-a", "6", "frags.txt", "?1?1"],
+            ["-a", "0", "rockyou.txt", "-r", recover.FRAG_RULE_FILE],
+            ["-a", "0", "rockyou.txt", "-r", str(recover.RULES)],
+            ["-a", "0", "rockyou.txt", "-r", recover.AFFIX_RULE_FILE],
+            ["-a", "3", recover.MASK_FILE],
+            ["-a", "0", recover.MULTIBIT_WORDLIST],
+            ["-a", "1", "left.txt", "right.txt"],
+        ]
+        for shape in ([("word",), ("set", "L", 1, 2)],
+                      [("set", "d", 2, 2), ("word",)],
+                      [("lit", "ab"), ("set", "L", 3, 3)]):
+            plans, reason = recover.compile_shape(shape, "frags.txt", 3)
+            self.assertIsNone(reason)
+            batches += [plan["args"] for plan in plans]
+        for args in batches:
+            self.assertEqual(recover.unsafe_hashcat_args(args), [], args)
+
+    def test_output_formats_that_would_hide_the_crack_are_refused(self):
+        for args in (["-a", "3", "?d?d", "--json"],
+                     ["-a", "3", "?d?d", "--outfile-json"],
+                     ["-a", "3", "?d?d", "--encrypt-with-pubkey", "public.pem"],
+                     ["-a", "3", "?d?d", "--encrypt-with-pubkey=public.pem"],
+                     ["-a", "3", "?d?d", "--color-cracked"],
+                     ["-a", "3", "?d?d", "--machine-readable"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_an_option_this_tool_does_not_know_is_refused(self):
+        for args in (["-a", "3", "?d?d", "--an-option-from-a-later-hashcat"],
+                     ["-a", "3", "?d?d", "-Q"],
+                     ["-a", "3", "?d?d", "-iQ"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_a_shortened_option_name_is_refused_even_for_a_safe_option(self):
+        self.assertEqual(recover.unsafe_hashcat_args(["-a", "3", "?d?d", "--incr"]), ["--incr"])
+        self.assertEqual(recover.unsafe_hashcat_args(["-a", "3", "?d?d", "--increment"]), [])
+
+    def test_ending_the_options_early_is_refused(self):
+        self.assertEqual(recover.unsafe_hashcat_args(["-a", "0", "w.txt", "--"]), ["--"])
+
+    def test_moving_hashcats_own_files_is_refused(self):
+        for args in (["-a", "0", "w.txt", "--session", "mine"],
+                     ["-a", "0", "w.txt", "--restore-file-path", "/elsewhere/x.restore"],
+                     ["-a", "0", "w.txt", "--restore"],
+                     ["-a", "0", "w.txt", "--profile-dir", "/elsewhere"],
+                     ["-a", "0", "w.txt", "--cache-path", "/elsewhere"],
+                     ["-a", "0", "w.txt", "--induction-dir", "/elsewhere"],
+                     ["-a", "0", "w.txt", "--outfile-check-dir", "/elsewhere"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_modes_that_do_not_search_are_refused(self):
+        for args in (["--show"], ["--left"], ["--keyspace"], ["--speed-only"],
+                     ["-b"], ["-I"], ["--identify"], ["--lookup", "word"]):
+            self.assertTrue(recover.unsafe_hashcat_args(["-a", "3", "?d?d"] + args), args)
 
 
 class BuildCmdSafetyFlagTests(unittest.TestCase):
@@ -1527,6 +1594,23 @@ class BuildCmdSafetyFlagTests(unittest.TestCase):
         cmd = recover.build_cmd("hashcat", ["-a", "0", "w.txt"])
         self.assertIn("--potfile-disable", cmd)
         self.assertIn("--logfile-disable", cmd)
+
+
+class SpeedProbeTests(unittest.TestCase):
+    def test_the_probe_carries_the_same_write_nothing_flags_as_a_real_batch(self):
+        seen = []
+
+        class Done:
+            stdout = "Speed.#01........:   718.6 kH/s (0.08ms)"
+
+        recover._BACKEND_FLAGS = []
+        self.addCleanup(setattr, recover, "_BACKEND_FLAGS", None)
+        old = recover.subprocess.run
+        recover.subprocess.run = lambda cmd, **kw: seen.append(list(cmd)) or Done()
+        self.addCleanup(setattr, recover.subprocess, "run", old)
+        self.assertEqual(recover.probe_speed("hashcat", ["-a", "3", "?d?d"]), 718600.0)
+        for flag in ("--potfile-disable", "--logfile-disable", "--restore-disable"):
+            self.assertIn(flag, seen[0])
 
 
 class LooksLikeWifTests(unittest.TestCase):

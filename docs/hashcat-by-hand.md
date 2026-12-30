@@ -13,12 +13,33 @@ Two ways to run these:
 - **Through the helper, keeping the log**: `python3 recover.py --run -- <args>`.
   It adds `-m 22500 hash.txt --potfile-disable --logfile-disable` and the right
   backend flags, records the attempt in `runlog.txt`, and skips ones you've
-  already run. It refuses options that would put the password in a file
-  (`-o`/`--outfile`, `--loopback`, `--debug-mode`, `--debug-file`,
-  `--potfile-path`) or send guesses to a server (`-z` and the `--brain-*`
-  family). Your arguments are still recorded in `runlog.txt` and
+  already run. Your arguments are still recorded in `runlog.txt` and
   `hashcat-details.log`, so a chunk typed into a mask ends up in both.
 - **Straight hashcat, full control**: type the whole command yourself.
+
+The helper passes on only the options that choose what to guess and how hard to
+drive the hardware, and refuses the rest, including any it doesn't know:
+
+| Passed on                               | Examples                                                    |
+|-----------------------------------------|-------------------------------------------------------------|
+| attack mode, rules, custom charsets     | `-a`, `-r`, `-j`, `-k`, `-g`, `-1` to `-8`, `--hex-charset` |
+| increment, skip, limit, runtime, Markov | `-i`, `--increment-min`, `-s`, `-l`, `--runtime`, `-t`      |
+| devices and tuning                      | `-O`, `-w`, `-d`, `-D`, `-n`, `-u`, `-T`, `--force`         |
+| the flags it adds itself                | `--status`, `--potfile-disable`, `--logfile-disable`        |
+
+| Refused                                                          | Why                                                             |
+|------------------------------------------------------------------|-----------------------------------------------------------------|
+| `-o`, `--loopback`, `--debug-file`, `--potfile-path`, `--remove` | hashcat would write the password, or rewrite `hash.txt`         |
+| `--json`, `-p`, `--outfile-format`, `--encrypt-with-pubkey`      | the cracked line changes shape and would land in the detail log |
+| `-z` and the `--brain-*` family                                  | every guess's hash goes to a server                             |
+| `-m`, `--bridge-parameter1` to `4`                               | another hash mode, or a plugin hashcat would load and run       |
+| `--session`, `--restore-file-path`, `--profile-dir`              | hashcat's own files would move out of the working folder        |
+| a bare `--`                                                      | hashcat would read the safety flags after it as file names      |
+| anything not in the first table                                  | a newer hashcat may give it one of the meanings above           |
+
+Spell long options out in full (`--increment`, not `--incr`). A value that
+starts with a dash has to stay attached to its option, as in
+`--custom-charset1=-_`. For anything refused here, run hashcat directly.
 
 ```
 # every word in the list, with common tweaks (capitalise, add a digit, l33t)

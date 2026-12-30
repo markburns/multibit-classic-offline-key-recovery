@@ -502,6 +502,18 @@ def _suggested_endings(wordlist):
 # running a batch: show it, confirm it, run it, log it
 # ----------------------------------------------------------------------------
 
+_HASH_TAG = "$multibit$"
+_HASH_TAG_HEX = _HASH_TAG.encode().hex()
+
+
+def _names_the_hash(piece):
+    """True if a line of hashcat's output carries the wallet's hash, spelled out
+    or hex-encoded (hashcat 8's JSON output). hashcat prints the hash beside the
+    password it found, in whatever layout its options select, so a line naming
+    the hash stays out of the detail log however it is laid out."""
+    return _HASH_TAG in piece or _HASH_TAG_HEX in piece.lower()
+
+
 def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                interruptible=False, skip=None, quiet=False, on_progress=None):
     """Run one batch of password guesses. Return the cracked password or None.
@@ -534,8 +546,8 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
 
     if not confirm and skip is None:
         if _batch_cracked(args):     # this batch already found the password: re-run
-            w = load_prefs().get("winner")   # it rather than skip, fast if we know where -
-            near = (w.get("near") if w and list(w.get("args", [])) == list(args)
+            stored = _stored_winner()        # it rather than skip, fast if we know where -
+            near = (stored[1] if stored and stored[0] == list(args)
                     else _batch_crack_position(args))   # from prefs, or the runlog's tried=
             if near is not None:
                 skip = max(0, int(near) - WINNER_SKIP_MARGIN)
@@ -553,7 +565,10 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     offset = skip * (_amplifier(args) or 1) if skip is not None else 0
     if skip is not None:             # a fixed jump-in (winning-batch replay), not a resume
         resuming = False
-        cmd = build_cmd(hashcat, args) + ["--skip", str(skip)]
+        # Without a restore file of ours to point at, hashcat keeps one under the
+        # default session name in its own folder, recording this folder's path
+        # and the whole command, and leaves it there if the run is cut short.
+        cmd = build_cmd(hashcat, args) + ["--restore-disable", "--skip", str(skip)]
     else:
         resuming = restore_path(args).exists()
         cmd = build_cmd(hashcat, args) + resume_flags(args)
@@ -594,22 +609,19 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                     piece = piece.strip()
                     if not piece:
                         continue
-                    if piece.startswith("$multibit$") and ":" in piece:
+                    if piece.startswith(_HASH_TAG) and ":" in piece:
                         raw_plain = piece.split(":", 1)[1]   # memory only, never logged
                         # hashcat wraps a plain with awkward bytes (a trailing
                         # space, non-ASCII) as $HEX[...]; decode to the exact bytes
                         password = decode_plain(raw_plain).decode("utf-8", "surrogateescape")
                         continue
-                    if piece.startswith("$multibit$"):
-                        continue     # the hash in a layout we can't parse; the rest
-                        #              of that line would be the password, so it
-                        #              stays out of the detail log
+                    obj = None
                     if piece.startswith("{") and '"progress"' in piece:
                         try:
                             obj = json.loads(piece)
                         except ValueError:
-                            detail.write(piece + "\n")
-                            continue
+                            pass
+                    if obj is not None:
                         done = (obj.get("progress") or [0])[0]
                         searched = done
                         base_pos = obj.get("restore_point", base_pos)
@@ -619,6 +631,8 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                             record_speed(hs)
                             measured = max(measured, hs)
                         emit_progress(_progress_line(obj, count, offset))
+                        continue
+                    if _names_the_hash(piece):
                         continue
                     detail.write(piece + "\n")
             proc.wait()
@@ -651,7 +665,8 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         # once finding nothing. Drop the stale restore and run from the start.
         restore_path(args).unlink(missing_ok=True)
         show(paint("  ⤸ couldn't pick up last time's progress - running this batch fresh", DIM))
-        password, rc, searched, measured, interrupted, base_pos = _consume(build_cmd(hashcat, args))
+        password, rc, searched, measured, interrupted, base_pos = _consume(
+            build_cmd(hashcat, args) + resume_flags(args))
 
     if interrupted:
         return None
@@ -1317,10 +1332,13 @@ def run_custom(argv):
     refused = unsafe_hashcat_args(args)
     if refused:
         say(paint("  I won't run this: " + " ".join(refused), RED))
-        say("  Those options make hashcat write the password (or what led to it) to")
-        say("  a file, send every guess's hash to a server, or switch it away from")
-        say("  this wallet's hash mode. Take them out and the password still shows")
-        say("  here, on screen only.")
+        say("  I only pass on the hashcat options that choose what to guess and how")
+        say("  hard to drive the hardware. Anything else is refused: options that")
+        say("  write the password to a file, change how hashcat prints it (so it")
+        say("  would land in my log), use the network or switch the hash mode, and")
+        say("  any option I don't know. Spell options out in full (--increment, not")
+        say("  --incr). docs/hashcat-by-hand.md lists the ones I accept. Take the")
+        say("  refused ones out and the password still shows here, on screen only.")
         return
     if not Path("hash.txt").is_file():
         say("  There's no hash.txt here yet. Run " + paint("python3 recover.py", CYAN))
@@ -2260,7 +2278,10 @@ def _current_wordlist():
     if Path("rockyou.txt").is_file():
         return "rockyou.txt"
     saved = load_prefs().get("wordlist")
-    return saved if saved and Path(saved).exists() else None
+    if not (isinstance(saved, str) and os.path.isabs(saved)):
+        return None      # this path becomes a hashcat argument; a bare name read
+        #                  back from the folder could be an option in disguise
+    return saved if Path(saved).exists() else None
 
 
 def _setup_status(frags, wordlist):
@@ -2329,13 +2350,24 @@ WINNER_SKIP_MARGIN = 50_000           # re-run this many base-keyspace steps (wo
                                       # amplify each step into many candidates.
 
 
-def _replayable(args):
-    """True if a batch read back from the working folder is one this tool could
-    have stored. Those arguments go to hashcat without being shown for approval,
-    and the folder may have arrived with the wallet, so they get the same check
-    as arguments typed after --run."""
-    return (isinstance(args, list) and all(isinstance(a, str) for a in args)
-            and not unsafe_hashcat_args(args))
+def _stored_winner():
+    """The batch that found the password and the place it found it, as (args,
+    near), read back from the working folder - or None if what is stored there
+    is not something this tool could have written. Those arguments go to
+    hashcat without being shown for approval, and the folder may have arrived
+    with the wallet, so they get the same check as arguments typed after
+    --run."""
+    winner = load_prefs().get("winner")
+    if not isinstance(winner, dict):
+        return None
+    args, near = winner.get("args"), winner.get("near")
+    if not (isinstance(args, list) and all(isinstance(a, str) for a in args)):
+        return None
+    if unsafe_hashcat_args(args):
+        return None
+    if isinstance(near, bool) or not isinstance(near, int) or near < 0:
+        return None
+    return args, near
 
 
 def _reshow_password(hashcat):
@@ -2343,19 +2375,19 @@ def _reshow_password(hashcat):
     password, so a password lost to a stray Ctrl-C comes back in seconds without
     re-searching from zero. We stored the position (a number), never the
     password itself."""
-    winner = load_prefs().get("winner")
-    if not winner:
+    if not load_prefs().get("winner"):
         return None
-    args = winner.get("args")
-    if not _replayable(args):
+    stored = _stored_winner()
+    if stored is None:
         rule()
         say(paint(f"  I won't re-run the batch stored in {PREFS_FILE}.", RED))
-        say("  It holds options I never write there - ones that save the password")
-        say("  to a file, use the network, or switch hashcat to another mode. That")
-        say("  file was edited by something other than me. Run the search again")
-        say("  from the menu instead.")
+        say("  It isn't what I write there: it holds options that save the password")
+        say("  to a file, use the network or switch hashcat to another mode, or it")
+        say("  isn't a batch at all. That file was edited by something other than")
+        say("  me. Run the search again from the menu instead.")
         return None
-    skip = max(0, int(winner.get("near", 0)) - WINNER_SKIP_MARGIN)
+    args, near = stored
+    skip = max(0, near - WINNER_SKIP_MARGIN)
     rule()
     say(paint("  Re-running the search that found your password.", BOLD))
     say("  It jumps back in near where it found it, so this is quick.")

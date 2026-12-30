@@ -100,6 +100,7 @@ class HomeScreenTests(FlowHarness):
 
     def test_quit_offers_to_wipe_and_declining_keeps_state(self):
         self.patch("unattended", lambda *a, **k: None)
+        self.patch("current_workdir", lambda: Path.cwd())
         self.drive(["0", "n"])             # quit, then decline the wipe offer
         recover_ui.home("hc")
         screen = self.screen()
@@ -329,6 +330,20 @@ class ResumeRetryTests(FlowHarness):
         self.assertNotIn("--restore-position", batches[1])
         self.assertFalse(rp.exists())                         # stale restore dropped
 
+    def test_the_fresh_run_still_keeps_its_restore_file_in_the_working_folder(self):
+        calls = []
+        Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
+        args = ["-a", "0", "rockyou.txt", "-r", "shape.rule"]
+        recover_ui.restore_path(args).write_text("x")
+        self.drive([])
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", self._fake_popen(calls), obj=recover_ui.subprocess)
+        recover_ui.run_attack("hashcat", args, "x", count=None, confirm=False)
+        fresh = [c for c in calls if "-m" in c][1]
+        self.assertEqual(fresh[fresh.index("--restore-file-path") + 1],
+                         str(recover_ui.restore_path(args)))
+
     def test_a_clean_run_is_not_retried(self):
         calls = []
         Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
@@ -443,6 +458,43 @@ class CrackedBatchRerunTests(FlowHarness):
         recover_ui.run_attack("hashcat", ["-a", "0", "rockyou.txt"], "x", confirm=False)
         detail = Path(recover_ui.DETAIL_LOG).read_text(encoding="utf-8")
         self.assertNotIn("FOUNDPW", detail)
+
+    def _detail_log_after_hashcat_prints(self, *lines):
+        Path("rockyou.txt").write_text("a\n")
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+
+        class Printing(self._CrackPopen):
+            def __init__(self, cmd, **kw):
+                super().__init__(cmd, **kw)
+                self.stdout = iter(line + "\n" for line in lines)
+
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", lambda cmd, **kw: Printing(cmd), obj=recover_ui.subprocess)
+        self.drive([])
+        recover_ui.run_attack("hashcat", ["-a", "0", "rockyou.txt"], "x", confirm=False)
+        return Path(recover_ui.DETAIL_LOG).read_text(encoding="utf-8")
+
+    def test_hashcat_8s_json_cracked_line_is_kept_off_disk(self):
+        hash_hex = "$multibit$1*s*c".encode().hex()
+        detail = self._detail_log_after_hashcat_prints(
+            '{ "hash_hex": "%s", "password_hex": "464f554e445057" }' % hash_hex)
+        self.assertNotIn("464f554e445057", detail)
+
+    def test_a_cracked_line_behind_colour_codes_is_kept_off_disk(self):
+        detail = self._detail_log_after_hashcat_prints(
+            "\x1b[32m$multibit$1*s*c:FOUNDPW\x1b[0m")
+        self.assertNotIn("FOUNDPW", detail)
+
+    def test_a_status_line_that_will_not_parse_is_dropped_rather_than_logged(self):
+        detail = self._detail_log_after_hashcat_prints(
+            '{"progress":[1,2],"target":"$multibit$1*s*c", broken')
+        self.assertNotIn("broken", detail)
+
+    def test_ordinary_hashcat_chatter_still_reaches_the_detail_log(self):
+        detail = self._detail_log_after_hashcat_prints("Dictionary cache hit:", "Started: now")
+        self.assertIn("Dictionary cache hit:", detail)
+        self.assertIn("Started: now", detail)
 
 
 class WizardStepTests(FlowHarness):
@@ -736,6 +788,13 @@ class CustomRunGuardTests(FlowHarness):
         recover_ui.run_custom(["--run", "--", "-a", "6", "frags.txt", "?d?d"])
         self.assertEqual(self.ran, [["-a", "6", "frags.txt", "?d?d"]])
 
+    def test_an_option_this_tool_does_not_know_is_refused_and_the_docs_are_named(self):
+        self.drive([])
+        recover_ui.run_custom(["--run", "--", "-a", "3", "?d?d", "--json"])
+        self.assertEqual(self.ran, [])
+        self.assertIn("--json", self.screen())
+        self.assertIn("hashcat-by-hand.md", self.screen())
+
 
 class RootWarningTests(FlowHarness):
     def test_an_ordinary_user_is_not_asked_anything(self):
@@ -894,6 +953,35 @@ class WinnerReshowTests(FlowHarness):
         self.assertIn("--skip", batch)
         skip = int(batch[batch.index("--skip") + 1])
         self.assertEqual(skip, 1_000_000_000 - recover_ui.WINNER_SKIP_MARGIN)
+
+    def test_the_replay_writes_no_restore_file_into_hashcats_own_folder(self):
+        recover_ui.save_prefs({"winner": {"args": ["-a", "0", "rockyou.txt"], "near": 5}})
+        seen = []
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+
+        class Spy(self._CrackPopen):
+            def __init__(self, cmd, **kw):
+                seen.append(list(cmd))
+                super().__init__(cmd, **kw)
+        self.patch("Popen", Spy, obj=recover_ui.subprocess)
+        self.drive([])
+        recover_ui._reshow_password("hashcat")
+        self.assertIn("--restore-disable", [c for c in seen if "-m" in c][0])
+
+    def test_reshow_refuses_a_stored_record_that_is_not_the_shape_this_tool_writes(self):
+        for stored in ("-a 0 rockyou.txt",
+                       ["-a", "0", "rockyou.txt"],
+                       {"args": ["-a", "0", "rockyou.txt"], "near": "soon"},
+                       {"args": ["-a", "0", "rockyou.txt"], "near": -4},
+                       {"args": ["-a", "0", "rockyou.txt"]}):
+            recover_ui.save_prefs({"winner": stored})
+            launched = []
+            self.patch("Popen", lambda cmd, **kw: launched.append(list(cmd)),
+                       obj=recover_ui.subprocess)
+            self.drive([])
+            self.assertIsNone(recover_ui._reshow_password("hashcat"), stored)
+            self.assertEqual(launched, [], stored)
 
     def _reshow_with_stored_args(self, stored_args):
         recover_ui.save_prefs({"winner": {"args": stored_args, "near": 10}})

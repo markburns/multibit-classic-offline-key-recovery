@@ -705,6 +705,11 @@ class WordlistMemoryTests(unittest.TestCase):
         recover_ui._remember_wordlist(str(self.d / "deleted.txt"))
         self.assertIsNone(recover_ui._current_wordlist())
 
+    def test_a_remembered_list_that_is_not_a_full_path_is_ignored(self):
+        Path("--outfile=leak.txt").write_text("words")
+        recover_ui._remember_wordlist("--outfile=leak.txt")
+        self.assertIsNone(recover_ui._current_wordlist())
+
 if __name__ == "__main__":
     unittest.main()
 

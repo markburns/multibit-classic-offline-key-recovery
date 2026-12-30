@@ -323,6 +323,7 @@ __all__ = [
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
     "read_pinned_checksum", "resolve_tool", "_inside_workdir", "platform_label", "_wants_ignore_opencl",
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file", "_require_https", "unsafe_hashcat_args",
+    "SEARCH_LONG_OPTIONS", "SEARCH_SHORT_FLAGS", "SEARCH_SHORT_VALUED",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
     "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "confirmed_wif", "decode_plain", "decrypt_best",
     "WS_CHARSET_HEX", "ws_trailings",
@@ -1592,10 +1593,14 @@ def remember_rate(prefs, args, hs):
 
 def probe_speed(hashcat, args, timeout=90):
     """Measure this batch's real rate with hashcat --speed-only, without running
-    the search. Returns guesses/sec, or None if hashcat couldn't be measured."""
+    the search. Returns guesses/sec, or None if hashcat couldn't be measured.
+    hashcat 8 stops before guessing anything here, but the probe still names the
+    real hash and the real lists, so it carries the same write-nothing flags as
+    a batch rather than leaning on that."""
     try:
         out = subprocess.run(
             [hashcat, "-m", MODE, "hash.txt", *args, "--speed-only",
+             "--potfile-disable", "--logfile-disable", "--restore-disable",
              *backend_flags(hashcat)],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout,
@@ -2148,44 +2153,72 @@ def decrypt_best(key_path, pw):
     return None, None
 
 
-UNSAFE_LONG_OPTIONS = (
-    "outfile", "loopback", "debug-mode", "debug-file", "potfile-path",
-    "brain-client", "brain-server", "brain-server-timer", "brain-client-features",
-    "brain-host", "brain-port", "brain-password", "brain-session",
-    "brain-session-whitelist",
-    # recover_ui finds the cracked line by its hash:password layout and keeps
-    # every other line of hashcat's output in the detail log. These change that
-    # layout, or print candidates, so the password would land in the log.
-    "separator", "outfile-format", "stdout",
-    "remove", "remove-timer",           # rewrites hash.txt, emptying it on a crack
-    # Another hash mode is never right for this wallet, and hashcat's bridge
-    # modes run a plugin or script named by --bridge-parameterN.
-    "hash-type", "bridge-parameter1", "bridge-parameter2", "bridge-parameter3",
-    "bridge-parameter4",
-)
-# -o is --outfile, -z --brain-client, -p --separator and -m --hash-type.
-# hashcat's getopt lets any of them hide behind argument-less short flags in one
-# cluster, e.g. -Oo found.txt or -io found.txt.
-_UNSAFE_SHORT_CLUSTER = re.compile(r"^-[hVbBHIOSMi]*[ozpm]")
+# The hashcat options a batch may carry: the ones that choose what to guess and
+# how hard to drive the hardware. Everything else is refused, the options this
+# tool has never heard of included. A list of the dangerous ones was tried
+# first and fell behind twice: hashcat 8 brought --json (the cracked line
+# becomes a JSON object, which the reader below takes for ordinary output and
+# writes to the detail log) and --encrypt-with-pubkey, and nothing here knew
+# to refuse them. Names from hashcat 6 and 7 are kept so an older install
+# still works.
+SEARCH_LONG_OPTIONS = frozenset({
+    "attack-mode", "rules-file", "rule-left", "rule-right",
+    "generate-rules", "generate-rules-func-min", "generate-rules-func-max",
+    "generate-rules-func-sel", "generate-rules-seed",
+    "custom-charset1", "custom-charset2", "custom-charset3", "custom-charset4",
+    "custom-charset5", "custom-charset6", "custom-charset7", "custom-charset8",
+    "hex-charset", "hex-wordlist", "encoding-from", "encoding-to",
+    "increment", "increment-min", "increment-max",
+    "markov-disable", "markov-classic", "markov-inverse", "markov-threshold",
+    "skip", "limit", "runtime", "slow-candidates", "keep-guessing",
+    "wordlist-autohex-disable", "outfile-autohex-disable",
+    "optimized-kernel-enable", "multiply-accel-disable", "workload-profile",
+    "kernel-accel", "kernel-loops", "kernel-threads", "segment-size",
+    "bitmap-min", "bitmap-max", "cpu-affinity", "hook-threads", "spin-damp",
+    "backend-devices", "backend-devices-virtmulti", "backend-devices-virthost",
+    "backend-vector-width", "backend-ignore-cuda", "backend-ignore-hip",
+    "backend-ignore-metal", "backend-ignore-opencl",
+    "opencl-device-types", "opencl-devices", "opencl-platforms", "opencl-vector-width",
+    "hwmon-disable", "hwmon-temp-abort", "metal-compiler-runtime",
+    "force", "self-test-disable", "deprecated-check-disable", "quiet",
+    "status", "status-json", "status-timer",
+    "potfile-disable", "logfile-disable", "restore-disable",
+})
+SEARCH_SHORT_FLAGS = frozenset("OMSi")
+SEARCH_SHORT_VALUED = frozenset("arjkgtslwcnuTdDYR12345678")
+
+
+def _is_search_option(arg):
+    """True if this one command-line word is a hashcat option that only shapes
+    the search. Long options must be spelled out in full: hashcat itself
+    accepts any unambiguous prefix, so a shortened name means whatever the
+    installed version makes of it. A cluster of short flags is read the way
+    hashcat's getopt reads it, flag by flag, stopping at the first one that
+    takes a value (the rest of the word is that value)."""
+    if arg.startswith("--"):
+        return arg[2:].split("=", 1)[0] in SEARCH_LONG_OPTIONS
+    for flag in arg[1:]:
+        if flag in SEARCH_SHORT_VALUED:
+            return True
+        if flag not in SEARCH_SHORT_FLAGS:
+            return False
+    return True
 
 
 def unsafe_hashcat_args(args):
-    """The hashcat arguments that would break the tool's promises: ones that
-    put the cracked password (or the word and rule that produced it) in a file,
-    the "brain" options, which send every candidate's hash to a server, and ones
-    that point hashcat at a different hash mode or a bridge plugin. Applied to
-    arguments typed after --run and to a batch read back from the working
-    folder. hashcat accepts any unambiguous prefix of a long option, so --outf
-    counts as --outfile."""
-    bad = []
-    for arg in args:
-        if arg.startswith("--"):
-            name = arg[2:].split("=", 1)[0]
-            if name and any(option.startswith(name) for option in UNSAFE_LONG_OPTIONS):
-                bad.append(arg)
-        elif _UNSAFE_SHORT_CLUSTER.match(arg):
-            bad.append(arg)
-    return bad
+    """The hashcat arguments this tool will not pass on: every option outside
+    SEARCH_LONG_OPTIONS and the two short sets. That takes in the ones that put
+    the cracked password (or the word and rule that produced it) in a file, the
+    ones that change how hashcat prints it, the "brain" options, which send
+    every candidate's hash to a server, a different hash mode or a bridge
+    plugin, the ones that move hashcat's own session and cache files, and a
+    bare "--", after which hashcat reads the safety flags this tool appends as
+    file names. Applied to arguments typed after --run and to a batch read
+    back from the working folder. Masks, word lists and option values are not
+    options and pass, unless one starts with a dash; write those as
+    --custom-charset1=-_ so the value stays attached."""
+    return [arg for arg in args
+            if arg.startswith("-") and len(arg) > 1 and not _is_search_option(arg)]
 
 
 def build_cmd(hashcat, args):

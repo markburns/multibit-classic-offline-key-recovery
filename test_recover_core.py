@@ -1357,11 +1357,14 @@ class ResolveToolTests(unittest.TestCase):
 
 class DownloadCapTests(unittest.TestCase):
     class _Resp:
-        def __init__(self, body):
+        def __init__(self, body, final_url="https://x"):
             self._body = body
+            self._final_url = final_url
         def read(self, n):
             chunk, self._body = self._body[:n], self._body[n:]
             return chunk
+        def geturl(self):
+            return self._final_url
         def __enter__(self): return self
         def __exit__(self, *a): return False
 
@@ -1377,13 +1380,31 @@ class DownloadCapTests(unittest.TestCase):
     def test_a_body_over_the_cap_is_refused_and_deleted(self):
         recover.urllib.request.urlopen = lambda url, timeout=None: self._Resp(b"x" * 50)
         with self.assertRaises(ValueError):
-            recover.download_file("http://x", "out.bin", cap=10)
+            recover.download_file("https://x", "out.bin", cap=10)
         self.assertFalse(Path("out.bin").exists())
 
     def test_a_body_within_the_cap_is_written(self):
         recover.urllib.request.urlopen = lambda url, timeout=None: self._Resp(b"small")
-        recover.download_file("http://x", "out.bin", cap=1000)
+        recover.download_file("https://x", "out.bin", cap=1000)
         self.assertEqual(Path("out.bin").read_bytes(), b"small")
+
+    def test_a_non_https_url_is_refused_before_any_connection(self):
+        def boom(url, timeout=None):
+            raise AssertionError("urlopen must not be called for a non-HTTPS URL")
+        recover.urllib.request.urlopen = boom
+        for bad in ("http://x", "ftp://x/rockyou.tgz", "file:///etc/passwd"):
+            with self.assertRaises(ValueError):
+                recover.download_file(bad, "out.bin")
+            self.assertFalse(Path("out.bin").exists())
+
+    def test_a_redirect_to_a_non_https_target_is_refused(self):
+        recover.urllib.request.urlopen = (
+            lambda url, timeout=None: self._Resp(b"body", final_url="http://evil"))
+        with self.assertRaises(ValueError):
+            recover.download_file("https://x", "out.bin")
+
+    def test_the_pinned_rockyou_url_is_https(self):
+        self.assertTrue(recover.ROCKYOU_URL.startswith("https://"))
 
 
 class LooksLikeWifTests(unittest.TestCase):

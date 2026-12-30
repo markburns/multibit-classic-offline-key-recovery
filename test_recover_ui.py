@@ -603,6 +603,70 @@ class WipeFlowTests(unittest.TestCase):
 
 
 
+class SafeSecretTests(unittest.TestCase):
+    def test_an_ordinary_password_is_unchanged(self):
+        shown, had_control = recover_ui._safe_secret("Sunshine2013!")
+        self.assertEqual(shown, "Sunshine2013!")
+        self.assertFalse(had_control)
+
+    def test_a_tab_is_kept_as_a_real_character(self):
+        shown, had_control = recover_ui._safe_secret("word\tmore")
+        self.assertEqual(shown, "word\tmore")
+        self.assertFalse(had_control)
+
+    def test_control_bytes_become_visible_escapes(self):
+        shown, had_control = recover_ui._safe_secret("pw\x1b[31m\x07")
+        self.assertTrue(had_control)
+        self.assertNotIn("\x1b", shown)
+        self.assertNotIn("\x07", shown)
+        self.assertIn("\\x1b", shown)
+        self.assertIn("\\x07", shown)
+
+    def _capture(self, fn):
+        out = io.StringIO()
+        old = sys.stdout
+        sys.stdout = out
+        try:
+            fn()
+        finally:
+            sys.stdout = old
+        return out.getvalue()
+
+    def test_print_password_never_emits_a_raw_escape(self):
+        printed = self._capture(
+            lambda: recover_ui._print_password("secret\x1b]0;x\x07pw"))
+        self.assertNotIn("\x1b", printed)
+        self.assertNotIn("\x07", printed)
+        self.assertIn("\\x1b", printed)
+
+    def test_print_wif_never_emits_a_raw_escape(self):
+        printed = self._capture(
+            lambda: recover_ui._print_wif("L1\x1b[2Jkey 2020-01-01"))
+        self.assertNotIn("\x1b", printed)
+
+
+class FindHashcatGuardTests(unittest.TestCase):
+    def setUp(self):
+        self._wd = recover_core._WORKDIR_PATH
+        self.addCleanup(setattr, recover_core, "_WORKDIR_PATH", self._wd)
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        recover_core._WORKDIR_PATH = self.d / "work"
+        (self.d / "work").mkdir()
+
+    def test_a_hashcat_outside_the_workdir_is_accepted(self):
+        good = self.d / "bin" / "hashcat"
+        good.parent.mkdir()
+        good.write_text("#!/bin/sh\n")
+        self.assertEqual(recover_ui._accept_hashcat_path(good), str(good))
+
+    def test_a_hashcat_inside_the_workdir_is_refused(self):
+        planted = self.d / "work" / "hashcat"
+        planted.write_text("#!/bin/sh\n")
+        with self.assertRaises(SystemExit):
+            recover_ui._accept_hashcat_path(planted)
+
+
 class PrintableSampleTests(unittest.TestCase):
     def test_control_sequences_from_a_wordlist_are_neutralised(self):
         import tempfile, os

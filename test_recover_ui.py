@@ -643,3 +643,40 @@ class WordlistMemoryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AcceptWordlistTests(unittest.TestCase):
+    def setUp(self):
+        self._cwd = os.getcwd()
+        self.d = Path(tempfile.mkdtemp())
+        os.chdir(self.d)
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        for n in ("say", "rule", "yesno", "read_pinned_checksum"):
+            self.addCleanup(setattr, recover_ui, n, getattr(recover_ui, n))
+        recover_ui.say = lambda *a, **k: None
+        recover_ui.rule = lambda *a, **k: None
+
+    def test_a_matching_rockyou_is_accepted(self):
+        Path("rockyou.txt").write_text("words\n")
+        recover_ui.read_pinned_checksum = lambda *a, **k: recover_ui.sha256_of("rockyou.txt")
+        recover_ui.yesno = lambda *a, **k: self.fail("should not ask on a match")
+        self.assertEqual(recover_ui._accept_wordlist("rockyou.txt"), "rockyou.txt")
+
+    def test_a_mismatching_rockyou_is_refused_when_declined(self):
+        Path("rockyou.txt").write_text("tampered\n")
+        recover_ui.read_pinned_checksum = lambda *a, **k: "0" * 64
+        recover_ui.yesno = lambda *a, **k: False
+        self.assertIsNone(recover_ui._accept_wordlist("rockyou.txt"))
+
+    def test_a_mismatching_rockyou_is_used_when_confirmed(self):
+        Path("rockyou.txt").write_text("different list\n")
+        recover_ui.read_pinned_checksum = lambda *a, **k: "0" * 64
+        recover_ui.yesno = lambda *a, **k: True
+        self.assertEqual(recover_ui._accept_wordlist("rockyou.txt"), "rockyou.txt")
+
+    def test_a_differently_named_list_is_used_without_a_check(self):
+        Path("mylist.txt").write_text("anything\n")
+        recover_ui.read_pinned_checksum = lambda *a, **k: self.fail("should not check a non-rockyou name")
+        recover_ui.yesno = lambda *a, **k: self.fail("should not ask")
+        self.assertEqual(recover_ui._accept_wordlist("mylist.txt"), "mylist.txt")

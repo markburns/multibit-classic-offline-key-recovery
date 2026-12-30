@@ -211,20 +211,48 @@ def do_hash_step():
 # step 2: get the rockyou wordlist (download + verify, or use your own)
 # ----------------------------------------------------------------------------
 
+def _accept_wordlist(path):
+    """Let the person use a word list, but if it's named rockyou.txt check it
+    against the pinned fingerprint first - that name promises the known list, so
+    a file that doesn't match is worth flagging. A mismatch isn't refused (it may
+    just be a different list, and nothing secret is ever sent to it), but it's
+    shown and confirmed. A list under any other name is used as given."""
+    if Path(path).name == "rockyou.txt":
+        expected = read_pinned_checksum()
+        got = sha256_of(path)
+        if got != expected:
+            rule()
+            say(paint("  That rockyou.txt does NOT match the known fingerprint.", BOLD, YELLOW))
+            say(f"    expected: {expected}")
+            say(f"    got:      {got}")
+            say("  It may just be a different word list. Nothing of yours is ever sent")
+            say("  to it, so this isn't dangerous - but it isn't the list the docs pin.")
+            if not yesno("  Use it anyway?", default_yes=False):
+                return None
+        else:
+            say("  Fingerprint matches the known rockyou.txt.")
+    _remember_wordlist(path)
+    return path
+
+
 def do_rockyou_step():
     banner("Step 2 of 4:  get the password list (rockyou)")
     if Path("rockyou.txt").exists():
-        say("  Found rockyou.txt already in this folder. Using it.")
-        return "rockyou.txt"
+        say("  Found rockyou.txt already in this folder; checking its fingerprint.")
+        accepted = _accept_wordlist("rockyou.txt")
+        if accepted:
+            return accepted
 
     say(text("step2-rockyou"))
     say()
     existing = resolve_input(clean_path(ask("Path to your rockyou.txt (or press Enter to download): ")))
     if existing:
         if Path(existing).exists():
-            _remember_wordlist(existing)
-            return existing
-        say("  I couldn't find that file; I'll offer to download instead.")
+            accepted = _accept_wordlist(existing)
+            if accepted:
+                return accepted
+        else:
+            say("  I couldn't find that file; I'll offer to download instead.")
 
     say()
     say("  I'd download from:")

@@ -379,6 +379,25 @@ class CrackedBatchRerunTests(FlowHarness):
         self.assertEqual(ran, [])                          # skipped, never launched
         self.assertIn("already searched this batch", self.screen())
 
+    def test_the_cracked_plain_never_reaches_the_detail_log(self):
+        # The one guarantee: the found password is read from hashcat's output and
+        # kept in memory, never written to disk. hashcat-details.log captures the
+        # rest of hashcat's chatter, so this pins that the plain is not among it -
+        # a change that routed the cracked line to the detail file would fail here.
+        Path("rockyou.txt").write_text("a\n")
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        args = ["-a", "0", "rockyou.txt"]
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", lambda cmd, **kw: self._CrackPopen(cmd), obj=recover_ui.subprocess)
+        self.drive([])
+        pw = recover_ui.run_attack("hashcat", args, "chunk then word", confirm=False)
+        self.assertEqual(pw, "FOUNDPW")                    # the plain WAS produced
+        detail = Path(recover_ui.DETAIL_LOG).read_text(encoding="utf-8")
+        self.assertNotIn("FOUNDPW", detail)                # ...and still kept off disk
+        runlog = Path("runlog.txt").read_text(encoding="utf-8")
+        self.assertNotIn("FOUNDPW", runlog)
+
 
 class WizardStepTests(FlowHarness):
     def _patch_steps(self, calls):

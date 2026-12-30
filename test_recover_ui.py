@@ -470,18 +470,19 @@ class MultibitHitTests(unittest.TestCase):
     """_multibit_hit maps hashcat's reported (lossy) match bytes back to the
     readable remembered text, including any digits/symbols hashcat appended."""
 
-    def _lossy(self, text):
-        # what run_attack hands back: the matched bytes, decoded the lossy way
-        return recover_ui.multibit_truncate(text).decode("utf-8", "replace")
+    def _found(self, text):
+        # what run_attack now hands back: the exact matched bytes carried through
+        # a surrogateescape round-trip (decode_plain unwraps hashcat's $HEX[...])
+        return recover_ui.multibit_truncate(text).decode("utf-8", "surrogateescape")
 
     def test_plain_wordlist_hit_returns_the_candidate(self):
         cands = ["caf\u00e9", "th\u00e9"]
-        hit = recover_ui._multibit_hit(cands, self._lossy("caf\u00e9"), None)
+        hit = recover_ui._multibit_hit(cands, self._found("caf\u00e9"), None)
         self.assertEqual(hit, "caf\u00e9")
 
     def test_hybrid_hit_reattaches_the_digit_suffix(self):
         cands = ["\u30d1\u30b9", "caf\u00e9"]            # 'パス', 'café'
-        hit = recover_ui._multibit_hit(cands, self._lossy("caf\u00e92013"), 4)
+        hit = recover_ui._multibit_hit(cands, self._found("caf\u00e92013"), 4)
         self.assertEqual(hit, "caf\u00e92013")
 
     def test_unreconstructable_falls_back_to_hashcats_text(self):

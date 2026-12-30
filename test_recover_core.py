@@ -1228,6 +1228,21 @@ class LooksLikeWifTests(unittest.TestCase):
         self.assertFalse(recover.looks_like_wif(""))
 
 
+class DecodePlainTests(unittest.TestCase):
+    def test_a_plain_token_is_its_utf8_bytes(self):
+        self.assertEqual(recover.decode_plain("hunter2"), b"hunter2")
+
+    def test_hex_wrapped_output_is_decoded_to_raw_bytes(self):
+        # hashcat wraps a plain with awkward bytes: 'hunter2 ' (trailing space)
+        self.assertEqual(recover.decode_plain("$HEX[68756e7465723220]"), b"hunter2 ")
+
+    def test_hex_wrapped_non_ascii_round_trips(self):
+        self.assertEqual(recover.decode_plain("$HEX[636166e9]"), b"caf\xe9")
+
+    def test_a_trailing_space_plain_is_preserved(self):
+        self.assertEqual(recover.decode_plain("secret "), b"secret ")
+
+
 class ConfirmedWifTests(unittest.TestCase):
     REAL_UNCOMPRESSED = "5HpjKrb7dH5kKQQzmbjB87Mxova7mek5bXUTWfndcX6tBoqUwzm"
     REAL_COMPRESSED = "KwFfpDsaF7yxCELuyrH9gP5XL7TAt5b9HPWC1xCQbmrxvhJgMQHb"
@@ -1531,6 +1546,15 @@ class DecryptStrippedRoundTripTests(unittest.TestCase):
         wif, used = recover.decrypt_best(key, "hunter2")
         self.assertTrue(recover.looks_like_wif(wif))
         self.assertEqual(used, b"hunter2 ")
+
+    def test_decrypt_best_reveals_from_exact_found_bytes(self):
+        # a password whose bytes are not valid UTF-8, as a hex-wrapped crack gives
+        raw = b"caf\xe9 "                       # 'café ' MultiBit-stored, trailing space
+        key = self._make_key(raw, self.WIF.encode())
+        pw = raw.decode("utf-8", "surrogateescape")
+        wif, used = recover.decrypt_best(key, pw)
+        self.assertTrue(recover.confirmed_wif(wif))
+        self.assertEqual(used, raw)
 
     def test_a_wrong_password_yields_no_key_not_garbage(self):
         key = self._make_key(b"the-real-one", self.WIF.encode())

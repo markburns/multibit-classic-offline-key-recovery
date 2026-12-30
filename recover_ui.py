@@ -482,7 +482,10 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                     if not piece:
                         continue
                     if piece.startswith("$multibit$") and ":" in piece:
-                        password = piece.split(":", 1)[1]   # memory only, never logged
+                        raw_plain = piece.split(":", 1)[1]   # memory only, never logged
+                        # hashcat wraps a plain with awkward bytes (a trailing
+                        # space, non-ASCII) as $HEX[...]; decode to the exact bytes
+                        password = decode_plain(raw_plain).decode("utf-8", "surrogateescape")
                         continue
                     if piece.startswith("{") and '"progress"' in piece:
                         try:
@@ -1469,18 +1472,22 @@ def _ask_nonlatin():
     return yes
 
 
-def _multibit_hit(candidates, lossy_pw, suffix_len):
-    """A non-Latin batch cracked. hashcat reports the matching BYTES, which lose
-    detail once decoded, so rather than trust that text we find which remembered
-    candidate (plus any trailing digits/symbols hashcat added) reproduces exactly
-    those bytes, and return its real, readable text. Falls back to hashcat's text
-    if nothing reproduces it."""
-    suffix = lossy_pw[-suffix_len:] if suffix_len else ""
+def _multibit_hit(candidates, found_pw, suffix_len):
+    """A non-Latin batch cracked. hashcat reports the matching BYTES (the buggy
+    low-byte form MultiBit stored), which aren't readable, so rather than show
+    those we find which remembered candidate - plus any trailing digits/symbols
+    hashcat added - reproduces them exactly, and return its real, readable text.
+    Falls back to a best-effort decode if nothing reproduces it.
+
+    found_pw is hashcat's plain as text carrying the exact bytes through a
+    surrogateescape round-trip; we compare in the byte domain, where the match
+    is exact."""
+    found = found_pw.encode("utf-8", "surrogateescape")
+    suffix = found[-suffix_len:] if suffix_len else b""
     for cand in candidates:
-        full = cand + suffix
-        if multibit_truncate(full).decode("utf-8", "replace") == lossy_pw:
-            return full
-    return lossy_pw
+        if multibit_truncate(cand) + suffix == found:
+            return cand + suffix.decode("latin-1")
+    return found.decode("utf-8", "replace")
 
 
 def multibit_nonlatin_fix(hashcat, wordlist):

@@ -294,7 +294,7 @@ __all__ = [
     "read_pinned_checksum", "platform_label", "_wants_ignore_opencl",
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
-    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "confirmed_wif", "decrypt_best",
+    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "confirmed_wif", "decode_plain", "decrypt_best",
     "WS_CHARSET_HEX", "ws_trailings",
     "log", "load_prefs", "save_prefs", "_human",
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
@@ -572,6 +572,19 @@ def confirmed_wif(text):
         if parts and wif_checksum_ok(parts[0]):
             return True
     return False
+
+
+def decode_plain(text):
+    """The raw password bytes behind one of hashcat's cracked plains. hashcat
+    wraps any plain that holds awkward bytes - a trailing space, a control byte,
+    anything non-printable - as $HEX[...], so the literal string is not the
+    password. Unwrap that to the exact bytes; a plain token is just its UTF-8."""
+    if text.startswith("$HEX[") and text.endswith("]"):
+        try:
+            return bytes.fromhex(text[5:-1])
+        except ValueError:
+            pass
+    return text.encode("utf-8", "surrogateescape")
 
 
 def looks_like_wif(text):
@@ -1999,16 +2012,17 @@ def decrypt_best(key_path, pw):
     An ordinary password decrypts on the first try, so the extra attempts only run
     when the plain one fails - they never change a clean result. Success is the
     Base58Check test (confirmed_wif), not just the WIF shape."""
+    exact = pw.encode("utf-8", "surrogateescape")
     plain = decrypt_to_wif(key_path, pw)
     if confirmed_wif(plain):
-        return plain, pw.encode("utf-8")
-    bases = [pw.encode("utf-8")]
+        return plain, exact
+    bases = [exact]
     if has_non_ascii(pw):
         bases.append(multibit_truncate(pw))
     for base in bases:
         for tail in [b""] + ws_trailings():
             cand = base + tail
-            if cand == pw.encode("utf-8"):
+            if cand == exact:
                 continue                       # already tried as `plain`
             wif = decrypt_to_wif(key_path, pw, pw_bytes=cand)
             if confirmed_wif(wif):
@@ -2020,10 +2034,13 @@ def build_cmd(hashcat, args):
     """The exact hashcat command one batch runs.
 
     --potfile-disable means hashcat never writes the cracked password to its pot
-    file (or anywhere on disk); recover_ui reads the password from hashcat's
-    output and keeps it in memory only. --status-json gives the live progress
-    line. backend_flags() may add a machine-specific speed-up (see above).
+    file; --logfile-disable stops it logging the run (which would name the files
+    searched). recover_ui reads the password from hashcat's output and keeps it in
+    memory only. hashcat still wraps an awkward plain as $HEX[...], which
+    decode_plain unwraps. --status-json gives the live progress line.
+    backend_flags() may add a machine-specific speed-up (see above).
     """
-    return [hashcat, "-m", MODE, "hash.txt", *args, "--potfile-disable",
+    return [hashcat, "-m", MODE, "hash.txt", *args,
+            "--potfile-disable", "--logfile-disable",
             *backend_flags(hashcat),
             "--status", "--status-json", "--status-timer", "1"]

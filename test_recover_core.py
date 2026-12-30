@@ -312,6 +312,26 @@ class FastWordmaskTests(unittest.TestCase):
         self.assertEqual(recover._fast_wordmask(["-a", "0", "rockyou.txt"]),
                          ["-a", "0", "rockyou.txt"])
 
+    def test_a_hash_leading_chunk_is_left_as_a6(self):
+        # a .hcmask line starting with '#' is read as a comment, so folding a
+        # chunk like '#pin' into one would silently drop it. Run it as -a 6,
+        # where a wordlist entry starting with '#' is tested normally.
+        self._dir()
+        with open("frags.txt", "w") as f:
+            f.write("cat\n#pin\n")
+        args = ["-a", "6", "frags.txt", "?d?d"]
+        self.assertEqual(recover._fast_wordmask(args), args)
+
+    def test_a_hash_leading_chunk_with_a_custom_charset_still_folds(self):
+        # with a custom charset the line starts with the charset column, not '#',
+        # so folding is safe and still happens
+        self._dir()
+        with open("frags.txt", "w") as f:
+            f.write("#pin\n")
+        out = recover._fast_wordmask(["-1", "?d", "-a", "6", "frags.txt", "?1"])
+        self.assertEqual(out, ["-a", "3", recover.MASK_FILE])
+        self.assertEqual(Path(recover.MASK_FILE).read_text().split(), ["?d,#pin?1"])
+
 
 class BackendDetectTests(unittest.TestCase):
     METAL_AND_OPENCL = "Metal Info:\n  Device #01\nOpenCL Info:\n  Device #02\n"

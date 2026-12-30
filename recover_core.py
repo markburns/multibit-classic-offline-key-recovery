@@ -1046,8 +1046,12 @@ def _fast_wordmask(args):
     charsets, kept = _split_custom_charsets(args[:i])
     prefix = "".join(c + "," for c in charsets)
     words = [w for w in text.splitlines() if w]
-    Path(MASK_FILE).write_text(
-        "\n".join(prefix + _mask_escape(w) + mask for w in words) + "\n")
+    lines = [prefix + _mask_escape(w) + mask for w in words]
+    if any(line.startswith("#") for line in lines):
+        return args          # a .hcmask line starting with '#' is read as a
+        #                      comment and dropped; run as -a 6 so the chunk (e.g.
+        #                      one starting with '#') is still tested
+    Path(MASK_FILE).write_text("\n".join(lines) + "\n", encoding="utf-8")
     return kept + ["-a", "3", MASK_FILE]
 
 

@@ -15,7 +15,10 @@ Two ways to run these:
   backend flags, records the attempt in `runlog.txt`, and skips ones you've
   already run. Your arguments are still recorded in `runlog.txt` and
   `hashcat-details.log`, so a chunk typed into a mask ends up in both.
-- **Straight hashcat, full control**: type the whole command yourself.
+- **Straight hashcat, full control**: type the whole command yourself. hashcat
+  then keeps a `hashcat.restore` file in its own `sessions` folder, holding the
+  whole command line, chunks included. Add `--restore-disable` to stop that, or
+  delete the file afterwards (see [Wiping it all](everyday-use.md#wiping-it-all)).
 
 The helper passes on only the options that choose what to guess and how hard to
 drive the hardware, and refuses the rest, including any it doesn't know:

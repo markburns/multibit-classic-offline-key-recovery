@@ -5,8 +5,9 @@ Part of the [MultiBit `.key` password recovery](../README.md) docs.
 It walks through four steps and explains each one as it goes:
 
 1. **Reads your `.key` file** and turns it into a short "hash" that hashcat can
-   test guesses against. (This is just a salt and a scrambled chunk, not your
-   password and not your private key.)
+   test guesses against. (A salt and the first 32 bytes of the encrypted file.
+   There is no password in it, but keep it private: once the password is known,
+   those bytes give away most of your first private key.)
 2. **Gets the `rockyou` list**: 14 million real passwords that leaked in 2009,
    the standard starting point. It can download and verify it, or use a copy you
    already have.
@@ -118,8 +119,10 @@ Work on a COPY. I only read it - I never change or send it.
 
   Done. I saved this one line to 'hash.txt':
     $multibit$1*a1b2c3d4e5f60718*00112233445566778899aabbccddeefffedcba98765432100123456789abcdef
-  That's just a salt and a scrambled chunk - not your password,
-  not your key. It's what hashcat needs to test guesses against.
+  It's a salt and the first 32 bytes of the encrypted file: what
+  hashcat needs to test guesses against. There's no password in it.
+  Keep it as private as the .key file all the same. Once the password
+  is known, those 32 bytes give away most of your first private key.
 
 ================================================================
 Step 2 of 4:  get the password list (rockyou)

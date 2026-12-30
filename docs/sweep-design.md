@@ -58,8 +58,11 @@ only then disconnect. Before the password is even revealed, show one screen that
 ## Principles (short, stable — these don't rot)
 
 - The `.key` is the crown jewel. Keep it off any online or untrusted machine
-  except the few seconds of hash extraction. `hash.txt` is not the key and can't
-  rebuild it, so it's fine on the everyday machine.
+  except the few seconds of hash extraction. `hash.txt` is not the key, but with
+  the password it decrypts to the first 32 characters of the first private key
+  (finding 33 in the [security audit](security-audit.md)). So the machine that
+  holds it stays offline from the moment the password is found until the coins
+  have moved.
 - Reveal and sweep the key only in a clean, offline environment.
 - Verify the destination address before signing. Check the TOTAL fee, in BTC and
   your own currency, before sending — a mistyped fee is gone for good.

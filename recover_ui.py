@@ -321,8 +321,10 @@ def do_hash_step():
         say()
         say("  Done. I saved this one line to 'hash.txt':")
         say(f"    {h}")
-        say("  That's just a salt and a scrambled chunk - not your password,")
-        say("  not your key. It's what hashcat needs to test guesses against.")
+        say("  It's a salt and the first 32 bytes of the encrypted file: what")
+        say("  hashcat needs to test guesses against. There's no password in it.")
+        say("  Keep it as private as the .key file all the same. Once the password")
+        say("  is known, those 32 bytes give away most of your first private key.")
         _remember_key_path(key_path)
         return key_path
 
@@ -779,7 +781,7 @@ def _print_password(pw, on_paper=False):
     say()
     if on_paper:
         say("  Your password - write it on paper, exactly, character for character.")
-        say(paint("  ON SCREEN ONLY, not saved. It's useless without your .key file:", RED))
+        say(paint("  ON SCREEN ONLY, not saved. Keep the paper apart from your .key file:", RED))
     else:
         say("  Your password - the one the search found.")
         say(paint("  ON SCREEN ONLY, not saved.", RED))
@@ -1122,7 +1124,7 @@ def handoff_to_tails(pw):
     out how to continue on Tails."""
     rule()
     say("  You'll sign on a clean machine, so the password travels there - on paper.")
-    say("  On its own it's useless; it needs your .key file too.")
+    say("  Keep that paper apart from your .key file until you're sitting at it.")
     confirm_offline("Showing your password")
     if not camera_warning("your PASSWORD (to write on paper)"):
         say("  Okay - not showing it. Come back from the menu when the screen's private.")
@@ -1142,10 +1144,15 @@ def handoff_to_tails(pw):
     say(paint("  Until the coins have moved, look after this machine too.", BOLD))
     say("  My working folder remembers which search found the password and where,")
     say("  so anyone who gets that folder can find the password again in seconds.")
-    say("  Keep any copy of your .key off this machine. Once the sweep has")
-    say("  confirmed, come back and wipe the folder (menu 4, then w).")
+    say("  It also holds hash.txt, and hash.txt plus the password gives away most")
+    say("  of your first private key. The rest can be worked out if that address")
+    say("  has ever sent coins.")
+    say(paint("  Keep this machine offline until the sweep has confirmed,", BOLD)
+        + " and keep any")
+    say("  copy of your .key off it. Then come back and wipe the folder (menu 4,")
+    say("  then w).")
     say()
-    say("  Nothing secret has touched your network. The hard part is done.")
+    say("  The hard part is done.")
 
 
 def _do_wipe():
@@ -1258,36 +1265,42 @@ def prep_heads_up():
 
 
 def warn_if_online(why):
-    """A nudge, not a wall. Used where being offline is tidier but not critical
-    (the guessing never sends anything), so we point out a live network and
-    move on rather than blocking."""
+    """A nudge, not a wall. Used before the search, where this tool sends
+    nothing, so we point out a live network and move on rather than blocking.
+    It matters all the same: other software on the machine can take what the
+    search finds, and the search can finish while nobody is watching."""
     if network_reachable():
         rule()
         say(paint("  Heads up - this machine is still on a network.", YELLOW))
         say("  " + why)
-        say("  Nothing leaves this machine during the guessing, so it's not")
-        say("  critical here - but switching Wi-Fi off is tidier.")
+        say("  I send nothing while guessing. But from the moment the search finds")
+        say("  the password, this machine holds what opens your wallet, so it")
+        say("  should be offline by then and not only when the key is shown.")
         pause()
 
 
 def go_offline_now():
     """The online→offline boundary, reached once the word list is here. Get the
     internet-only things ready, choose where the sweep happens, then go offline -
-    hard on path A (the key will be unlocked here), softer on path B (the key
-    isn't here, so staying offline for the crack is the person's call)."""
+    hard on path A (the key will be unlocked here), softer on path B (the whole
+    key is never assembled here, but hash.txt plus a found password is most of
+    the first one, so the person is told to stay offline and nudged if not)."""
     prep_before_offline()
     where = choose_sweep_location()
     rule()
     if where == SWEEP_TAILS:
-        say(paint("  You'll unlock and sign on your clean machine, so the unlocked key", BOLD))
-        say(paint("  never appears on this one.", BOLD))
+        say(paint("  You'll unlock and sign on your clean machine, so the whole key is", BOLD))
+        say(paint("  never put together on this one.", BOLD))
         say("  The copy of your .key that you just gave me is still here, though, and")
         say("  that copy plus the password is the key. The search only needs hash.txt,")
         say("  which I've already made. So move the .key copy onto your USB stick now")
-        say("  and off this machine. Then a password found here opens nothing here.")
-        say("  If the copy stays, treat this machine like the one you'd sign on: keep")
-        say("  it offline for the search.")
+        say("  and off this machine.")
+        say("  hash.txt stays here, and with the password it gives away most of your")
+        say("  first private key. The rest can be worked out if that address has ever")
+        say("  sent coins. So switch Wi-Fi off for the search, and keep this machine")
+        say("  offline from then until the coins have moved.")
         pause("  Ready to start the search? Press Enter. ")
+        warn_if_online("The search needs no network, so disconnecting costs you nothing.")
         return
     say(paint("  You'll do everything on this machine, so it stays offline from here.", BOLD))
     say(paint("  Switch Wi-Fi off now, and unplug any network cable.", BOLD, RED))

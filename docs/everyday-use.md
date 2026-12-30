@@ -53,22 +53,22 @@ Other things that help, any time:
 Everything stays in a `tmp/` folder inside the directory you run it from (or in
 RAM, if you choose that when it asks; see below):
 
-| File | What it is |
-|------|------------|
-| `hash.txt` | the one-line target pulled from your `.key` |
-| `frags.txt` | the fragment variations it built from what you typed |
-| `frags-bases.txt` | the chunks you typed, exactly as entered |
-| `frags-endings.json` | the endings you chose or it suggested |
-| `frags-multibit.txt` | your chunks re-encoded for the non-Latin pass (raw bytes) |
-| `frags-prepend.rule` / `workshop.rule` / `shape.rule` | your chunks baked into hashcat rules |
-| `chunk-masks.hcmask` | your chunks embedded in hashcat masks |
-| `runlog.txt` | a log of every batch run and its result (never the password) |
-| `hashcat-details.log` | hashcat's full technical output (never the password) |
-| `shape-baked.txt` | a temporary word list, only when a shape has a word in the middle |
-| `rockyou.txt` | the password list (if you downloaded it) |
-| `recover-prefs.json` | your preferences, and the path to your `.key` file |
-| `.recover-runs/` · `.recover-delta` | resume points, so a stopped batch picks up where it left off |
-| `my-attacks.sh` / `my-attacks.bat` | editable example hashcat commands, written by the “write hashcat scripts” option |
+| File                                                  | What it is                                                                                          |
+|-------------------------------------------------------|-----------------------------------------------------------------------------------------------------|
+| `hash.txt`                                            | the one-line target pulled from your `.key`; with the password it gives away most of your first key |
+| `frags.txt`                                           | the fragment variations it built from what you typed                                                |
+| `frags-bases.txt`                                     | the chunks you typed, exactly as entered                                                            |
+| `frags-endings.json`                                  | the endings you chose or it suggested                                                               |
+| `frags-multibit.txt`                                  | your chunks re-encoded for the non-Latin pass (raw bytes)                                           |
+| `frags-prepend.rule` / `workshop.rule` / `shape.rule` | your chunks baked into hashcat rules                                                                |
+| `chunk-masks.hcmask`                                  | your chunks embedded in hashcat masks                                                               |
+| `runlog.txt`                                          | a log of every batch run and its result (never the password)                                        |
+| `hashcat-details.log`                                 | hashcat's full technical output (never the password)                                                |
+| `shape-baked.txt`                                     | a temporary word list, only when a shape has a word in the middle                                   |
+| `rockyou.txt`                                         | the password list (if you downloaded it)                                                            |
+| `recover-prefs.json`                                  | your preferences, and the path to your `.key` file                                                  |
+| `.recover-runs/` · `.recover-delta`                   | resume points, so a stopped batch picks up where it left off                                        |
+| `my-attacks.sh` / `my-attacks.bat`                    | editable example hashcat commands, written by the “write hashcat scripts” option                    |
 
 The recovered password is **never** written to a file; it's shown on screen only.
 These working files are listed in `.gitignore` so you never accidentally share
@@ -84,6 +84,29 @@ overwrites each working file with random bytes and deletes the `tmp/` folder.
 The wipe only ever touches that working folder — never the directory you launched
 from, your tool copy, or anything above it. The `--reveal` step writes nothing to
 disk, so there it has nothing to wipe and doesn't ask.
+
+The wipe does not reach hashcat's own folders, and neither does RAM mode.
+hashcat keeps two things there that describe your search:
+
+- **A cache entry for every word list it read.** hashcat 8 keeps one file per
+  list in `~/.cache/hashcat/cache/feeds/wordlist/`, recording the list's file
+  name, its size and a hash of its contents. Older versions keep
+  `hashcat.dictstat2` in the profile folder, with each list's size and
+  timestamps. Neither holds the words. `frags.txt` is one of those lists.
+- **Session files** in the `sessions` folder of hashcat's profile folder. That
+  folder is `~/.local/share/hashcat` or `~/.hashcat` on Linux, and sits beside
+  the hashcat install when it runs from an unpacked archive or from Homebrew
+  (`$(brew --prefix)/Cellar/hashcat/<version>/share/hashcat`). This tool keeps
+  its restore files in the working folder and switches hashcat's log off, so
+  current runs leave only a process-id file and an empty folder per batch,
+  named after a fingerprint of the batch. Runs made with a version of this tool
+  from before `--logfile-disable` was added, or by hand without it, left a
+  `.log` per session that lists every mask tried (your chunks included) and the
+  folder you ran from. A run by hand without `--restore-disable` also leaves
+  `hashcat.restore`, which holds the whole command line.
+
+To clear both, delete `~/.cache/hashcat` (hashcat rebuilds it on the next run)
+and the files inside that `sessions` folder.
 
 One honest limit: on an SSD or a USB stick, overwriting in place is **not** a
 guarantee the old bytes are gone, because the drive may have written them to a

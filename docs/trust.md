@@ -33,8 +33,11 @@ and the full threat model - see the [Security audit](security-audit.md).
 - **It only writes into its own working folder.** That's `tmp/` under the folder
   you launch it from, or, if you choose it on Linux/Tails, a folder in RAM. The
   folder is created private to your user (mode `0700`). The one thing outside it
-  is hashcat's own cache and session files, which hashcat keeps under its profile
-  folder; the tool passes `--logfile-disable` so hashcat doesn't log the run.
+  is hashcat's own cache and session files, which hashcat keeps under its cache
+  and profile folders. The tool passes `--logfile-disable` so hashcat doesn't
+  log the run, and keeps hashcat's restore files in the working folder. What
+  still lands in hashcat's folders is listed under
+  [Wiping it all](everyday-use.md#wiping-it-all).
 - **Standard library only.** Nothing to `pip install`, nothing hidden in
   dependencies.
 
@@ -44,8 +47,15 @@ The recovered password is **never written to disk as a password**. hashcat runs
 with `--potfile-disable`, so it isn't saved to the pot file; the UI reads it from
 hashcat's output and keeps it in memory only.
 
-Two honest caveats:
+Three honest caveats:
 
+- **`hash.txt` becomes part of the key once the password is known.** It holds the
+  salt and the first 32 bytes of the encrypted file. With the password, those
+  bytes decrypt to the first 32 characters of your first private key, about two
+  thirds of it. If that key's address has ever sent coins, its public key is on
+  the blockchain and the missing third can be computed. A machine that holds
+  `hash.txt` and has found the password should stay offline until the coins
+  have moved.
 - **The chunks you remember are stored in plaintext** in the working folder.
   hashcat reads its word lists and rules as plain text, so they can't be
   encrypted while it runs.

@@ -60,6 +60,11 @@ class FlowHarness(unittest.TestCase):
     def screen(self):
         return "\n".join(self.said)
 
+    def prose(self):
+        """The screen as running text, so a sentence can be found whichever
+        way its lines were wrapped."""
+        return " ".join(self.screen().split())
+
 
 class HomeScreenTests(FlowHarness):
     def test_enter_runs_the_search(self):
@@ -773,7 +778,59 @@ class GoOfflineOnTheTailsPathTests(FlowHarness):
         self.assertIn("off this machine", screen)
 
 
+    def test_it_says_what_hash_txt_gives_away_once_the_password_is_known(self):
+        self._go_offline_choosing_tails()
+        self.assertNotIn("opens nothing here", self.prose())
+        self.assertIn("most of your first private key", self.prose())
+        self.assertIn("keep this machine offline", self.prose())
+
+    def test_it_points_out_a_live_network_before_the_search_starts(self):
+        self.patch("prep_before_offline", lambda: None)
+        self.patch("network_reachable", lambda *a, **k: True)
+        self.drive(["2"])
+        recover_ui.go_offline_now()
+        self.assertIn("still on a network", self.screen())
+
+
+class HashStepTests(FlowHarness):
+    def _screen_after_the_hash_step(self):
+        Path("w.key").write_text("stand-in")
+        self.patch("extract_hash", lambda path: "$multibit$1*aa*bb")
+        self.patch("text", lambda name: "")
+        self.patch("path_hint", lambda: None)
+        self.drive(["w.key"])
+        recover_ui.do_hash_step()
+        return self.screen()
+
+    def test_it_does_not_call_hash_txt_harmless(self):
+        screen = self._screen_after_the_hash_step()
+        self.assertNotIn("not your key", screen)
+        self.assertNotIn("just a salt", screen)
+
+    def test_it_says_hash_txt_is_to_be_kept_as_private_as_the_key_file(self):
+        self._screen_after_the_hash_step()
+        self.assertIn("most of your first private key", self.prose())
+        self.assertIn("as private as the .key file", self.prose())
+
+
 class WinHandoffToTailsTests(FlowHarness):
+    def test_the_carried_password_is_not_called_useless_on_its_own(self):
+        self._choose_tails()
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
+        recover_ui.win("CARRYME123")
+        self.assertNotIn("useless", self.screen())
+
+    def test_tails_path_says_to_keep_this_machine_offline_until_the_coins_move(self):
+        self._choose_tails()
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
+        recover_ui.win("CARRYME123")
+        self.assertIn("hash.txt plus the password gives away most of your first private key",
+                      self.prose())
+        self.assertIn("Keep this machine offline until the sweep has confirmed", self.prose())
+        self.assertNotIn("Nothing secret has touched your network", self.prose())
+
     def test_tails_path_says_this_folder_can_still_reproduce_the_password(self):
         self._choose_tails()
         self.patch("camera_warning", lambda what: True)

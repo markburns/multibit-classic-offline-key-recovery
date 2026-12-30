@@ -3,6 +3,8 @@
 Part of the [MultiBit `.key` password recovery](../README.md) docs.
 
 You don't have to take "it's safe" on faith. The claims are simple and checkable.
+For a source-level review of these claims - findings, what's already hardened,
+and the full threat model - see the [Security audit](security-audit.md).
 
 - **Nothing of yours is sent anywhere.** No wallet data, no key, no password, no
   analytics, no "phone home".

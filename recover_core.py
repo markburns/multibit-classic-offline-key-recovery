@@ -39,6 +39,7 @@ import string
 import subprocess
 import sys
 import tarfile
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -306,8 +307,8 @@ __all__ = [
     "FRAG_ENDINGS_FILE", "MASK_FILE",
     "SMALL_BASE", "MALWARE_PHRASE", "THANKS_CONTACT", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
-    "read_pinned_checksum", "resolve_tool", "platform_label", "_wants_ignore_opencl",
-    "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file",
+    "read_pinned_checksum", "resolve_tool", "_inside_workdir", "platform_label", "_wants_ignore_opencl",
+    "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file", "_require_https",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
     "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "confirmed_wif", "decode_plain", "decrypt_best",
     "WS_CHARSET_HEX", "ws_trailings",
@@ -479,24 +480,37 @@ DOWNLOAD_TIMEOUT = 60          # seconds to wait for the wordlist server
 DOWNLOAD_CAP = 200 * 1024 * 1024   # refuse a body larger than this (rockyou is ~53 MB)
 
 
+def _require_https(url, what):
+    if urllib.parse.urlsplit(url).scheme != "https":
+        raise ValueError(f"refusing a non-HTTPS {what}: {url!r}")
+
+
 def download_file(url, dest, timeout=DOWNLOAD_TIMEOUT, cap=DOWNLOAD_CAP):
     """One of the tool's two network calls: download `url` to `dest`. Used only
     to get the public rockyou wordlist, which is then checked against a pinned
     SHA-256 before anything reads it. A timeout stops a stalled server hanging
     the tool, and a size cap stops a surprise huge body filling the disk; the
-    fingerprint check is what actually establishes trust in the bytes."""
-    with urllib.request.urlopen(url, timeout=timeout) as resp, open(dest, "wb") as out:
-        read = 0
-        while True:
-            chunk = resp.read(1 << 20)
-            if not chunk:
-                break
-            read += len(chunk)
-            if read > cap:
-                out.close()
-                os.remove(dest)
-                raise ValueError(f"download exceeded {cap} bytes; refusing it")
-            out.write(chunk)
+    fingerprint check is what actually establishes trust in the bytes.
+
+    HTTPS is required for both the given URL and the final URL after any
+    redirects, so an http://, file:// or ftp:// hop can never be followed. That
+    is belt-and-suspenders - the SHA-256 pin is the real trust anchor - but it
+    stops a plaintext downgrade or a local-file read before a single byte lands."""
+    _require_https(url, "download URL")
+    with urllib.request.urlopen(url, timeout=timeout) as resp:
+        _require_https(resp.geturl(), "redirect target")
+        with open(dest, "wb") as out:
+            read = 0
+            while True:
+                chunk = resp.read(1 << 20)
+                if not chunk:
+                    break
+                read += len(chunk)
+                if read > cap:
+                    out.close()
+                    os.remove(dest)
+                    raise ValueError(f"download exceeded {cap} bytes; refusing it")
+                out.write(chunk)
     return dest
 
 

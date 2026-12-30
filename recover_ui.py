@@ -166,11 +166,23 @@ def find_hashcat():
     if p.is_dir():
         for name in ("hashcat", "hashcat.exe", "hashcat.bin"):
             if (p / name).exists():
-                return str(p / name)
+                return _accept_hashcat_path(p / name)
     if p.exists():
-        return str(p)
+        return _accept_hashcat_path(p)
     say("I couldn't find hashcat there. Install it and run me again.")
     sys.exit(1)
+
+
+def _accept_hashcat_path(p):
+    """Accept a hashcat the person pointed us at, but refuse one that sits inside
+    the working folder - the same guard resolve_tool applies to a PATH lookup. A
+    binary planted next to the wallet (e.g. on a shared USB stick) must never be
+    run in place of the real hashcat, even when its path is typed by hand."""
+    if _inside_workdir(str(p)):
+        say(paint("  That path is inside my working folder, so I won't run it - a program", RED))
+        say("  planted there isn't one to trust. Point me at your installed hashcat.")
+        sys.exit(1)
+    return str(p)
 
 
 # ----------------------------------------------------------------------------
@@ -602,6 +614,22 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
 # ----------------------------------------------------------------------------
 
 
+def _safe_secret(value):
+    """A secret rendered so it can't drive the terminal: a control byte (an ESC
+    sequence, say) is shown as a visible \\xNN escape instead of being emitted
+    raw. Returns (shown, had_control). An ordinary password or key is all
+    printable, so it comes back unchanged and had_control is False."""
+    out, had_control = [], False
+    for ch in value:
+        if ch == "\t" or (ch.isprintable() and ch != "\x7f"):
+            out.append(ch)
+        else:
+            had_control = True
+            for b in ch.encode("utf-8", "surrogateescape"):
+                out.append(f"\\x{b:02x}")
+    return "".join(out), had_control
+
+
 def _print_wif(text_out):
     say()
     say("  Your private key(s) - WIF format, starting L/K/5.")
@@ -610,7 +638,10 @@ def _print_wif(text_out):
     for line in text_out.splitlines():
         line = line.strip()
         if line:
-            say("    " + paint(line.split()[0], BOLD, GREEN))
+            # A confirmed WIF is Base58Check (no control bytes), but render it
+            # through the same guard so a malformed one can never emit raw escapes.
+            shown, _ctrl = _safe_secret(line.split()[0])
+            say("    " + paint(shown, BOLD, GREEN))
 
 
 SWEEP_HERE = "here"      # unlock the key and sign on this machine
@@ -626,7 +657,11 @@ def _print_password(pw, on_paper=False):
         say("  Your password - the one the search found.")
         say(paint("  ON SCREEN ONLY, not saved.", RED))
     say()
-    say("    " + paint(pw, BOLD, GREEN))
+    shown, had_control = _safe_secret(pw)
+    say("    " + paint(shown, BOLD, GREEN))
+    if had_control:
+        say(paint("  (Your password contains non-printable bytes, shown above as \\xNN so", DIM))
+        say(paint("  they can't disturb the terminal. Each \\xNN is one real byte of it.)", DIM))
 
 
 def confirm_offline(what):

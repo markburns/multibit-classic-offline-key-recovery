@@ -80,6 +80,7 @@ The guide is split so you only read the part you need:
 | [Choosing a wordlist](docs/wordlists.md) | when rockyou isn't enough, and which lists to try next |
 | [Running hashcat by hand](docs/hashcat-by-hand.md) | drive hashcat yourself, with the attack modes and mask tokens explained |
 | [How to trust this](docs/trust.md) | the safety claims, the few functions to read, verifying the download, and the tests |
+| [Security audit](docs/security-audit.md) | a source-level review: findings, what's already hardened, the threat model, and how to re-verify it yourself |
 | [How it compares to btcrecover](docs/vs-btcrecover.md) | why a dedicated hashcat run is far faster for this one wallet format |
 
 ## Credits

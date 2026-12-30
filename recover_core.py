@@ -422,21 +422,44 @@ def sha256_of(path):
 
 
 def _safe_extract(tar, member):
-    """Extract one named member to the current directory, using the hardened
-    'data' filter on Pythons that support it (3.12+), which rejects absolute
-    paths, path traversal and symlinks. Belt-and-suspenders: we already verify
-    the archive's own fingerprint before opening it."""
-    try:
-        tar.extract(member, filter="data")
-    except TypeError:
-        tar.extract(member)
+    """Extract one named member to the current directory, by its basename, as a
+    plain file. Reading the one member's bytes and writing them out ourselves
+    means a member that is a symlink, device, or a traversal path is never
+    honoured as such on any Python version (the 3.12 'data' filter did this only
+    there). Belt-and-suspenders: the archive's own fingerprint is verified before
+    it is opened."""
+    info = tar.getmember(member)
+    if not info.isfile():
+        raise ValueError(f"{member} in the archive is not a regular file")
+    src = tar.extractfile(info)
+    if src is None:
+        raise ValueError(f"could not read {member} from the archive")
+    with src, open(os.path.basename(member), "wb") as out:
+        shutil.copyfileobj(src, out)
 
 
-def download_file(url, dest):
-    """The ONE network fetch in this whole tool: download `url` to `dest`. Used
-    only to get the public rockyou wordlist, which is then checked against a
-    pinned SHA-256 before anything reads it."""
-    urllib.request.urlretrieve(url, dest)
+DOWNLOAD_TIMEOUT = 60          # seconds to wait for the wordlist server
+DOWNLOAD_CAP = 200 * 1024 * 1024   # refuse a body larger than this (rockyou is ~53 MB)
+
+
+def download_file(url, dest, timeout=DOWNLOAD_TIMEOUT, cap=DOWNLOAD_CAP):
+    """One of the tool's two network calls: download `url` to `dest`. Used only
+    to get the public rockyou wordlist, which is then checked against a pinned
+    SHA-256 before anything reads it. A timeout stops a stalled server hanging
+    the tool, and a size cap stops a surprise huge body filling the disk; the
+    fingerprint check is what actually establishes trust in the bytes."""
+    with urllib.request.urlopen(url, timeout=timeout) as resp, open(dest, "wb") as out:
+        read = 0
+        while True:
+            chunk = resp.read(1 << 20)
+            if not chunk:
+                break
+            read += len(chunk)
+            if read > cap:
+                out.close()
+                os.remove(dest)
+                raise ValueError(f"download exceeded {cap} bytes; refusing it")
+            out.write(chunk)
     return dest
 
 

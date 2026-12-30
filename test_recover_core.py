@@ -1225,6 +1225,76 @@ class WriteTruncatedWordlistTests(unittest.TestCase):
         self.assertEqual(Path("out.txt").read_bytes(), b"ok\n")
 
 
+class SafeExtractTests(unittest.TestCase):
+    def setUp(self):
+        self._cwd = os.getcwd()
+        d = tempfile.mkdtemp()
+        os.chdir(d)
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+
+    def _tar(self, add):
+        import tarfile, io
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as t:
+            add(t)
+        buf.seek(0)
+        return tarfile.open(fileobj=buf, mode="r")
+
+    def test_extracts_a_regular_member_to_its_basename(self):
+        import tarfile, io
+        def add(t):
+            data = b"the words\n"
+            info = tarfile.TarInfo("rockyou.txt")
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+        with self._tar(add) as t:
+            recover._safe_extract(t, "rockyou.txt")
+        self.assertEqual(Path("rockyou.txt").read_bytes(), b"the words\n")
+
+    def test_refuses_a_symlink_member(self):
+        import tarfile
+        def add(t):
+            info = tarfile.TarInfo("evil")
+            info.type = tarfile.SYMTYPE
+            info.linkname = "/etc/passwd"
+            t.addfile(info)
+        with self._tar(add) as t:
+            with self.assertRaises(ValueError):
+                recover._safe_extract(t, "evil")
+
+
+class DownloadCapTests(unittest.TestCase):
+    class _Resp:
+        def __init__(self, body):
+            self._body = body
+        def read(self, n):
+            chunk, self._body = self._body[:n], self._body[n:]
+            return chunk
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def setUp(self):
+        self._cwd = os.getcwd()
+        d = tempfile.mkdtemp()
+        os.chdir(d)
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.addCleanup(setattr, recover.urllib.request, "urlopen",
+                        recover.urllib.request.urlopen)
+
+    def test_a_body_over_the_cap_is_refused_and_deleted(self):
+        recover.urllib.request.urlopen = lambda url, timeout=None: self._Resp(b"x" * 50)
+        with self.assertRaises(ValueError):
+            recover.download_file("http://x", "out.bin", cap=10)
+        self.assertFalse(Path("out.bin").exists())
+
+    def test_a_body_within_the_cap_is_written(self):
+        recover.urllib.request.urlopen = lambda url, timeout=None: self._Resp(b"small")
+        recover.download_file("http://x", "out.bin", cap=1000)
+        self.assertEqual(Path("out.bin").read_bytes(), b"small")
+
+
 class LooksLikeWifTests(unittest.TestCase):
     def test_a_wif_is_recognised(self):
         self.assertTrue(recover.looks_like_wif(

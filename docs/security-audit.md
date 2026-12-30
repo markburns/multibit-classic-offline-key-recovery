@@ -141,7 +141,7 @@ It went looking for what the fourth review had taken on trust: what hashcat 8
 does with options the tool does not know, what `hash.txt` holds, what hashcat
 writes outside the working folder, and whether the sweep steps can be followed.
 It is not a paid human audit either. Findings 32 to 44 are dealt with in commits
-`fc41fae` to `c80e0cb`, 33 and 42 only in part. Findings 45 to 50 are open.
+`fc41fae` to `c80e0cb`, 33 and 42 only in part. Findings 45 to 51 are open.
 
 | #  | Raised                                                                                                                                                                                                    | Status                                                     |
 |----|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------|
@@ -164,6 +164,7 @@ It is not a paid human audit either. Findings 32 to 44 are dealt with in commits
 | 48 | The key display prints the first word of every line of the decrypted export; only the export as a whole is checked for a valid key.                                                                       | **Open.**                                                  |
 | 49 | A password with unprintable bytes is shown as `\xNN`, and `--reveal` on the clean machine cannot take it in that form.                                                                                    | **Open.**                                                  |
 | 50 | "Show your password again" re-runs a batch by its arguments. If the batch used the shared mask file or a baked list, a later batch has overwritten it.                                                    | **Open.**                                                  |
+| 51 | The three demo recordings and their GIFs were made before this pass. They still show "not your key" for `hash.txt` and "useless without your .key file" for the password.                                 | **Open.** Re-record them.                                  |
 
 **32, the dash.** A shape's mask was passed to hashcat as a command-line word.
 For the chunk `-office` and two digits the tool ran `-a 3 -office?d?d`. hashcat

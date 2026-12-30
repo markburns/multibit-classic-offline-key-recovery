@@ -308,7 +308,7 @@ __all__ = [
     "SMALL_BASE", "MALWARE_PHRASE", "THANKS_CONTACT", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
     "read_pinned_checksum", "resolve_tool", "_inside_workdir", "platform_label", "_wants_ignore_opencl",
-    "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file", "_require_https",
+    "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file", "_require_https", "unsafe_hashcat_args",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
     "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "confirmed_wif", "decode_plain", "decrypt_best",
     "WS_CHARSET_HEX", "ws_trailings",
@@ -485,6 +485,28 @@ def _require_https(url, what):
         raise ValueError(f"refusing a non-HTTPS {what}: {url!r}")
 
 
+class _HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _require_https(newurl, "redirect target")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _https_only_opener():
+    """An opener that can speak HTTPS and nothing else. urllib's default opener
+    also handles http://, ftp:// and file://, follows a redirect to any of them,
+    and routes through whatever proxy the environment names. This one is built
+    from the HTTPS handler alone, checks each redirect target before requesting
+    it, and reads no proxy settings, so the only connection it can make is TLS
+    straight to the host in the URL."""
+    opener = urllib.request.OpenerDirector()
+    for handler in (urllib.request.HTTPSHandler(),
+                    _HttpsOnlyRedirects(),
+                    urllib.request.HTTPDefaultErrorHandler(),
+                    urllib.request.HTTPErrorProcessor()):
+        opener.add_handler(handler)
+    return opener
+
+
 def download_file(url, dest, timeout=DOWNLOAD_TIMEOUT, cap=DOWNLOAD_CAP):
     """One of the tool's two network calls: download `url` to `dest`. Used only
     to get the public rockyou wordlist, which is then checked against a pinned
@@ -492,13 +514,14 @@ def download_file(url, dest, timeout=DOWNLOAD_TIMEOUT, cap=DOWNLOAD_CAP):
     the tool, and a size cap stops a surprise huge body filling the disk; the
     fingerprint check is what actually establishes trust in the bytes.
 
-    HTTPS is required for both the given URL and the final URL after any
-    redirects, so an http://, file:// or ftp:// hop can never be followed. That
-    is belt-and-suspenders - the SHA-256 pin is the real trust anchor - but it
-    stops a plaintext downgrade or a local-file read before a single byte lands."""
+    The request goes through _https_only_opener, so an http://, file:// or
+    ftp:// hop is refused before it is requested rather than noticed afterwards.
+    The final URL is checked once more before a byte is written. The SHA-256 pin
+    is the real trust anchor; this keeps a downgrade from ever leaving the
+    machine."""
     _require_https(url, "download URL")
-    with urllib.request.urlopen(url, timeout=timeout) as resp:
-        _require_https(resp.geturl(), "redirect target")
+    with _https_only_opener().open(url, timeout=timeout) as resp:
+        _require_https(resp.geturl(), "final URL")
         with open(dest, "wb") as out:
             read = 0
             while True:
@@ -2109,6 +2132,34 @@ def decrypt_best(key_path, pw):
             if confirmed_wif(wif):
                 return wif, cand
     return None, None
+
+
+UNSAFE_LONG_OPTIONS = (
+    "outfile", "loopback", "debug-mode", "debug-file", "potfile-path",
+    "brain-client", "brain-server", "brain-server-timer", "brain-client-features",
+    "brain-host", "brain-port", "brain-password", "brain-session",
+    "brain-session-whitelist",
+)
+# -o is --outfile and -z is --brain-client. hashcat's getopt lets either hide
+# behind argument-less short flags in one cluster, e.g. -Oo found.txt.
+_UNSAFE_SHORT_CLUSTER = re.compile(r"^-[hVbIOSM]*[oz]")
+
+
+def unsafe_hashcat_args(args):
+    """The hand-written hashcat arguments that would break the tool's promises:
+    ones that write the cracked password (or the word and rule that produced it)
+    to a file, and the "brain" options, which send every candidate's hash to a
+    server. hashcat accepts any unambiguous prefix of a long option, so --outf
+    counts as --outfile."""
+    bad = []
+    for arg in args:
+        if arg.startswith("--"):
+            name = arg[2:].split("=", 1)[0]
+            if name and any(option.startswith(name) for option in UNSAFE_LONG_OPTIONS):
+                bad.append(arg)
+        elif _UNSAFE_SHORT_CLUSTER.match(arg):
+            bad.append(arg)
+    return bad
 
 
 def build_cmd(hashcat, args):

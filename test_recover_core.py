@@ -1,4 +1,4 @@
-"""Tests for the trust-critical core in recover_core.py. Run: python3 -m unittest -v"""
+"""Tests for the trust-critical core in recover.py. Run: python3 -m unittest -v"""
 
 import base64
 import os
@@ -1368,43 +1368,125 @@ class DownloadCapTests(unittest.TestCase):
         def __enter__(self): return self
         def __exit__(self, *a): return False
 
+    class _Opener:
+        def __init__(self, resp):
+            self._resp = resp
+        def open(self, url, timeout=None):
+            return self._resp
+
     def setUp(self):
         self._cwd = os.getcwd()
         d = tempfile.mkdtemp()
         os.chdir(d)
         self.addCleanup(os.chdir, self._cwd)
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        self.addCleanup(setattr, recover.urllib.request, "urlopen",
-                        recover.urllib.request.urlopen)
+        self.addCleanup(setattr, recover, "_https_only_opener",
+                        recover._https_only_opener)
+
+    def serve(self, body, final_url="https://x"):
+        opener = self._Opener(self._Resp(body, final_url))
+        recover._https_only_opener = lambda: opener
 
     def test_a_body_over_the_cap_is_refused_and_deleted(self):
-        recover.urllib.request.urlopen = lambda url, timeout=None: self._Resp(b"x" * 50)
+        self.serve(b"x" * 50)
         with self.assertRaises(ValueError):
             recover.download_file("https://x", "out.bin", cap=10)
         self.assertFalse(Path("out.bin").exists())
 
     def test_a_body_within_the_cap_is_written(self):
-        recover.urllib.request.urlopen = lambda url, timeout=None: self._Resp(b"small")
+        self.serve(b"small")
         recover.download_file("https://x", "out.bin", cap=1000)
         self.assertEqual(Path("out.bin").read_bytes(), b"small")
 
     def test_a_non_https_url_is_refused_before_any_connection(self):
-        def boom(url, timeout=None):
-            raise AssertionError("urlopen must not be called for a non-HTTPS URL")
-        recover.urllib.request.urlopen = boom
+        def boom():
+            raise AssertionError("no opener may be built for a non-HTTPS URL")
+        recover._https_only_opener = boom
         for bad in ("http://x", "ftp://x/rockyou.tgz", "file:///etc/passwd"):
             with self.assertRaises(ValueError):
                 recover.download_file(bad, "out.bin")
             self.assertFalse(Path("out.bin").exists())
 
-    def test_a_redirect_to_a_non_https_target_is_refused(self):
-        recover.urllib.request.urlopen = (
-            lambda url, timeout=None: self._Resp(b"body", final_url="http://evil"))
+    def test_a_final_url_that_is_not_https_is_refused(self):
+        self.serve(b"body", final_url="http://evil")
         with self.assertRaises(ValueError):
             recover.download_file("https://x", "out.bin")
 
     def test_the_pinned_rockyou_url_is_https(self):
         self.assertTrue(recover.ROCKYOU_URL.startswith("https://"))
+
+
+class HttpsOnlyOpenerTests(unittest.TestCase):
+    def redirect(self, target):
+        handler = recover._HttpsOnlyRedirects()
+        req = recover.urllib.request.Request("https://x/list.tgz")
+        return handler.redirect_request(req, None, 302, "Found", {}, target)
+
+    def test_a_redirect_to_plain_http_is_refused_before_it_is_requested(self):
+        for bad in ("http://x/list.tgz", "ftp://x/list.tgz", "file:///etc/passwd"):
+            with self.assertRaises(ValueError):
+                self.redirect(bad)
+
+    def test_a_redirect_that_stays_on_https_is_followed(self):
+        self.assertEqual(self.redirect("https://y/list.tgz").full_url, "https://y/list.tgz")
+
+    def test_the_opener_can_only_speak_https(self):
+        opener = recover._https_only_opener()
+        for scheme in ("http", "ftp", "file", "data"):
+            self.assertNotIn(scheme, opener.handle_open, f"{scheme} can be opened")
+        self.assertIn("https", opener.handle_open)
+
+    def test_the_opener_ignores_proxy_environment_variables(self):
+        old = os.environ.get("https_proxy")
+        os.environ["https_proxy"] = "http://proxy.invalid:3128"
+        self.addCleanup(lambda: os.environ.pop("https_proxy") if old is None
+                        else os.environ.__setitem__("https_proxy", old))
+        kinds = {type(h).__name__ for h in recover._https_only_opener().handlers}
+        self.assertNotIn("ProxyHandler", kinds)
+
+
+class UnsafeHashcatArgsTests(unittest.TestCase):
+    def test_ordinary_attack_arguments_pass(self):
+        for args in (["-a", "6", "frags.txt", "?d?d?d?d"],
+                     ["-a", "0", "rockyou.txt", "-r", "rules/mutations.rule"],
+                     ["-a", "3", "-1", "?l?d", "?1?1?1?1", "--increment"],
+                     ["-O", "-w", "3", "-a", "0", "rockyou.txt", "--outfile-autohex-disable"]):
+            self.assertEqual(recover.unsafe_hashcat_args(args), [], args)
+
+    def test_writing_the_cracked_password_to_a_file_is_refused(self):
+        for args in (["-a", "0", "w.txt", "-o", "found.txt"],
+                     ["-a", "0", "w.txt", "-ofound.txt"],
+                     ["-a", "0", "w.txt", "-Oo", "found.txt"],
+                     ["-a", "0", "w.txt", "--outfile", "found.txt"],
+                     ["-a", "0", "w.txt", "--outfile=found.txt"],
+                     ["-a", "0", "w.txt", "--outf=found.txt"],
+                     ["-a", "0", "w.txt", "--loopback"],
+                     ["-a", "0", "w.txt", "--debug-mode=4"],
+                     ["-a", "0", "w.txt", "--debug-file", "dbg.txt"],
+                     ["-a", "0", "w.txt", "--potfile-path", "my.pot"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_the_networked_brain_is_refused(self):
+        for args in (["-a", "0", "w.txt", "-z"],
+                     ["-a", "0", "w.txt", "-Oz"],
+                     ["-a", "0", "w.txt", "--brain-client"],
+                     ["-a", "0", "w.txt", "--brain-host", "203.0.113.9"],
+                     ["-a", "0", "w.txt", "--brain-server"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_it_names_the_offending_arguments(self):
+        self.assertEqual(
+            recover.unsafe_hashcat_args(["-a", "0", "w.txt", "-o", "f.txt", "--brain-client"]),
+            ["-o", "--brain-client"])
+
+
+class BuildCmdSafetyFlagTests(unittest.TestCase):
+    def test_every_batch_disables_the_potfile_and_the_logfile(self):
+        recover._BACKEND_FLAGS = []
+        self.addCleanup(setattr, recover, "_BACKEND_FLAGS", None)
+        cmd = recover.build_cmd("hashcat", ["-a", "0", "w.txt"])
+        self.assertIn("--potfile-disable", cmd)
+        self.assertIn("--logfile-disable", cmd)
 
 
 class LooksLikeWifTests(unittest.TestCase):

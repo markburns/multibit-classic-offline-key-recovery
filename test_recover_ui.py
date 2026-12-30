@@ -294,9 +294,9 @@ class AttackKitTests(unittest.TestCase):
         self.assertEqual(names, ["my-attacks.sh", "my-attacks.bat"])
         sh = Path("my-attacks.sh").read_text()
         bat = Path("my-attacks.bat").read_text()
-        self.assertIn("-m 22500 hash.txt --potfile-disable", sh)
+        self.assertIn("-m 22500 hash.txt --potfile-disable --logfile-disable", sh)
         self.assertIn("frags.txt", sh)
-        self.assertIn("-m 22500 hash.txt --potfile-disable", bat)
+        self.assertIn("-m 22500 hash.txt --potfile-disable --logfile-disable", bat)
 
     def test_posix_script_quotes_masks_but_the_bat_does_not(self):
         self._in_tmp()

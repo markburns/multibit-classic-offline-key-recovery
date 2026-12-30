@@ -32,6 +32,8 @@ class FlowHarness(unittest.TestCase):
         self.patch("_do_wipe", lambda: None)                # never shred a test's tempdir
         self.patch("network_reachable", lambda *a, **k: False)  # never hit the real net
         self.patch("clear_screen", lambda: None)
+        self.patch("_screen_is_a_terminal", lambda: True)
+        self.patch("_running_as_root", lambda: False)
 
     def patch(self, name, value, obj=recover_ui):
         old = getattr(obj, name)
@@ -47,6 +49,7 @@ class FlowHarness(unittest.TestCase):
             return queue.pop(0) if queue else ""
 
         self.patch("ask", fake_ask)
+        self.patch("ask_secret", fake_ask)
         self.patch("say", lambda msg="": self.said.append(msg))
         self.patch("rule", lambda: None)
         self.patch("pause", lambda prompt="": None)
@@ -120,6 +123,10 @@ class HomeScreenTests(FlowHarness):
 
 
 class EntryRoutingTests(FlowHarness):
+    def setUp(self):
+        super().setUp()
+        self.patch("_confirm_hashcat_identity", lambda hc: None)
+
     def test_existing_wallet_skips_setup_and_goes_home(self):
         Path("hash.txt").write_text("$multibit$1*a*b")
         ran = []
@@ -221,6 +228,18 @@ class RevealTests(FlowHarness):
         self.drive(["w.key"])
         recover_ui.reveal_standalone()
         self.assertEqual(order, ["gate"])          # gate refused: never reached decrypt
+
+    def test_reveal_reads_the_password_without_echoing_it(self):
+        Path("w.key").write_text("x")
+        self.patch("clean_path", lambda s: "w.key")
+        self.patch("camera_warning", lambda what: True)
+        self.patch("sign_walkthrough", lambda: None)
+        got = []
+        self.patch("decrypt_best", lambda p, pw: got.append(pw) or (None, None))
+        self.drive(["w.key"])
+        self.patch("ask_secret", lambda question="": "typed-blind")
+        recover_ui.reveal_standalone()
+        self.assertEqual(got, ["typed-blind"])
 
     def test_reveal_stops_if_the_key_file_is_missing(self):
         self.patch("clean_path", lambda s: "nope.key")
@@ -612,6 +631,105 @@ class CameraGateTests(FlowHarness):
         self.drive([])
         self.assertFalse(recover_ui.camera_warning("your KEY"))
         self.assertEqual(len(asked), 2)                  # stopped at the failing check
+
+
+    def test_output_that_is_not_a_terminal_stops_the_gate_before_any_question(self):
+        self.patch("_screen_is_a_terminal", lambda: False)
+        self.drive(["y"] * len(recover_ui.CAMERA_CHECKS))
+        self.assertFalse(recover_ui.camera_warning("your KEY"))
+        self.assertIn("isn't going to a terminal", self.screen())
+        self.assertNotIn(recover_ui.CAMERA_CHECKS[0], self.screen())
+
+
+class AskSecretTests(unittest.TestCase):
+    def test_it_reads_through_getpass_so_typing_is_not_echoed(self):
+        seen = []
+        old = recover_ui.getpass.getpass
+        recover_ui.getpass.getpass = lambda prompt="": seen.append(prompt) or " s3cret \n"
+        self.addCleanup(setattr, recover_ui.getpass, "getpass", old)
+        self.assertEqual(recover_ui.ask_secret("  The password: "), "s3cret")
+        self.assertEqual(seen, ["  The password: "])
+
+
+class CustomRunGuardTests(FlowHarness):
+    def setUp(self):
+        super().setUp()
+        Path("hash.txt").write_text("$multibit$1*aa*bb\n")
+        self.ran = []
+        self.patch("find_hashcat", lambda: "hc")
+        self.patch("_confirm_hashcat_identity", lambda hc: None)
+        self.patch("run_attack", lambda hc, args, *a, **k: self.ran.append(args) or None)
+
+    def test_an_attack_that_would_write_the_password_to_a_file_is_refused(self):
+        self.drive([])
+        recover_ui.run_custom(["--run", "--", "-a", "0", "w.txt", "-o", "found.txt"])
+        self.assertEqual(self.ran, [])
+        self.assertIn("-o", self.screen())
+
+    def test_an_attack_using_the_networked_brain_is_refused(self):
+        self.drive([])
+        recover_ui.run_custom(["--run", "--", "-a", "0", "w.txt", "--brain-client"])
+        self.assertEqual(self.ran, [])
+
+    def test_an_ordinary_attack_still_runs(self):
+        self.drive([])
+        recover_ui.run_custom(["--run", "--", "-a", "6", "frags.txt", "?d?d"])
+        self.assertEqual(self.ran, [["-a", "6", "frags.txt", "?d?d"]])
+
+
+class RootWarningTests(FlowHarness):
+    def test_an_ordinary_user_is_not_asked_anything(self):
+        self.drive([])
+        recover_ui.refuse_root_unless_confirmed()
+        self.assertEqual(self.said, [])
+
+    def test_root_must_opt_in_and_the_default_is_to_stop(self):
+        self.patch("_running_as_root", lambda: True)
+        self.drive([""])
+        with self.assertRaises(SystemExit):
+            recover_ui.refuse_root_unless_confirmed()
+
+    def test_root_can_carry_on_by_saying_yes(self):
+        self.patch("_running_as_root", lambda: True)
+        self.drive(["y"])
+        recover_ui.refuse_root_unless_confirmed()
+
+
+class HashcatIdentityTests(FlowHarness):
+    def setUp(self):
+        super().setUp()
+        self.hc = Path("hashcat-bin").resolve()
+        self.hc.write_bytes(b"real hashcat")
+
+    def test_first_sight_shows_the_fingerprint_and_remembers_it(self):
+        self.drive([])
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        fingerprint = recover_ui.sha256_of(str(self.hc))
+        self.assertIn(fingerprint, self.screen())
+        self.assertEqual(recover_ui.load_prefs()["hashcat"],
+                         {"path": str(self.hc), "sha256": fingerprint})
+
+    def test_an_unchanged_hashcat_is_silent_next_time(self):
+        self.drive([])
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.said.clear()
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertEqual(self.said, [])
+
+    def test_a_changed_hashcat_stops_unless_the_person_accepts_it(self):
+        self.drive([""])
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.hc.write_bytes(b"something else")
+        with self.assertRaises(SystemExit):
+            recover_ui._confirm_hashcat_identity(str(self.hc))
+
+    def test_accepting_a_changed_hashcat_remembers_the_new_one(self):
+        self.drive(["y"])
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.hc.write_bytes(b"upgraded hashcat")
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertEqual(recover_ui.load_prefs()["hashcat"]["sha256"],
+                         recover_ui.sha256_of(str(self.hc)))
 
 
 class SearchPauseTests(FlowHarness):

@@ -11,6 +11,7 @@ value filled in at runtime stay here in the code, on purpose.
 """
 
 import datetime
+import getpass
 import json
 import os
 import random
@@ -74,6 +75,16 @@ def ask(question):
         return input(question).strip()
     except (EOFError, KeyboardInterrupt):
         say("\nStopped. Your working files are kept; run me again to carry on.")
+        sys.exit(0)
+
+
+def ask_secret(question):
+    """Ask for something that must not be echoed as it is typed, so it never
+    lands in the terminal's scrollback or a screen capture."""
+    try:
+        return getpass.getpass(question).strip()
+    except (EOFError, KeyboardInterrupt):
+        say("\nStopped. Nothing was shown or saved.")
         sys.exit(0)
 
 
@@ -171,6 +182,64 @@ def find_hashcat():
         return _accept_hashcat_path(p)
     say("I couldn't find hashcat there. Install it and run me again.")
     sys.exit(1)
+
+
+def _confirm_hashcat_identity(hashcat):
+    """hashcat is the one program here that isn't this tool's own code, and it
+    runs with the person's full access. We can't vouch for it, so show which
+    file will run and its SHA-256 the first time, to be checked against the
+    publisher's, and stop if that file later changes underneath us. The
+    fingerprint covers the executable only, not the kernels it loads, and it
+    lives in the working folder - a tripwire for a swapped binary, not proof
+    that the first one seen was genuine."""
+    path = str(Path(hashcat).resolve())
+    try:
+        seen = {"path": path, "sha256": sha256_of(path)}
+    except OSError:
+        say(paint(f"  (couldn't read {path} to fingerprint it)", DIM))
+        return
+    prefs = load_prefs()
+    known = prefs.get("hashcat")
+    if known == seen:
+        return
+    if known is None:
+        say()
+        say("  The guessing is done by hashcat, a separate program. This is the one I'll run:")
+        say("    " + paint(seen["path"], CYAN))
+        say("    SHA-256 " + paint(seen["sha256"], DIM))
+        say("  It runs with your user's access, so it must be one you installed from a")
+        say("  source you trust. docs/trust.md shows how to check it.")
+    else:
+        rule()
+        say(paint("  ⚠  hashcat is not the program I ran last time.", BOLD, RED))
+        say("    before: " + known.get("path", "?"))
+        say("            SHA-256 " + known.get("sha256", "?"))
+        say("    now:    " + seen["path"])
+        say("            SHA-256 " + seen["sha256"])
+        say("  If you upgraded or reinstalled hashcat yourself, that explains it.")
+        say("  If you didn't, stop here and find out what changed it.")
+        if not yesno("  Did you change hashcat yourself? Run the new one?", default_yes=False):
+            say("  Stopping. Nothing was run.")
+            sys.exit(1)
+    prefs["hashcat"] = seen
+    save_prefs(prefs)
+
+
+def _running_as_root():
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def refuse_root_unless_confirmed():
+    """hashcat inherits whatever this process can do. As root that is the whole
+    machine, which a password search never needs."""
+    if not _running_as_root():
+        return
+    rule()
+    say(paint("  ⚠  You're running this as root.", BOLD, RED))
+    say("  hashcat would run as root too, with access to everything on this")
+    say("  machine. Nothing here needs that. Run it again as an ordinary user.")
+    if not yesno("  Carry on as root anyway?", default_yes=False):
+        sys.exit(1)
 
 
 def _accept_hashcat_path(p):
@@ -685,6 +754,10 @@ def confirm_offline(what):
             return
 
 
+def _screen_is_a_terminal():
+    return sys.stdout.isatty()
+
+
 CAMERA_CHECKS = [
     "Camera and phones away from the screen?",
     "Screen-share, calls, and recording all off?",
@@ -699,6 +772,11 @@ def camera_warning(what):
     question, asked one at a time, so none is skimmed; the first 'no' stops it
     and the secret stays hidden."""
     rule()
+    if not _screen_is_a_terminal():
+        say(paint("  My output isn't going to a terminal - it's being piped, redirected", RED))
+        say("  or logged, so anything I showed would be saved wherever it leads.")
+        say("  Run me directly in a terminal, without | or > or tee.")
+        return False
     say(paint("  About to put " + what + " on screen.", BOLD, YELLOW))
     say("  Answer yes only if each is true. The first 'no' stops it - nothing shows.")
     say()
@@ -811,7 +889,8 @@ def reveal_standalone():
     if not camera_warning("your PASSWORD and PRIVATE KEY (they control the coins)"):
         say("  Okay - not showing anything. Run this again when your screen is private.")
         return
-    pw = ask("  The password (from your paper): ").strip()
+    say("  Type the password from your paper. It stays hidden as you type.")
+    pw = ask_secret("  The password: ")
     if not pw:
         say("  No password given - nothing to do.")
         return
@@ -1114,7 +1193,7 @@ ATTACK_EXAMPLES = [
      ["-a", "3", "?l?l?l?l?l?l?l?l"]),
 ]
 
-COMMON_FLAGS = "-m 22500 hash.txt --potfile-disable --status --status-timer 5"
+COMMON_FLAGS = "-m 22500 hash.txt --potfile-disable --logfile-disable --status --status-timer 5"
 
 
 def _fmt_args(args, quote):
@@ -1217,11 +1296,19 @@ def run_custom(argv):
         say("    " + paint("python3 recover.py --run -- -a 6 frags.txt '?d?d?d?d'", CYAN))
         say("  See \"Running hashcat by hand\" in the README for more shapes.")
         return
+    refused = unsafe_hashcat_args(args)
+    if refused:
+        say(paint("  I won't run this: " + " ".join(refused), RED))
+        say("  Those options make hashcat write the password (or what led to it) to")
+        say("  a file, or send every guess's hash to a server. Take them out and the")
+        say("  password still shows here, on screen only.")
+        return
     if not Path("hash.txt").is_file():
         say("  There's no hash.txt here yet. Run " + paint("python3 recover.py", CYAN))
         say("  first to make one from your .key file, then come back to --run.")
         return
     hashcat = find_hashcat()
+    _confirm_hashcat_identity(hashcat)
     say("  I'll add the safe defaults (" + paint(COMMON_FLAGS, DIM) + ")")
     say("  and log this to runlog.txt. Everything else is exactly what you passed.")
     pw = run_attack(hashcat, args, "Custom attack", count=None, confirm=True)
@@ -2445,6 +2532,7 @@ def main():
     _enable_utf8()
     if "--reveal" in sys.argv[1:]:
         return reveal_standalone()
+    refuse_root_unless_confirmed()
     enter_workdir(ram=_decide_ram())
     if in_ram_mode():
         say(paint("  Keeping the working files in memory only. Nothing is written to "
@@ -2452,6 +2540,7 @@ def main():
     if "--run" in sys.argv[1:]:
         return run_custom(sys.argv[1:])
     hashcat = find_hashcat()
+    _confirm_hashcat_identity(hashcat)
     if not Path("hash.txt").is_file():
         if "--workshop" in sys.argv[1:]:
             rule()

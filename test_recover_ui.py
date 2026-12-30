@@ -543,8 +543,9 @@ class RamQuestionTests(unittest.TestCase):
 
     def test_a_ram_session_already_under_way_resumes_in_ram(self):
         shm = self.d / "shm"
-        (shm / "multibit-recover").mkdir(parents=True)
-        (shm / "multibit-recover" / "hash.txt").write_text("x")
+        ram = recover_ui.ram_workdir(shm)
+        ram.mkdir(parents=True)
+        (ram / "hash.txt").write_text("x")
         recover_ui.ram_workdir_base = lambda: shm
         recover_ui.yesno = lambda *a, **k: self.fail("should not ask")
         self.assertTrue(recover_ui._decide_ram())

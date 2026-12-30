@@ -4,6 +4,7 @@ import base64
 import os
 import shutil
 import socket
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -1345,7 +1346,7 @@ class UnsafeWipeTargetTests(unittest.TestCase):
 
     def test_a_dedicated_working_subfolder_is_allowed(self):
         self.assertFalse(recover.unsafe_wipe_target(recover.LAUNCH_DIR / "tmp"))
-        self.assertFalse(recover.unsafe_wipe_target(Path("/dev/shm/multibit-recover")))
+        self.assertFalse(recover.unsafe_wipe_target(Path("/dev/shm/multibit-recover-1000")))
 
 
 class RamWorkdirTests(unittest.TestCase):
@@ -1369,6 +1370,59 @@ class RamWorkdirTests(unittest.TestCase):
         used = recover.enter_workdir(ram=True)
         self.assertEqual(used.resolve(), (Path(d) / "tmp").resolve())
         self.assertFalse(recover.in_ram_mode())
+
+
+@unittest.skipIf(os.name == "nt", "POSIX permissions and ownership")
+class PrivateWorkdirTests(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.shm = self.d / "shm"
+        self.shm.mkdir()
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        self.addCleanup(os.umask, os.umask(0o022))
+        for name in ("LAUNCH_DIR", "_IN_WORKDIR", "_RAM_MODE", "_WORKDIR_PATH",
+                     "ram_workdir_base"):
+            self.addCleanup(setattr, recover, name, getattr(recover, name))
+        recover.LAUNCH_DIR = self.d
+        recover.ram_workdir_base = lambda: self.shm
+
+    def mode(self, path):
+        return stat.S_IMODE(os.lstat(path).st_mode)
+
+    def test_the_ram_folder_is_named_per_user_and_private(self):
+        used = recover.enter_workdir(ram=True)
+        self.assertEqual(used, self.shm / f"multibit-recover-{os.getuid()}")
+        self.assertEqual(self.mode(used), 0o700)
+
+    def test_an_existing_ram_folder_of_ours_is_tightened_and_reused(self):
+        mine = recover.ram_workdir(self.shm)
+        mine.mkdir(mode=0o755)
+        recover.enter_workdir(ram=True)
+        self.assertEqual(self.mode(mine), 0o700)
+
+    def test_a_symlink_where_the_ram_folder_should_be_is_refused(self):
+        elsewhere = self.d / "elsewhere"
+        elsewhere.mkdir()
+        recover.ram_workdir(self.shm).symlink_to(elsewhere, target_is_directory=True)
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover.enter_workdir(ram=True)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_a_folder_owned_by_someone_else_is_refused(self):
+        d = self.shm / "someones-dir"
+        d.mkdir()
+        owner = os.lstat(d).st_uid
+        self.addCleanup(setattr, recover.os, "getuid", os.getuid)
+        recover.os.getuid = lambda: owner + 1
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover._own_private_dir(d)
+
+    def test_the_disk_folder_and_the_files_in_it_are_private(self):
+        used = recover.enter_workdir()
+        self.assertEqual(self.mode(used), 0o700)
+        Path("hash.txt").write_text("x")
+        self.assertEqual(self.mode("hash.txt"), 0o600)
 
 
 class WsTrailingsTests(unittest.TestCase):

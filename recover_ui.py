@@ -1446,7 +1446,7 @@ def _decide_ram():
         return False
     if (LAUNCH_DIR / WORK_DIR / "hash.txt").is_file():
         return False
-    if (base / "multibit-recover" / "hash.txt").is_file():
+    if (ram_workdir(base) / "hash.txt").is_file():
         return True
     return _ask_ram()
 

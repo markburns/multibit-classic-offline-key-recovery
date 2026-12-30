@@ -66,19 +66,61 @@ def ram_workdir_base():
         return None
 
 
+class UnsafeWorkdir(Exception):
+    """The working folder already exists but isn't safely ours (a symlink, or
+    owned by another user). We refuse rather than write secrets into it."""
+
+
+def ram_workdir(base):
+    """The RAM working folder for this user under `base`. The uid in the name
+    keeps separate users on a shared machine out of each other's folder."""
+    suffix = f"-{os.getuid()}" if hasattr(os, "getuid") else ""
+    return base / f"multibit-recover{suffix}"
+
+
+def _own_private_dir(d):
+    """Create `d` (and parents) owned only by us, mode 0700, or raise
+    UnsafeWorkdir if something already there isn't safely ours. A plain
+    pre-existing directory of ours is kept but tightened to 0700."""
+    d.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        d.mkdir(mode=0o700)
+        return d
+    except FileExistsError:
+        pass
+    try:
+        info = d.lstat()
+    except OSError as e:
+        raise UnsafeWorkdir(str(d)) from e
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        raise UnsafeWorkdir(f"{d} is not a directory we can trust")
+    if hasattr(os, "getuid") and info.st_uid != os.getuid():
+        raise UnsafeWorkdir(f"{d} is owned by another user")
+    if hasattr(os, "chmod"):
+        try:
+            os.chmod(d, 0o700)
+        except OSError:
+            pass
+    return d
+
+
 def enter_workdir(ram=False):
     """Switch into the working directory where every generated file lives. With
     ram=True and a tmpfs available, that directory is in RAM (nothing touches the
-    disk); otherwise it's ./tmp under the launch folder. Returns the directory."""
+    disk); otherwise it's ./tmp under the launch folder. Either way it is created
+    private to this user (mode 0700), and an existing one that isn't safely ours
+    is refused. Returns the directory."""
     global _IN_WORKDIR, _RAM_MODE, _WORKDIR_PATH
     base = ram_workdir_base() if ram else None
     if base is not None:
-        d = base / "multibit-recover"
+        d = ram_workdir(base)
         _RAM_MODE = True
     else:
         d = LAUNCH_DIR / WORK_DIR
         _RAM_MODE = False
-    d.mkdir(parents=True, exist_ok=True)
+    if hasattr(os, "umask"):
+        os.umask(0o077)
+    _own_private_dir(d)
     os.chdir(d)
     _IN_WORKDIR = True
     _WORKDIR_PATH = d
@@ -240,7 +282,8 @@ THANKS_CONTACT = ""
 
 __all__ = [
     "HERE", "MODE", "RULES", "WORK_DIR", "LAUNCH_DIR", "enter_workdir", "resolve_input",
-    "ram_workdir_base", "in_ram_mode", "current_workdir", "secure_delete", "SHRED_BLOCK",
+    "ram_workdir_base", "ram_workdir", "in_ram_mode", "current_workdir", "secure_delete", "SHRED_BLOCK",
+    "UnsafeWorkdir",
     "unsafe_wipe_target", "wipe_workdir",
     "network_reachable",
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",

@@ -241,17 +241,44 @@ def wipe_workdir(workdir):
 
 
 PROBE_HOSTS = ("1.1.1.1", "8.8.8.8", "9.9.9.9")   # Cloudflare, Google, Quad9
+# Addresses set aside for documentation (RFC 5737, RFC 3849): the internet
+# carries no route to them, so asking how to reach one says whether this machine
+# has a way off itself without there being anyone at the other end.
+ROUTE_PROBES = ("192.0.2.1", "2001:db8::1")
+
+
+def _route_off_this_machine():
+    """True if the system would send a packet for a public address out through
+    some network. connect() on a UDP socket only consults the routing table and
+    sends nothing. This catches what the handshakes in network_reachable miss:
+    a machine that is on a network but can't open those three addresses. Tails
+    is the case that matters, since its firewall lets nothing out except
+    through Tor, so a Tails session that is online would otherwise read as
+    offline. A VPN or a tether left running counts as a way off the machine
+    too, which is the safe direction to be wrong in."""
+    for address in ROUTE_PROBES:
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        try:
+            with socket.socket(family, socket.SOCK_DGRAM) as probe:
+                probe.connect((address, 9))
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def network_reachable(hosts=PROBE_HOSTS, port=443, timeout=1.5):
-    """Best-effort check for a live network: a bare TCP handshake to each of a
-    few fixed IPs, online if any one opens. No HTTP, no DNS lookup, nothing
+    """Best-effort check for a live network. First the routing table (see
+    _route_off_this_machine): a route off this machine counts as online and
+    nothing is sent. Only without one, a bare TCP handshake to each of a few
+    fixed IPs, online if any one opens. No HTTP, no DNS lookup, nothing
     identifying is sent - just whether a socket opens. Trying several addresses
     (not one) means a single blocked route can't masquerade as being offline,
     which is the dangerous direction here: it would let a secret show on a
-    machine that is really online. True on the first successful connect; only
-    every host failing or timing out is treated as offline. Still a heuristic (a
-    captive portal or VPN can fool it), never a guarantee."""
+    machine that is really online. Only no route and every host failing or
+    timing out is treated as offline. Still a heuristic, never a guarantee."""
+    if _route_off_this_machine():
+        return True
     if isinstance(hosts, str):
         hosts = (hosts,)
     for host in hosts:
@@ -315,7 +342,7 @@ __all__ = [
     "ram_workdir_base", "ram_workdir", "in_ram_mode", "current_workdir", "secure_delete", "SHRED_BLOCK",
     "UnsafeWorkdir",
     "unsafe_wipe_target", "wipe_workdir",
-    "network_reachable", "PROBE_HOSTS",
+    "network_reachable", "PROBE_HOSTS", "ROUTE_PROBES",
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
     "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",
     "FRAG_ENDINGS_FILE", "MASK_FILE",

@@ -18,8 +18,10 @@ HERE = Path(__file__).resolve().parent
 MODULES = ["recover.py", "recover_core.py", "recover_ui.py", "aes_cbc.py"]
 
 # The only two functions allowed to touch the network, both in recover_core,
-# plus the helper that builds download_file's HTTPS-only opener.
-NETWORK_FUNCTIONS = {"network_reachable", "download_file", "_https_only_opener"}
+# plus the helper that builds download_file's HTTPS-only opener and the
+# routing-table lookup network_reachable makes first, which sends nothing.
+NETWORK_FUNCTIONS = {"network_reachable", "_route_off_this_machine",
+                     "download_file", "_https_only_opener"}
 NETWORK_MODULES = {"socket", "urllib", "http", "ftplib", "smtplib", "ssl",
                    "asyncio", "xmlrpc", "telnetlib", "poplib", "imaplib", "webbrowser"}
 # call targets that reach the network

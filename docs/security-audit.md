@@ -129,10 +129,11 @@ New tests: four more cases in `test_recover_core.UnsafeHashcatArgsTests`, two in
 These are the load-bearing safety properties. Each was read in the code and is
 pinned by a test.
 
-- **The network surface is exactly two functions.** `network_reachable()` opens a
-  bare TCP socket to a few fixed public IPs (no DNS, no payload) to decide online
-  vs. offline; `download_file()` fetches only the rockyou wordlist, through
-  `_https_only_opener`. `test_trust_boundary.py` parses all four modules with
+- **The network surface is exactly two functions.** `network_reachable()` asks
+  the routing table whether anything routes off the machine (no packet), then
+  opens a bare TCP socket to a few fixed public IPs (no DNS, no payload) to
+  decide online vs. offline; `download_file()` fetches only the rockyou
+  wordlist, through `_https_only_opener`. `test_trust_boundary.py` parses all four modules with
   the `ast` module and fails if a network call appears in any other function, or
   if a network module is imported outside the core.
 - **Downloaded bytes are pinned.** The rockyou `.tar.gz` is SHA-256-checked

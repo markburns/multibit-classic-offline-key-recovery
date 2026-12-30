@@ -10,12 +10,14 @@ and the full threat model - see the [Security audit](security-audit.md).
   analytics, no "phone home".
 - **It touches the network exactly twice, and neither sends anything of yours.**
   One is the wordlist download you choose to allow, checked against a known
-  fingerprint (see below). The other is a bare TCP connection to a few fixed
-  public IPs (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`) on port 443 to check whether
-  you're still online before it shows a secret: no data, not even a DNS lookup,
-  just whether a socket opens. It tries more than one so a single blocked route
-  can't look like being offline, which is the direction that would matter. You
-  can read both in
+  fingerprint (see below). The other is the check for whether you're still
+  online before it shows a secret. That check first asks the operating system
+  whether it has any route off this machine, which sends nothing at all. Only
+  if there is none does it try a bare TCP connection to a few fixed public IPs
+  (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`) on port 443: no data, not even a DNS
+  lookup, just whether a socket opens. It tries more than one so a single
+  blocked route can't look like being offline, which is the direction that
+  would matter. You can read both in
   `recover_core.py` (`download_file` and `network_reachable`); grep the code and
   you'll find no other network use. You don't have to take that on trust either:
   [`test_trust_boundary.py`](../test_trust_boundary.py) walks the source and
@@ -151,16 +153,22 @@ against everything on the machine itself. Worth knowing:
 - **Other software on the computer.** Malware, a keylogger, or a clipboard
   manager can read what's on screen or what you paste (the WIF key). This is why
   the safe path is a clean, offline machine - ideally amnesic Tails.
-- **The offline check is a check.** It tries three public addresses and reports
-  what it finds; it does not block anything, a VPN or captive portal can fool
-  it, and you can type a phrase to continue online. Pulling the cable and
-  switching Wi-Fi off is what keeps a secret on the machine.
+- **The offline check is a check.** It looks for a route off the machine, then
+  tries three public addresses, and reports what it finds. It does not block
+  anything, and you can type a phrase to continue online. A route is all it
+  can see. A system that keeps its route after the cable is pulled reads as
+  online until that connection is switched off, and a link that carries no
+  routed traffic (AirDrop, Bluetooth file transfer, a plugged-in phone) reads
+  as offline. Pulling the cable and switching Wi-Fi and Bluetooth off is what
+  keeps a secret on the machine.
 - **Screen history.** Terminal scrollback, a `tmux` buffer, or a screen recorder
   can keep a copy of a secret after it's "wiped" from view. Clearing the screen
   clears the visible part, not always the scrollback. The tool refuses to show a
   password or key when its output is piped or redirected (`| tee`, `> file`),
-  and `--reveal` reads the password without echoing it. It cannot see a
-  recorder such as `script` or a remote session, so don't use one.
+  and `--reveal` reads the password without echoing it, or stops if the
+  terminal can't hide typing. It asks before showing a secret when it can see
+  asciinema, BSD `script` or an SSH session. Other recorders (Linux `script`,
+  `ttyrec`, a screen-capture app) are invisible to it, so don't use one.
 - **Swap and hibernation.** On a machine without full-disk or swap encryption,
   memory holding a secret can reach disk via swap. RAM mode and Tails avoid this.
 - **Shell history.** If you drive hashcat yourself with `--run`, the arguments

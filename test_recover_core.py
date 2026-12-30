@@ -1134,6 +1134,25 @@ class NetworkProbeTests(unittest.TestCase):
     def setUp(self):
         self._orig = recover.socket.create_connection
         self.addCleanup(setattr, recover.socket, "create_connection", self._orig)
+        self._route = recover._route_off_this_machine
+        self.addCleanup(setattr, recover, "_route_off_this_machine", self._route)
+        recover._route_off_this_machine = lambda: False
+
+    def test_a_route_off_this_machine_counts_as_online_though_nothing_answers(self):
+        # Tails lets nothing out except through Tor, and some networks block the
+        # probe addresses: the handshakes all fail on a machine that is online.
+        def boom(*a, **k):
+            raise OSError("blocked")
+        recover.socket.create_connection = boom
+        recover._route_off_this_machine = lambda: True
+        self.assertTrue(recover.network_reachable())
+
+    def test_with_a_route_no_handshake_is_even_attempted(self):
+        tried = []
+        recover.socket.create_connection = lambda *a, **k: tried.append(a)
+        recover._route_off_this_machine = lambda: True
+        self.assertTrue(recover.network_reachable())
+        self.assertEqual(tried, [])
 
     def test_reachable_when_the_connection_opens(self):
         import contextlib
@@ -1182,6 +1201,74 @@ class NetworkProbeTests(unittest.TestCase):
         recover.socket.create_connection = boom
         self.assertFalse(recover.network_reachable())
         self.assertEqual(seen, list(recover.PROBE_HOSTS))  # exhausted all of them
+
+
+class RouteCheckTests(unittest.TestCase):
+    def _with_sockets(self, connect):
+        made = []
+
+        class FakeSocket:
+            def __init__(self, family, kind):
+                self.family, self.kind, self.calls = family, kind, []
+                made.append(self)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def connect(self, address):
+                self.calls.append("connect")
+                connect(self.family, address)
+
+            def __getattr__(self, name):
+                def method(*a, **k):
+                    self.calls.append(name)
+                return method
+
+        old = recover.socket.socket
+        recover.socket.socket = FakeSocket
+        self.addCleanup(setattr, recover.socket, "socket", old)
+        return made
+
+    def _unreachable(self, family, address):
+        raise OSError(51, "Network is unreachable")
+
+    def test_no_route_in_either_address_family_is_no_route(self):
+        made = self._with_sockets(self._unreachable)
+        self.assertFalse(recover._route_off_this_machine())
+        self.assertEqual({s.family for s in made}, {socket.AF_INET, socket.AF_INET6})
+
+    def test_a_route_in_one_address_family_is_enough(self):
+        def only_v6(family, address):
+            if family == socket.AF_INET:
+                raise OSError(51, "Network is unreachable")
+        self._with_sockets(only_v6)
+        self.assertTrue(recover._route_off_this_machine())
+
+    def test_it_asks_the_routing_table_and_sends_nothing(self):
+        made = self._with_sockets(lambda family, address: None)
+        self.assertTrue(recover._route_off_this_machine())
+        for sock in made:
+            self.assertEqual(sock.kind, socket.SOCK_DGRAM)   # no handshake goes out
+            self.assertEqual(sock.calls, ["connect"])
+
+    def test_it_asks_about_addresses_nothing_can_answer_from(self):
+        asked = []
+        self._with_sockets(lambda family, address: asked.append(address[0])
+                           or self._unreachable(family, address))
+        recover._route_off_this_machine()
+        self.assertEqual(asked, ["192.0.2.1", "2001:db8::1"])   # reserved for documentation
+
+    def test_a_system_without_one_address_family_is_not_an_error(self):
+        old = recover.socket.socket
+
+        def no_sockets(family, kind):
+            raise OSError(97, "Address family not supported by protocol")
+        recover.socket.socket = no_sockets
+        self.addCleanup(setattr, recover.socket, "socket", old)
+        self.assertFalse(recover._route_off_this_machine())
 
 
 class WorkdirTests(unittest.TestCase):

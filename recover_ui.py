@@ -798,13 +798,14 @@ def confirm_offline(what):
     is the escape hatch - not a silent bypass."""
     while network_reachable():
         rule()
-        say(paint("  ⚠  This machine can still reach the internet.", BOLD, RED))
+        say(paint("  ⚠  This machine is still on a network.", BOLD, RED))
         say("  " + what + " on an online machine is the dangerous case: malware")
         say("  can lift your key out of memory or straight off the screen and")
         say("  move the coins itself. The safe way is a clean, offline machine -")
         say("  Tails booted from a USB.")
         say()
         say("  Turn Wi-Fi off and unplug any cable, then press Enter to re-check.")
+        say("  A VPN, a phone tether or a second adapter counts as a network too.")
         say("  Or, to go ahead ONLINE at your own risk, type this exactly:")
         say("    " + paint(MALWARE_PHRASE, YELLOW))
         if ask("  > ").strip() == MALWARE_PHRASE:
@@ -814,6 +815,44 @@ def confirm_offline(what):
 
 def _screen_is_a_terminal():
     return sys.stdout.isatty()
+
+
+def _session_recorder():
+    """The terminal recorder this session runs under, when it announces itself:
+    asciinema and BSD script each set a variable in the shell they start.
+    util-linux script and ttyrec set nothing, so None does not mean nothing is
+    recording."""
+    if os.environ.get("ASCIINEMA_REC"):
+        return "asciinema"
+    if os.environ.get("SCRIPT"):
+        return "script"
+    return None
+
+
+def _remote_session():
+    return any(os.environ.get(name) for name in ("SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"))
+
+
+def _nothing_else_is_watching():
+    """Ask about the two onlookers that can be seen from here, a recorder and a
+    remote session, before the general checks. Neither is refused outright: a
+    demo with a throwaway wallet is recorded on purpose."""
+    recorder = _session_recorder()
+    if recorder:
+        say(paint(f"  This terminal is being recorded by {recorder}.", BOLD, RED))
+        say("  Anything I show goes into that recording, and wiping the screen")
+        say("  afterwards won't take it back out. Stop the recorder and run me again,")
+        say("  unless this is a demo with a wallet that holds nothing.")
+        if not yesno("  Show it in the recording anyway?", default_yes=False):
+            return False
+    if _remote_session():
+        say(paint("  You're connected to this machine over SSH.", BOLD, RED))
+        say("  What I show travels to the computer you're sitting at and stays in")
+        say("  its terminal. That computer has to be as clean and as private as this")
+        say("  one, and a machine you can reach over SSH is not offline.")
+        if not yesno("  Show it over this connection anyway?", default_yes=False):
+            return False
+    return True
 
 
 CAMERA_CHECKS = [
@@ -835,6 +874,8 @@ def camera_warning(what):
         say(paint("  My output isn't going to a terminal - it's being piped, redirected", RED))
         say("  or logged, so anything I showed would be saved wherever it leads.")
         say("  Run me directly in a terminal, without | or > or tee.")
+        return False
+    if not _nothing_else_is_watching():
         return False
     say(paint("  About to put " + what + " on screen.", BOLD, YELLOW))
     say("  Answer yes only if each is true. The first 'no' stops it - nothing shows.")
@@ -1222,7 +1263,7 @@ def warn_if_online(why):
     move on rather than blocking."""
     if network_reachable():
         rule()
-        say(paint("  Heads up - I can still reach the internet.", YELLOW))
+        say(paint("  Heads up - this machine is still on a network.", YELLOW))
         say("  " + why)
         say("  Nothing leaves this machine during the guessing, so it's not")
         say("  critical here - but switching Wi-Fi off is tidier.")
@@ -1252,7 +1293,7 @@ def go_offline_now():
     say(paint("  Switch Wi-Fi off now, and unplug any network cable.", BOLD, RED))
     say("  I'll re-check you're still offline before anything secret shows.")
     pause("  Offline? Press Enter. ")
-    warn_if_online("You said you're offline, but I just reached the internet.")
+    warn_if_online("You said you're offline, but I can still see a way out of it.")
 
 
 # ----------------------------------------------------------------------------

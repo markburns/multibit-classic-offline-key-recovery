@@ -33,6 +33,8 @@ class FlowHarness(unittest.TestCase):
         self.patch("network_reachable", lambda *a, **k: False)  # never hit the real net
         self.patch("clear_screen", lambda: None)
         self.patch("_screen_is_a_terminal", lambda: True)
+        self.patch("_session_recorder", lambda: None)
+        self.patch("_remote_session", lambda: False)
         self.patch("_running_as_root", lambda: False)
 
     def patch(self, name, value, obj=recover_ui):
@@ -283,13 +285,13 @@ class OfflineNudgeTests(FlowHarness):
         self.patch("network_reachable", lambda *a, **k: True)
         self.drive([])
         recover_ui.warn_if_online("still online")
-        self.assertIn("still reach the internet", self.screen())
+        self.assertIn("still on a network", self.screen())
 
     def test_silent_when_offline(self):
         self.patch("network_reachable", lambda *a, **k: False)
         self.drive([])
         recover_ui.warn_if_online("still online")
-        self.assertNotIn("still reach the internet", self.screen())
+        self.assertNotIn("still on a network", self.screen())
 
     def test_the_warning_waits_to_be_read_before_the_screen_moves_on(self):
         self.patch("network_reachable", lambda *a, **k: True)
@@ -677,7 +679,7 @@ class WinRevealTests(FlowHarness):
         self.drive(["", ""])                             # Enter, Enter (the two re-checks)
         recover_ui.win("SECRETPW123")
         screen = self.screen()
-        self.assertIn("still reach the internet", screen)
+        self.assertIn("still on a network", screen)
         self.assertIn("Kyfakewif", screen)               # proceeds once offline
 
     def test_a_found_password_that_is_not_utf8_still_reveals(self):
@@ -828,6 +830,61 @@ class CameraGateTests(FlowHarness):
         self.assertFalse(recover_ui.camera_warning("your KEY"))
         self.assertIn("isn't going to a terminal", self.screen())
         self.assertNotIn(recover_ui.CAMERA_CHECKS[0], self.screen())
+
+    def test_a_recorder_that_announces_itself_is_asked_about_before_anything_else(self):
+        self.patch("_session_recorder", lambda: "asciinema")
+        self.drive([""])                                 # Enter takes the default: no
+        self.assertFalse(recover_ui.camera_warning("your KEY"))
+        self.assertIn("asciinema", self.screen())
+        self.assertNotIn(recover_ui.CAMERA_CHECKS[0], self.screen())
+
+    def test_a_recording_meant_as_a_demo_can_still_go_ahead(self):
+        self.patch("_session_recorder", lambda: "asciinema")
+        self.drive(["y"] * (1 + len(recover_ui.CAMERA_CHECKS)))
+        self.assertTrue(recover_ui.camera_warning("your KEY"))
+
+    def test_a_remote_session_is_asked_about_before_anything_else(self):
+        self.patch("_remote_session", lambda: True)
+        self.drive([""])
+        self.assertFalse(recover_ui.camera_warning("your KEY"))
+        self.assertIn("SSH", self.screen())
+        self.assertNotIn(recover_ui.CAMERA_CHECKS[0], self.screen())
+
+    def test_a_remote_session_can_go_ahead_once_confirmed(self):
+        self.patch("_remote_session", lambda: True)
+        self.drive(["y"] * (1 + len(recover_ui.CAMERA_CHECKS)))
+        self.assertTrue(recover_ui.camera_warning("your KEY"))
+
+
+class SessionDetectionTests(unittest.TestCase):
+    def _environment(self, **values):
+        old = dict(os.environ)
+        for name in ("ASCIINEMA_REC", "SCRIPT", "SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"):
+            os.environ.pop(name, None)
+        os.environ.update(values)
+
+        def restore():
+            os.environ.clear()
+            os.environ.update(old)
+        self.addCleanup(restore)
+
+    def test_an_ordinary_local_terminal_is_neither_recorded_nor_remote(self):
+        self._environment()
+        self.assertIsNone(recover_ui._session_recorder())
+        self.assertFalse(recover_ui._remote_session())
+
+    def test_asciinema_is_recognised(self):
+        self._environment(ASCIINEMA_REC="1")
+        self.assertEqual(recover_ui._session_recorder(), "asciinema")
+
+    def test_the_script_command_is_recognised(self):
+        self._environment(SCRIPT="typescript")
+        self.assertEqual(recover_ui._session_recorder(), "script")
+
+    def test_an_ssh_session_is_recognised_by_any_of_its_variables(self):
+        for name in ("SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"):
+            self._environment(**{name: "192.0.2.7 50000 192.0.2.8 22"})
+            self.assertTrue(recover_ui._remote_session(), name)
 
 
 class AskSecretTests(unittest.TestCase):

@@ -58,7 +58,7 @@ def text(name):
     """Load a block of on-screen prose from messages/<name>.txt. Keeping the
     long wording in plain files makes it easy to read and audit without reading
     Python; the files hold no code, only what you see on screen."""
-    return (HERE / "messages" / f"{name}.txt").read_text().rstrip("\n")
+    return (HERE / "messages" / f"{name}.txt").read_text(encoding="utf-8").rstrip("\n")
 
 
 def banner(title):
@@ -198,7 +198,7 @@ def do_hash_step():
             if not yesno("  Try a different file?"):
                 sys.exit(1)
             continue
-        Path("hash.txt").write_text(h + "\n")
+        Path("hash.txt").write_text(h + "\n", encoding="utf-8")
         say()
         say("  Done. I saved this one line to 'hash.txt':")
         say(f"    {h}")
@@ -322,22 +322,22 @@ def _rebuild_frags(bases, endings):
             Path(f).unlink(missing_ok=True)
         return []
     frags = expand_fragments(bases, endings)
-    Path("frags.txt").write_text("\n".join(frags) + "\n")
-    Path(FRAG_BASES_FILE).write_text("\n".join(bases) + "\n")
-    Path(FRAG_ENDINGS_FILE).write_text(json.dumps(endings))
+    Path("frags.txt").write_text("\n".join(frags) + "\n", encoding="utf-8")
+    Path(FRAG_BASES_FILE).write_text("\n".join(bases) + "\n", encoding="utf-8")
+    Path(FRAG_ENDINGS_FILE).write_text(json.dumps(endings), encoding="utf-8")
     return frags
 
 
 def _load_bases():
     p = Path(FRAG_BASES_FILE)
-    return [b for b in p.read_text().splitlines() if b.strip()] if p.is_file() else []
+    return [b for b in p.read_text(encoding="utf-8").splitlines() if b.strip()] if p.is_file() else []
 
 
 def _load_endings(wordlist):
     p = Path(FRAG_ENDINGS_FILE)
     if p.is_file():
         try:
-            return json.loads(p.read_text())
+            return json.loads(p.read_text(encoding="utf-8"))
         except (ValueError, OSError):
             pass
     return _suggested_endings(wordlist)[0]
@@ -468,7 +468,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         searched = 0
         base_pos = 0
         measured = 0.0
-        detail = open(DETAIL_LOG, "a")
+        detail = open(DETAIL_LOG, "a", encoding="utf-8")
         detail.write(f"\n===== {stamp}  hashcat {' '.join(args)} =====\n")
         proc = subprocess.Popen(
             run_cmd, stdin=subprocess.DEVNULL,
@@ -956,11 +956,11 @@ def _run_plan(hashcat, plan, frags_for_bake, interruptible=False, quiet=False, o
                           quiet=quiet, on_progress=on_progress)
 
     bake = plan["bake"]
-    base_words = Path(frags_for_bake).read_text().splitlines()
+    base_words = Path(frags_for_bake).read_text(encoding="utf-8").splitlines()
     lines = [(a + w if bake["where"] == "prefix" else w + a)
              for w in base_words for a in bake["affixes"]]
     out = Path("shape-baked.txt")
-    out.write_text("\n".join(lines) + "\n")
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     if plan["mode"] == "6":
         args = plan["charset"] + ["-a", "6", str(out), plan["othermask"]]
     else:
@@ -1080,7 +1080,7 @@ def write_attack_kit():
         sh.append(f"# {comment}")
         sh.append(f"# $HC {COMMON_FLAGS} {_fmt_args(args, quote=True)}")
         sh.append("")
-    Path("my-attacks.sh").write_text("\n".join(sh) + "\n")
+    Path("my-attacks.sh").write_text("\n".join(sh) + "\n", encoding="utf-8")
 
     bat = [
         "@echo off",
@@ -1096,7 +1096,7 @@ def write_attack_kit():
         bat.append(f"rem {comment}")
         bat.append(f"rem hashcat {COMMON_FLAGS} {_fmt_args(args, quote=False)}")
         bat.append("")
-    Path("my-attacks.bat").write_text("\n".join(bat) + "\n")
+    Path("my-attacks.bat").write_text("\n".join(bat) + "\n", encoding="utf-8")
     return ["my-attacks.sh", "my-attacks.bat"]
 
 
@@ -1220,7 +1220,7 @@ def _affix_chunk_words(frags, bases=None):
     if bases:
         return expand_fragments(bases, [""])
     if frags and Path(frags).is_file():
-        return [ln for ln in Path(frags).read_text().splitlines() if ln]
+        return [ln for ln in Path(frags).read_text(encoding="utf-8").splitlines() if ln]
     return []
 
 
@@ -1963,7 +1963,7 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
 
 def _runlog_text():
     p = Path("runlog.txt")
-    return p.read_text() if p.is_file() else ""
+    return p.read_text(encoding="utf-8") if p.is_file() else ""
 
 
 def _show_suggestions(wordlist):

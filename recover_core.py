@@ -345,7 +345,7 @@ def read_pinned_checksum(filename="rockyou.txt", fallback=ROCKYOU_SHA256):
     f = HERE / "CHECKSUMS.txt"
     if not f.exists():
         return fallback
-    for line in f.read_text().splitlines():
+    for line in f.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line.startswith("#") or not line:
             continue
@@ -403,8 +403,8 @@ def extract_hash(key_path):
         data = base64.b64decode(b64[:64])
     except Exception:
         data = b""
-    if data[:8] != b"Salted__":
-        return None
+    if data[:8] != b"Salted__" or len(data) < 48:
+        return None                       # need the 8-byte salt and 32 of ciphertext
     salt = data[8:16].hex()               # 8-byte salt
     ciphertext = data[16:48].hex()        # first 32 bytes of ciphertext
     return f"$multibit$1*{salt}*{ciphertext}"
@@ -605,20 +605,20 @@ def looks_like_wif(text):
 
 
 def log(line):
-    with open("runlog.txt", "a") as f:
+    with open("runlog.txt", "a", encoding="utf-8") as f:
         f.write(line + "\n")
 
 
 def load_prefs():
     try:
-        return json.loads(Path(PREFS_FILE).read_text())
+        return json.loads(Path(PREFS_FILE).read_text(encoding="utf-8"))
     except Exception:
         return {}
 
 
 def save_prefs(prefs):
     try:
-        Path(PREFS_FILE).write_text(json.dumps(prefs, indent=2) + "\n")
+        Path(PREFS_FILE).write_text(json.dumps(prefs, indent=2) + "\n", encoding="utf-8")
     except Exception:
         pass
 
@@ -715,7 +715,7 @@ def count_lines(path):
 def rule_count(path):
     if not Path(path).exists():
         return 1
-    n = sum(1 for line in Path(path).read_text().splitlines()
+    n = sum(1 for line in Path(path).read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.strip().startswith("#"))
     return max(n, 1)
 
@@ -829,7 +829,7 @@ def write_affix_rules(prefix_segs, suffix_segs, chunk_words, out_path, cap):
             suf_rule = _append_rule(suf)
             rule = " ".join(part for part in (pre_rule, suf_rule) if part)
             lines.append(rule or ":")
-    Path(out_path).write_text("\n".join(lines) + "\n")
+    Path(out_path).write_text("\n".join(lines) + "\n", encoding="utf-8")
     return total
 
 
@@ -888,8 +888,8 @@ def mask_part(tokens, label=None):
 
 def write_append_rules(words_path, out_path=WORKSHOP_RULE_FILE):
     """Turn a list of chunks into a rule file that appends each one."""
-    rules = [_append_rule(w) for w in Path(words_path).read_text().splitlines() if w]
-    Path(out_path).write_text("\n".join(rules) + "\n")
+    rules = [_append_rule(w) for w in Path(words_path).read_text(encoding="utf-8").splitlines() if w]
+    Path(out_path).write_text("\n".join(rules) + "\n", encoding="utf-8")
     return len(rules)
 
 
@@ -932,7 +932,7 @@ def _sample_chunks(frags, n=3):
     src = FRAG_BASES_FILE if Path(FRAG_BASES_FILE).is_file() else frags
     chunks = []
     if src and Path(src).is_file():
-        chunks = [w for w in Path(src).read_text().splitlines() if w][:n]
+        chunks = [w for w in Path(src).read_text(encoding="utf-8").splitlines() if w][:n]
     if not chunks:
         return placeholders[:n]
     return [chunks[i % len(chunks)] for i in range(n)]
@@ -940,8 +940,8 @@ def _sample_chunks(frags, n=3):
 
 def write_prepend_rules(words_path, out_path=FRAG_RULE_FILE):
     """Turn a list of chunks into a rule file that prepends each one."""
-    rules = [_prepend_rule(w) for w in Path(words_path).read_text().splitlines() if w]
-    Path(out_path).write_text("\n".join(rules) + "\n")
+    rules = [_prepend_rule(w) for w in Path(words_path).read_text(encoding="utf-8").splitlines() if w]
+    Path(out_path).write_text("\n".join(rules) + "\n", encoding="utf-8")
     return len(rules)
 
 
@@ -986,7 +986,7 @@ def _fast_wordmask(args):
     if not Path(wordlist).is_file() or count_lines(wordlist) > SMALL_BASE:
         return args
     try:
-        text = Path(wordlist).read_text()
+        text = Path(wordlist).read_text(encoding="utf-8")
     except UnicodeDecodeError:
         return args          # a raw-byte list (the MultiBit non-Latin one): let
         #                      hashcat read it natively instead of rewriting it
@@ -1107,7 +1107,7 @@ def _args_seen(args):
         return False
     sig = _batch_signature(args)
     marker = " RUN "
-    for line in p.read_text().splitlines():
+    for line in p.read_text(encoding="utf-8").splitlines():
         i = line.find(marker)
         if i != -1 and line[i + len(marker):].strip() == sig:
             return True
@@ -1123,7 +1123,7 @@ def _batch_completed(args):
         return False
     sig = _batch_signature(args)
     current = None
-    for line in p.read_text().splitlines():
+    for line in p.read_text(encoding="utf-8").splitlines():
         i = line.find(" RUN ")
         if i != -1:
             current = line[i + 5:].strip()
@@ -1147,7 +1147,7 @@ def _batch_cracked(args):
         return False
     sig = _batch_signature(args)
     current = None
-    for line in p.read_text().splitlines():
+    for line in p.read_text(encoding="utf-8").splitlines():
         i = line.find(" RUN ")
         if i != -1:
             current = line[i + 5:].strip()
@@ -1203,7 +1203,7 @@ def _batch_crack_position(args):
         return None
     sig = _batch_signature(args)
     current = pos = tried = None
-    for line in p.read_text().splitlines():
+    for line in p.read_text(encoding="utf-8").splitlines():
         i = line.find(" RUN ")
         if i != -1:
             current = line[i + 5:].strip()
@@ -1321,7 +1321,7 @@ def completed_hashes(run_key):
     p = _done_path(run_key)
     if not p.exists():
         return set()
-    return {ln.strip() for ln in p.read_text().splitlines()
+    return {ln.strip() for ln in p.read_text(encoding="utf-8").splitlines()
             if ln.strip() and not ln.startswith("#")}
 
 
@@ -1337,7 +1337,7 @@ def mark_completed(run_key, hashes, header=None):
     fresh = [h for h in hashes if h not in existing]
     if not fresh:
         return
-    with open(p, "a") as f:
+    with open(p, "a", encoding="utf-8") as f:
         if is_new and header:
             f.write(f"# {header}\n")
         f.write("\n".join(fresh) + "\n")
@@ -1375,7 +1375,7 @@ def plan_incremental(args):
         return ("skip", None, run_key, [])
     if len(todo) == len(entries):
         return ("full", args, run_key, [h for _, h in entries])
-    Path(DELTA_FILE).write_text("\n".join(ln for ln, _ in todo) + "\n")
+    Path(DELTA_FILE).write_text("\n".join(ln for ln, _ in todo) + "\n", encoding="utf-8")
     new_args = list(args)
     new_args[delta] = DELTA_FILE
     return ("delta", new_args, run_key, [h for _, h in todo])

@@ -45,6 +45,15 @@ class ExtractHashTests(unittest.TestCase):
         self.addCleanup(os.remove, path)
         self.assertIsNone(recover.extract_hash(path))
 
+    def test_rejects_a_truncated_salted_header(self):
+        # 'Salted__' plus only a few bytes: not enough for a salt and 32 bytes of
+        # ciphertext, so it must not produce a short, invalid hash line
+        path = tempfile.mktemp(suffix=".key")
+        with open(path, "wb") as f:
+            f.write(base64.b64encode(b"Salted__" + bytes(8) + b"short"))
+        self.addCleanup(os.remove, path)
+        self.assertIsNone(recover.extract_hash(path))
+
 
 class ZeroSwapTests(unittest.TestCase):
     def test_swaps_each_o_for_zero(self):

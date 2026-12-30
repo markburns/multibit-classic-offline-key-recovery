@@ -602,5 +602,21 @@ class WipeFlowTests(unittest.TestCase):
         self.assertIn("won't shred it", "\n".join(self.said))
 
 
+
+class PrintableSampleTests(unittest.TestCase):
+    def test_control_sequences_from_a_wordlist_are_neutralised(self):
+        import tempfile, os
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        wl = Path(d) / "list.txt"
+        wl.write_text("safeword\n\x1b[31mevil\x07\n", encoding="utf-8")
+        pool = recover_ui._sample_pool(str(wl))
+        self.assertIn("safeword", pool)
+        self.assertFalse(any("\x1b" in w or "\x07" in w for w in pool))
+
+    def test_tab_is_kept_but_escape_is_not(self):
+        self.assertEqual(recover_ui._printable("a\tb"), "a\tb")
+        self.assertNotIn("\x1b", recover_ui._printable("a\x1bb"))
+
 if __name__ == "__main__":
     unittest.main()

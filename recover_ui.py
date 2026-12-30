@@ -740,6 +740,9 @@ def reveal_standalone():
     if not key_path or not Path(key_path).exists():
         say(f"  I can't find a file there: {key_path}")
         return
+    if not camera_warning("your PASSWORD and PRIVATE KEY (they control the coins)"):
+        say("  Okay - not showing anything. Run this again when your screen is private.")
+        return
     pw = ask("  The password (from your paper): ").strip()
     if not pw:
         say("  No password given - nothing to do.")
@@ -748,9 +751,6 @@ def reveal_standalone():
     if not wif:
         say("  Couldn't decrypt. Check the password character for character, and")
         say("  that this is the right .key file. (openssl must be installed too.)")
-        return
-    if not camera_warning("your PRIVATE KEY (it controls the coins)"):
-        say("  Okay - not showing it. Run this again when your screen is private.")
         return
     _show_key_and_guide(wif)
 
@@ -1663,6 +1663,14 @@ def _vlen(s):
     return len(_ANSI.sub("", s))
 
 
+def _printable(text):
+    """Strip control characters from text taken from a word list before it is
+    printed. A third-party list could carry terminal escape sequences, which the
+    terminal would act on if shown raw; a replacement dot is shown instead."""
+    return "".join(ch if ch == "\t" or (ch.isprintable() and ch != "\x7f") else "\ufffd"
+                   for ch in text)
+
+
 def _sample_pool(path, cap=256):
     if not path or not Path(path).is_file():
         return []
@@ -1673,7 +1681,7 @@ def _sample_pool(path, cap=256):
                 break
             word = line.rstrip("\n")
             if word:
-                out.append(word)
+                out.append(_printable(word))
     return out
 
 

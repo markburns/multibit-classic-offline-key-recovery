@@ -294,7 +294,7 @@ __all__ = [
     "FRAG_ENDINGS_FILE", "MASK_FILE",
     "SMALL_BASE", "MALWARE_PHRASE", "THANKS_CONTACT", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
-    "read_pinned_checksum", "platform_label", "_wants_ignore_opencl",
+    "read_pinned_checksum", "resolve_tool", "platform_label", "_wants_ignore_opencl",
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
     "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "confirmed_wif", "decode_plain", "decrypt_best",
@@ -341,6 +341,31 @@ def clean_path(raw):
         except ValueError:
             raw = raw.strip('"').strip("'")
     return os.path.expanduser(raw)
+
+
+def _inside_workdir(path):
+    """True if `path` sits inside the working folder we switched into. An
+    executable found there is not one to trust - it would be whatever happened
+    to be copied alongside the wallet (e.g. on a shared USB stick)."""
+    wd = _WORKDIR_PATH
+    if wd is None:
+        return False
+    try:
+        return Path(path).resolve() == wd.resolve() or wd.resolve() in Path(path).resolve().parents
+    except OSError:
+        return True
+
+
+def resolve_tool(name):
+    """The absolute path of a helper program (openssl, hashcat), or None if it
+    isn't found. Resolving it ourselves, and refusing one that resolves into the
+    working folder, keeps a planted executable next to the wallet from being run
+    in place of the real one - the cwd-on-PATH hijack that mainly bites on
+    Windows."""
+    exe = shutil.which(name)
+    if exe is None or _inside_workdir(exe):
+        return None
+    return exe
 
 
 def read_pinned_checksum(filename="rockyou.txt", fallback=ROCKYOU_SHA256):
@@ -1996,7 +2021,8 @@ def decrypt_to_wif(key_path, pw, pw_bytes=None):
     which execve takes verbatim. On Windows that path isn't available, so a
     non-Latin password can only be revealed on macOS/Linux/Tails.
     """
-    if not shutil.which("openssl"):
+    openssl = resolve_tool("openssl")
+    if openssl is None:
         return None
     try:
         raw = Path(key_path).read_bytes()
@@ -2008,12 +2034,12 @@ def decrypt_to_wif(key_path, pw, pw_bytes=None):
             env = {k.encode(): v.encode() for k, v in os.environ.items()
                    if k.isascii() and v.isascii()}
             env[b"MB_PASS"] = pw_bytes
-            argv = [b"openssl", b"enc", b"-d", b"-aes-256-cbc", b"-md", b"md5",
+            argv = [openssl.encode(), b"enc", b"-d", b"-aes-256-cbc", b"-md", b"md5",
                     b"-pass", b"env:MB_PASS"]
         else:
             secret = pw if pw_bytes is None else pw_bytes.decode("latin-1")
             env = dict(os.environ, MB_PASS=secret)
-            argv = ["openssl", "enc", "-d", "-aes-256-cbc", "-md", "md5",
+            argv = [openssl, "enc", "-d", "-aes-256-cbc", "-md", "md5",
                     "-pass", "env:MB_PASS"]
         out = subprocess.run(argv, input=blob, env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)

@@ -136,8 +136,7 @@ def _say_estimate(count):
 # ----------------------------------------------------------------------------
 
 def find_hashcat():
-    import shutil
-    exe = shutil.which("hashcat")
+    exe = resolve_tool("hashcat")
     if exe:
         return exe
 

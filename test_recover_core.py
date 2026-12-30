@@ -1264,6 +1264,32 @@ class SafeExtractTests(unittest.TestCase):
                 recover._safe_extract(t, "evil")
 
 
+class ResolveToolTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(setattr, recover, "_WORKDIR_PATH", recover._WORKDIR_PATH)
+        self.addCleanup(setattr, recover.shutil, "which", recover.shutil.which)
+
+    def test_an_executable_in_the_working_folder_is_refused(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        recover._WORKDIR_PATH = d
+        planted = d / "openssl"
+        planted.write_text("#!/bin/sh\n")
+        recover.shutil.which = lambda name: str(planted)
+        self.assertIsNone(recover.resolve_tool("openssl"))
+
+    def test_an_executable_elsewhere_is_returned(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        recover._WORKDIR_PATH = d / "work"
+        (d / "work").mkdir()
+        elsewhere = d / "bin" / "openssl"
+        elsewhere.parent.mkdir()
+        elsewhere.write_text("#!/bin/sh\n")
+        recover.shutil.which = lambda name: str(elsewhere)
+        self.assertEqual(recover.resolve_tool("openssl"), str(elsewhere))
+
+
 class DownloadCapTests(unittest.TestCase):
     class _Resp:
         def __init__(self, body):

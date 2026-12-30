@@ -294,7 +294,7 @@ __all__ = [
     "read_pinned_checksum", "platform_label", "_wants_ignore_opencl",
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
-    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "decrypt_best",
+    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "confirmed_wif", "decrypt_best",
     "WS_CHARSET_HEX", "ws_trailings",
     "log", "load_prefs", "save_prefs", "_human",
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
@@ -530,6 +530,48 @@ def ws_trailings(max_len=2):
 
 
 _B58 = set("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")
+
+
+_B58_INDEX = {ch: i for i, ch in enumerate(
+    "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")}
+
+
+def _b58decode(s):
+    """Decode a Base58 string to bytes, or None if it holds a non-Base58
+    character. Leading '1's are leading zero bytes, as Bitcoin's Base58 does."""
+    n = 0
+    for ch in s:
+        if ch not in _B58_INDEX:
+            return None
+        n = n * 58 + _B58_INDEX[ch]
+    body = n.to_bytes((n.bit_length() + 7) // 8, "big") if n else b""
+    pad = len(s) - len(s.lstrip("1"))
+    return b"\x00" * pad + body
+
+
+def wif_checksum_ok(token):
+    """True if `token` is a valid Base58Check WIF private key: it decodes, carries
+    the 0x80 version byte, and its last four bytes are the double-SHA256 checksum
+    of the rest. This is the real test that a decrypt produced a key, where
+    looks_like_wif only checks the shape."""
+    raw = _b58decode(token)
+    if raw is None or len(raw) < 5 or raw[0] != 0x80:
+        return False
+    body, checksum = raw[:-4], raw[-4:]
+    return hashlib.sha256(hashlib.sha256(body).digest()).digest()[:4] == checksum
+
+
+def confirmed_wif(text):
+    """True if `text` holds at least one line whose first token is a checksum-valid
+    WIF key. Used at the reveal gate, so a wrong password's random output is never
+    shown as if it were the private key."""
+    if not text:
+        return False
+    for line in text.splitlines():
+        parts = line.split()
+        if parts and wif_checksum_ok(parts[0]):
+            return True
+    return False
 
 
 def looks_like_wif(text):
@@ -1944,9 +1986,10 @@ def decrypt_to_wif(key_path, pw, pw_bytes=None):
 
 def decrypt_best(key_path, pw):
     """Reveal the key for a typed or found password, trying the encodings and
-    trailing bytes MultiBit might have stored, and keeping whichever actually
-    decrypts to a WIF. Returns (wif_text, pw_bytes_used), or the normal attempt's
-    raw output if none decrypts cleanly. The variations:
+    trailing bytes MultiBit might have stored, and keeping whichever decrypts to a
+    checksum-valid WIF. Returns (wif_text, pw_bytes_used), or (None, None) when no
+    variation produces a real key - so a wrong password never yields garbage that
+    a caller could mistake for the private key. The variations:
 
       - pw as UTF-8 (the ordinary case: tried first, nothing else runs if it works)
       - pw high-byte-stripped (multibit_truncate), only when pw has non-ASCII
@@ -1954,9 +1997,10 @@ def decrypt_best(key_path, pw):
         invisible paste artifact
 
     An ordinary password decrypts on the first try, so the extra attempts only run
-    when the plain one fails - they never change a clean result."""
+    when the plain one fails - they never change a clean result. Success is the
+    Base58Check test (confirmed_wif), not just the WIF shape."""
     plain = decrypt_to_wif(key_path, pw)
-    if looks_like_wif(plain):
+    if confirmed_wif(plain):
         return plain, pw.encode("utf-8")
     bases = [pw.encode("utf-8")]
     if has_non_ascii(pw):
@@ -1967,9 +2011,9 @@ def decrypt_best(key_path, pw):
             if cand == pw.encode("utf-8"):
                 continue                       # already tried as `plain`
             wif = decrypt_to_wif(key_path, pw, pw_bytes=cand)
-            if looks_like_wif(wif):
+            if confirmed_wif(wif):
                 return wif, cand
-    return plain, pw.encode("utf-8")
+    return None, None
 
 
 def build_cmd(hashcat, args):

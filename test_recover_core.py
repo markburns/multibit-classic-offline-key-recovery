@@ -1228,6 +1228,37 @@ class LooksLikeWifTests(unittest.TestCase):
         self.assertFalse(recover.looks_like_wif(""))
 
 
+class ConfirmedWifTests(unittest.TestCase):
+    REAL_UNCOMPRESSED = "5HpjKrb7dH5kKQQzmbjB87Mxova7mek5bXUTWfndcX6tBoqUwzm"
+    REAL_COMPRESSED = "KwFfpDsaF7yxCELuyrH9gP5XL7TAt5b9HPWC1xCQbmrxvhJgMQHb"
+
+    def test_a_real_wif_checksum_passes(self):
+        self.assertTrue(recover.wif_checksum_ok(self.REAL_UNCOMPRESSED))
+        self.assertTrue(recover.wif_checksum_ok(self.REAL_COMPRESSED))
+
+    def test_a_wif_shaped_string_with_a_bad_checksum_fails(self):
+        # right shape, right alphabet, but not a real Base58Check key
+        self.assertTrue(recover.looks_like_wif(
+            "L4mXp2qR7sT9vWcZ3bN6dF8gH1jK5nQ4rS7tU2wX9yZ3aB6cD8eF"))
+        self.assertFalse(recover.wif_checksum_ok(
+            "L4mXp2qR7sT9vWcZ3bN6dF8gH1jK5nQ4rS7tU2wX9yZ3aB6cD8eF"))
+
+    def test_one_flipped_character_breaks_the_checksum(self):
+        broken = "6" + self.REAL_UNCOMPRESSED[1:]
+        self.assertFalse(recover.wif_checksum_ok(broken))
+
+    def test_confirmed_wif_finds_a_real_key_in_multiline_output(self):
+        self.assertTrue(recover.confirmed_wif(
+            f"{self.REAL_COMPRESSED} 2020-01-15\nsome label\n"))
+
+    def test_confirmed_wif_rejects_shaped_but_invalid_output(self):
+        self.assertFalse(recover.confirmed_wif(
+            "L4mXp2qR7sT9vWcZ3bN6dF8gH1jK5nQ4rS7tU2wX9yZ3aB6cD8eF label"))
+
+    def test_confirmed_wif_rejects_garbage(self):
+        self.assertFalse(recover.confirmed_wif("\ufffd\x07q\x00nonsense"))
+
+
 class SecureDeleteTests(unittest.TestCase):
     def setUp(self):
         self._cwd = os.getcwd()
@@ -1443,7 +1474,7 @@ class DecryptStrippedRoundTripTests(unittest.TestCase):
     """A password MultiBit stored with its high bytes stripped round-trips only
     when the exact stripped bytes reach openssl. Uses openssl to build the .key,
     the same way the real wallet was made, so it runs only where openssl exists."""
-    WIF = "L4mXp2qR7sT9vWcZ3bN6dF8gH1jK5nQ4rS7tU2wX9yZ3aB6cD8eF\n"
+    WIF = "KwFfpDsaF7yxCELuyrH9gP5XL7TAt5b9HPWC1xCQbmrxvhJgMQHb\n"
 
     def setUp(self):
         self._cwd = os.getcwd()
@@ -1469,7 +1500,7 @@ class DecryptStrippedRoundTripTests(unittest.TestCase):
         raw = recover.multibit_truncate(pw)
         key = self._make_key(raw, self.WIF.encode())
         # the raw stripped bytes reveal the WIF
-        self.assertIn("L4mXp2qR7sT9", recover.decrypt_to_wif(key, pw, pw_bytes=raw))
+        self.assertIn("KwFfpDsaF7yx", recover.decrypt_to_wif(key, pw, pw_bytes=raw))
         # feeding the UTF-8 form instead does not
         self.assertFalse(recover.looks_like_wif(recover.decrypt_to_wif(key, pw)))
 
@@ -1500,6 +1531,12 @@ class DecryptStrippedRoundTripTests(unittest.TestCase):
         wif, used = recover.decrypt_best(key, "hunter2")
         self.assertTrue(recover.looks_like_wif(wif))
         self.assertEqual(used, b"hunter2 ")
+
+    def test_a_wrong_password_yields_no_key_not_garbage(self):
+        key = self._make_key(b"the-real-one", self.WIF.encode())
+        wif, used = recover.decrypt_best(key, "a-wrong-guess")
+        self.assertIsNone(wif)
+        self.assertIsNone(used)
 
 
 if __name__ == "__main__":

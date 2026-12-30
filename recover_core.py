@@ -20,8 +20,8 @@ it writes stay in the folder you run from. The things worth checking first:
     network_reachable() the other: a bare TCP connect to a fixed IP to tell
                      whether you're online. It sends nothing, does no DNS lookup,
                      and nothing of yours leaves the machine.
-    decrypt_to_wif() the optional private-key reveal: password via an env var,
-                     writes nothing.
+    decrypt_to_wif() the optional private-key reveal: pure-Python AES
+                     (aes_cbc.py), no external program, writes nothing.
 """
 
 import base64

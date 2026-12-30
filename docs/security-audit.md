@@ -40,6 +40,14 @@ batch that reached hashcat unchecked. Those are fixed. It also lists what is
 still open, including that the working folder can reproduce the password until
 it is wiped.
 
+A [fifth review](#fifth-review) went further into hashcat's own behaviour. It
+found that a chunk starting with a dash could make hashcat save the password to
+a file, that hashcat 8 options the guard did not know could put it in the log,
+and that `hash.txt` gives away most of the first private key once the password
+is known. The first two are fixed and the third is now stated. One finding is
+left for the author to decide: Electrum's sweep needs a server, so the "sign
+offline" step as written cannot be followed.
+
 ## Findings
 
 | # | Finding | Severity | Location | Status |
@@ -102,16 +110,17 @@ to 22 are fixed in commit `1e00fe6`. Findings 23 to 31 are open.
 | 23 | The working folder holds the winning batch and position, the chunks, the hash and the path of the `.key`. Whoever copies it can find the password again in seconds, so "never written as a password" overstates what the folder protects.        | **Open, documented.** [How to trust this](trust.md#what-ends-up-on-disk-and-what-doesnt) says so. Storing the position could be made opt-in.                                                                                               |
 | 24 | The default working folder is `tmp/` beside the tool. Under a synced or backed-up folder (iCloud Desktop & Documents, OneDrive, Dropbox, Time Machine) the chunks, hash and winning position are copied off the machine by that service.         | **Open.** The tool does not detect this. Keep the tool outside any synced folder.                                                                                                                                                          |
 | 25 | "Private to your user (mode 0700)" is not checked after it is set. FAT and exFAT ignore the mode, and on Windows the folder inherits its parent's permissions.                                                                                   | **Open.**                                                                                                                                                                                                                                  |
-| 26 | The offline probe tries three IPv4 addresses. On an IPv6-only network all three fail and the machine is reported offline.                                                                                                                        | **Open.** Adding IPv6 literals to `PROBE_HOSTS` would cover it.                                                                                                                                                                            |
+| 26 | The offline probe tries three IPv4 addresses. On an IPv6-only network all three fail and the machine is reported offline.                                                                                                                        | **Fixed** in the fifth review (finding 35).                                                                                                                                                                                                |
 | 27 | A crash of hashcat or Python on a Linux desktop with `systemd-coredump` or `apport` saves process memory to disk, which can hold chunks, candidates or the password.                                                                             | **Open.** `resource.setrlimit(RLIMIT_CORE, (0, 0))` at start would stop it for both processes.                                                                                                                                             |
 | 28 | `python3 recover.py` loads `.pth` files, `sitecustomize`, user site-packages and `PYTHONPATH`, so code left there by a bad package runs inside the tool.                                                                                         | **Open.** The tool imports cleanly under `python3 -E -s -S`; the launchers could pass those flags.                                                                                                                                         |
 | 29 | There are no signed tags or releases, and commits on this branch are unsigned, so a reader cannot tie the code they run to a reviewed commit except by hash.                                                                                     | **Open.**                                                                                                                                                                                                                                  |
 | 30 | After the sweep the same private key still controls any coins on chains that forked from Bitcoin (Bitcoin Cash and others). The closing screens treat the key as finished.                                                                       | **Open, guidance.**                                                                                                                                                                                                                        |
-| 31 | `docs/demo.cast` and `docs/tails-demo.cast` each publish a `$multibit$` hash. `docs/unattended.cast` matches the forged `demo-wallet.key`; the other two were not traced to a forged wallet.                                                     | **To confirm** that both came from throwaway wallets.                                                                                                                                                                                      |
+| 31 | `docs/demo.cast` and `docs/tails-demo.cast` each publish a `$multibit$` hash. `docs/unattended.cast` matches the forged `demo-wallet.key`; the other two were not traced to a forged wallet.                                                     | **Settled** in the fifth review: both are forged.                                                                                                                                                                                          |
 
 Checked and found correct: with the tool's own command the forged password
-appeared on the cracked line only, and hashcat wrote nothing outside the working
-folder except its kernel cache. The download opener verifies TLS certificates
+appeared on the cracked line only. (This paragraph first said hashcat wrote
+nothing outside the working folder except its kernel cache. That was wrong; see
+finding 46.) The download opener verifies TLS certificates
 and reads no proxy settings. Both CI actions are pinned to commits that carry
 the tags named beside them in `actions/checkout` and `actions/setup-python`. No
 commit in the history adds a `.key`, a `hash.txt` or a working file, and the
@@ -123,6 +132,125 @@ New tests: four more cases in `test_recover_core.UnsafeHashcatArgsTests`, two in
 `GoOfflineOnTheTailsPathTests`, and one each in `CrackedBatchRerunTests`,
 `CameraGateTests`, `SignWalkthroughTests`, `WinHandoffToTailsTests` and
 `EntryRoutingTests`.
+
+## Fifth review
+
+A second pass by the same kind of AI-assisted review read every file again at
+commit `9bd573a` on 2026-12-30, on macOS with hashcat 8.1.0 and forged wallets.
+It went looking for what the fourth review had taken on trust: what hashcat 8
+does with options the tool does not know, what `hash.txt` holds, what hashcat
+writes outside the working folder, and whether the sweep steps can be followed.
+It is not a paid human audit either. Findings 32 to 44 are dealt with in commits
+`fc41fae` to `c80e0cb`, 33 and 42 only in part. Findings 45 to 50 are open.
+
+| #  | Raised                                                                                                                                                                                                    | Status                                                     |
+|----|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------|
+| 32 | A chunk that starts with a dash was read by hashcat as options. The chunk `-office` plus two digits ran as `-o ffice?d?d`: the match went to a file of that name and the tool reported no match.          | **Fixed** in `c80e0cb`.                                    |
+| 33 | `hash.txt` was called "not your key". With the password it decrypts to the first 32 characters of the first private key, and the rest can be computed once that address has sent coins.                   | **Wording fixed** in `f16773d`. The exposure itself stays. |
+| 34 | The `--run` guard did not know hashcat 8's options. `--json` put the password, in hex, in `hashcat-details.log`; `--encrypt-with-pubkey` hid the crack; a bare `--` disarmed the tool's own safety flags. | **Fixed** in `fc41fae`.                                    |
+| 35 | The offline check read as offline whenever three public addresses did not answer: on Tails, on a network that blocks them, and on IPv6-only (finding 26).                                                 | **Fixed** in `41f0f45`. Not run on Tails.                  |
+| 36 | Ctrl-C at any prompt of the sweep walkthrough ended the program with the key and password still on the screen.                                                                                            | **Fixed** in `6483baa`.                                    |
+| 37 | Text read back from the working folder was printed raw, so a folder that came with the wallet could send escape sequences: clear a warning, rewrite a line, load the clipboard (OSC 52).                  | **Fixed** in `6483baa`.                                    |
+| 38 | "Show your password again" and the retry after a failed resume left `hashcat.restore` in hashcat's own folder, holding the working folder's path and the whole command line.                              | **Fixed** in `fc41fae`.                                    |
+| 39 | Where the terminal cannot hide typing, `--reveal` read the password with echo on.                                                                                                                         | **Fixed** in `6483baa`.                                    |
+| 40 | hashcat's path and SHA-256 on first sight, and the "still online" warning, were cleared off the screen before they could be read.                                                                         | **Fixed** in `6483baa`.                                    |
+| 41 | Revealing the key on the search machine crashed when the found password's bytes were not UTF-8, the non-Latin MultiBit case.                                                                              | **Fixed** in `6483baa`.                                    |
+| 42 | The gate before a secret is shown could not see a terminal recorder or a remote session.                                                                                                                  | **Fixed in part** in `41f0f45`.                            |
+| 43 | `test_trust_boundary.py` looked at attribute calls only, so `from socket import create_connection` and `import subprocess as sp` passed it.                                                               | **Fixed** in `1e5f3ff`.                                    |
+| 44 | The stored position of the winning batch was used unchecked, and a remembered word list path became a hashcat argument without having to be a full path.                                                  | **Fixed** in `fc41fae`.                                    |
+| 45 | Electrum's Sweep needs a server and refuses when offline, so the "sign, still offline" step in the walkthrough and the docs cannot be followed.                                                           | **Open, the author's decision.**                           |
+| 46 | hashcat keeps a cache entry per word list and its session files outside the working folder. Neither the wipe nor RAM mode reaches them.                                                                   | **Open, documented.**                                      |
+| 47 | hashcat's command line, chunks included, is visible to other users of the machine in the process list while a batch runs.                                                                                 | **Open.**                                                  |
+| 48 | The key display prints the first word of every line of the decrypted export; only the export as a whole is checked for a valid key.                                                                       | **Open.**                                                  |
+| 49 | A password with unprintable bytes is shown as `\xNN`, and `--reveal` on the clean machine cannot take it in that form.                                                                                    | **Open.**                                                  |
+| 50 | "Show your password again" re-runs a batch by its arguments. If the batch used the shared mask file or a baked list, a later batch has overwritten it.                                                    | **Open.**                                                  |
+
+**32, the dash.** A shape's mask was passed to hashcat as a command-line word.
+For the chunk `-office` and two digits the tool ran `-a 3 -office?d?d`. hashcat
+read that as `-o ffice?d?d`, ran its default mask in place of the intended one,
+wrote the match to a file called `ffice?d?d` in the working folder and printed
+nothing. Run against a forged wallet with a three-character password, the file
+held the password and the tool had seen no match. `-z` at the front switches on
+the brain client. The common shape of a word, a dash and digits failed with a
+usage error whenever the list was too large to fold into a mask file. A leading
+dash is now spelled as a custom charset that holds only the dash.
+
+**33, `hash.txt`.** The file holds the salt and the first 32 bytes of the
+encrypted export, and a MultiBit Classic encrypted export starts directly with
+the first private key. With the password, those bytes decrypt to the first 32
+characters of that key in WIF, which leaves 78 to 80 of its 256 bits unknown
+(measured over 2000 random keys). The hash line and the on-screen password in
+`docs/demo.cast` decrypt to the first 32 characters of the demo key. With the
+address's public key, which is on the blockchain once the address has sent
+coins, the rest is an interval search of about 2^40 curve operations by the
+square-root rule; that figure is an estimate and was not run. So a machine that
+holds `hash.txt` and has found the password holds most of the first key, and
+for a wallet that has ever sent a payment from its first address, enough to
+compute the rest.
+Nothing in the tool can shorten what hashcat's mode 22500 needs. The tool and
+the docs now say what the file is, and the clean-machine path tells the person
+to keep the search machine offline from the search until the coins have moved.
+
+**34, the guard.** The list of refused options is replaced by a list of
+accepted ones, spelled in full, so an option from a later hashcat is refused
+until someone adds it. The output reader no longer depends on the guard: any
+line that names the hash, as text or hex-encoded, stays out of the log.
+
+**35, the offline check.** `network_reachable()` first asks the routing table
+with a UDP `connect()` to a documentation address, which sends no packet. A
+route off the machine counts as online. The price is that a VPN or tether left
+running, or a system that keeps its route after the cable is pulled, reads as
+online. This was not run on Tails, Linux, Windows or a machine with no network.
+
+**45, the sweep.** Electrum's sweep dialog begins by refusing with "You are
+offline", because sweeping means looking up the coins on a server. That was
+read in Electrum's source (`sweep_key_dialog`) and not run; Sparrow was not
+checked. The walkthrough, `README.md`, `offline.md` and `sweep-design.md` all
+describe sweeping and signing while offline. A person following them is left to
+go online with the key on the screen, in the clipboard and in a wallet. Two
+ways out, and the choice changes the guide: use Electrum's offline-signing flow
+(a watch-only wallet online builds the transaction, the offline wallet that
+holds the key signs it, the signed transaction goes back to be broadcast), or
+say plainly that the sweep goes online and do it only on clean Tails.
+
+**46, hashcat's own folders.** hashcat 8 writes one file per word list under
+`~/.cache/hashcat/cache/feeds/wordlist/`, recording the list's name, size and a
+hash of its contents, and keeps a process-id file and a folder per session in
+its profile folder. Sessions run before `--logfile-disable` was added also left
+a log each, listing every mask tried and the folder used. [Wiping it
+all](everyday-use.md#wiping-it-all) now says where these are and how to clear
+them. On hashcat 8, `--profile-dir` and `--cache-path` could move both into the
+working folder, at the cost of rebuilding kernels for each folder.
+
+Two earlier findings are settled by this pass. Finding 26 is covered by the
+route check of finding 35. Finding 31 is answered: the hash lines in
+`docs/demo.cast` and `docs/tails-demo.cast` decrypt with the password shown on
+screen to the start of the fake key the demo displays, which fails its
+checksum, so both wallets are forged.
+
+One statement in the fourth review was wrong. hashcat wrote more outside the
+working folder than its kernel cache; finding 46 lists what.
+
+Checked and found correct: the speed probe, run against a wallet whose password
+lies inside the probed mask, printed no cracked line and wrote nothing. With
+`--status-json` hashcat prints no candidate passwords. `-R`, `-Y`, `-T` and `-n`
+take values in hashcat 8, so a cluster such as `-Ro` is not a way to reach `-o`.
+The shipped text assets hold no control characters, and the docs page loads only
+the vendored player and the recordings beside it.
+
+Not checked: Tails' firewall rules could not be fetched, so the claim that a
+direct connection fails there rests on its design pages. Electrum was read, not
+run. The route check ran only on a Mac that was online, and against a socket
+bound to the loopback interface to stand in for one that was not.
+
+New tests, 86 in all: `DashLeadingMaskTests`, `RouteCheckTests` and
+`SpeedProbeTests` in `test_recover_core`, with eight more cases in
+`UnsafeHashcatArgsTests` and two in `NetworkProbeTests`; `ScreenSafeTests` in
+`test_recover_ui`, with one more case in `WordlistMemoryTests`;
+`SecretLeavesTheScreenTests`, `HashStepTests` and `SessionDetectionTests` in
+`test_recover_flow`, with 21 more cases across eleven existing classes;
+`TheChecksCatchTests` in `test_trust_boundary`, with four more cases beside it;
+and two real-hashcat cases in `test_recover_integration`.
 
 ## What the review confirmed is already correct
 
@@ -179,9 +307,9 @@ machine.
 | **Other software on the machine** (malware, keylogger, clipboard manager) | Read the screen, the clipboard (the WIF you paste), or the tool's memory. This is the largest residual risk. | Cannot prevent it. Steers you to a clean, offline, ideally amnesic Tails machine; keeps secrets out of files so there is less to steal at rest. |
 | **hashcat** | Runs on your hardware with your privileges; sees the hash and every guess. A tampered copy could read your files or open its own connections. | Install it yourself from the official source and verify it. The tool resolves the real binary and refuses one planted beside the wallet, shows its path and SHA-256 and stops if they change, runs it with no shell, disables its pot/log files, and warns against running as root. With the network physically disconnected, hashcat has nowhere to send anything. |
 | **The wordlist's host** (SecLists on GitHub) | Could serve different bytes. | Irrelevant to trust: the download is SHA-256-pinned both before and after unpacking, and now HTTPS-only. A changed upstream fails the check rather than running. (The URL tracks SecLists `master`, not a pinned commit — that is an *availability* trade-off, not a content one, since the pin is the trust anchor.) |
-| **Terminal scrollback / `tmux` buffer / screen recorder** | Keep a copy of a secret after it is "wiped" from view. | Clears the visible screen; cannot clear scrollback it does not own. Refuses to show a secret when output is piped or redirected. Use a terminal set to little or no scrollback, and no recorder. |
+| **Terminal scrollback / `tmux` buffer / screen recorder** | Keep a copy of a secret after it is "wiped" from view. | Clears the screen and asks the terminal to drop its scrollback, which not every terminal honours, and does so however the walkthrough ends. Refuses to show a secret when output is piped or redirected, and asks first when it can see asciinema, BSD `script` or SSH. Use a terminal set to little or no scrollback, and no recorder. |
 | **Swap / hibernation** | On a machine without full-disk/swap encryption, memory holding a secret can reach disk. | Offers a RAM-backed working folder on Linux/Tails. Full-disk encryption or amnesic Tails is the real answer. |
-| **Shell history** | If you drive hashcat yourself (`--run`), your arguments — including any chunks — land in history, and in `runlog.txt` and `hashcat-details.log`. | Documented; the guided flow keeps chunks in the working folder instead. `--run` refuses the options that write the password to a file or use the network. |
+| **Shell history** | If you drive hashcat yourself (`--run`), your arguments — including any chunks — land in history, and in `runlog.txt` and `hashcat-details.log`. | Documented; the guided flow keeps chunks in the working folder instead. `--run` passes on only the options that shape the search and refuses the rest. |
 | **The wipe itself** | On an SSD or USB stick, overwriting cannot guarantee the old bytes are gone (wear-levelling). | Best-effort overwrite-then-unlink; the honest fix is full-disk encryption or amnesic Tails, which the docs recommend. |
 
 ## How to re-verify this yourself

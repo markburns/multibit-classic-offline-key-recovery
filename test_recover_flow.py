@@ -508,7 +508,7 @@ class CrackedBatchRerunTests(FlowHarness):
             "\x1b[32m$multibit$1*s*c:FOUNDPW\x1b[0m")
         self.assertNotIn("FOUNDPW", detail)
 
-    def test_a_status_line_that_will_not_parse_is_dropped_rather_than_logged(self):
+    def test_a_broken_status_line_that_names_the_hash_is_dropped_not_logged(self):
         detail = self._detail_log_after_hashcat_prints(
             '{"progress":[1,2],"target":"$multibit$1*s*c", broken')
         self.assertNotIn("broken", detail)

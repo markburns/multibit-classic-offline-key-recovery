@@ -1124,7 +1124,7 @@ def handoff_to_tails(pw):
     out how to continue on Tails."""
     rule()
     say("  You'll sign on a clean machine, so the password travels there - on paper.")
-    say("  Keep that paper apart from your .key file until you're sitting at it.")
+    say("  Keep that paper apart from your .key file until you're at that machine.")
     confirm_offline("Showing your password")
     if not camera_warning("your PASSWORD (to write on paper)"):
         say("  Okay - not showing it. Come back from the menu when the screen's private.")
@@ -1306,7 +1306,7 @@ def go_offline_now():
     say(paint("  Switch Wi-Fi off now, and unplug any network cable.", BOLD, RED))
     say("  I'll re-check you're still offline before anything secret shows.")
     pause("  Offline? Press Enter. ")
-    warn_if_online("You said you're offline, but I can still see a way out of it.")
+    warn_if_online("You said you're offline, but this machine still has a network connection.")
 
 
 # ----------------------------------------------------------------------------

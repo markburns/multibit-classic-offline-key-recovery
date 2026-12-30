@@ -21,12 +21,14 @@ and the full threat model - see the [Security audit](security-audit.md).
   `recover_core.py` (`download_file` and `network_reachable`); grep the code and
   you'll find no other network use. You don't have to take that on trust either:
   [`test_trust_boundary.py`](../test_trust_boundary.py) walks the source and
-  fails the suite if a network module or call appears outside those two
-  functions, if an import is added that isn't on its allowlist, if code is
-  loaded or built at run time (`eval`, `exec`, `__import__`, `getattr`), or if
-  any program other than hashcat is launched. That test catches an accidental
-  change. A commit written to deceive could edit the test too, so it backs up
-  reading the code and does not replace it.
+  fails the suite if a network module or call is named outside those two
+  functions (called or only mentioned), if an import is added that isn't on
+  its allowlist, if a module is renamed on import or has names pulled out of
+  it, if code is loaded or built at run time (`eval`, `exec`, `__import__`,
+  `getattr`, `sys.modules`), or if any program other than hashcat is launched.
+  The file also feeds its own checks the spellings they are meant to catch.
+  That test catches an accidental change. A commit written to deceive could
+  edit the test too, so it backs up reading the code and does not replace it.
 - **It shows every command before running it, and asks you first.**
 - **It only writes into its own working folder.** That's `tmp/` under the folder
   you launch it from, or, if you choose it on Linux/Tails, a folder in RAM. The

@@ -20,9 +20,11 @@ For your safety this tool:
     remember which batch found it and roughly where, in the working folder, so
     it can show it again - wipe that folder to remove even that;
   - touches the network exactly twice, both without sending anything of yours:
-    the optional fingerprint-checked wordlist download, and a bare TCP connect
-    to a few fixed public IPs (1.1.1.1 / 8.8.8.8 / 9.9.9.9) on port 443 to check
-    whether you're still online before showing a secret;
+    the optional fingerprint-checked wordlist download, and the check for
+    whether you're still online before showing a secret. That check asks the
+    system for a route off this machine (no packet) and, only if there is
+    none, tries a bare TCP connect to a few fixed public IPs (1.1.1.1 /
+    8.8.8.8 / 9.9.9.9) on port 443;
   - writes its working files into a dedicated folder (tmp/ under where you launch
     it, or RAM on Linux/Tails), created private to your user. hashcat keeps its
     own cache and session files under its profile folder;

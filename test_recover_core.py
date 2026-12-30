@@ -4,6 +4,7 @@ import base64
 import os
 import shutil
 import socket
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -41,6 +42,15 @@ class ExtractHashTests(unittest.TestCase):
         path = tempfile.mktemp(suffix=".key")
         with open(path, "wb") as f:
             f.write(b"this is not base64 at all !!!")
+        self.addCleanup(os.remove, path)
+        self.assertIsNone(recover.extract_hash(path))
+
+    def test_rejects_a_truncated_salted_header(self):
+        # 'Salted__' plus only a few bytes: not enough for a salt and 32 bytes of
+        # ciphertext, so it must not produce a short, invalid hash line
+        path = tempfile.mktemp(suffix=".key")
+        with open(path, "wb") as f:
+            f.write(base64.b64encode(b"Salted__" + bytes(8) + b"short"))
         self.addCleanup(os.remove, path)
         self.assertIsNone(recover.extract_hash(path))
 
@@ -301,6 +311,26 @@ class FastWordmaskTests(unittest.TestCase):
     def test_non_a6_is_unchanged(self):
         self.assertEqual(recover._fast_wordmask(["-a", "0", "rockyou.txt"]),
                          ["-a", "0", "rockyou.txt"])
+
+    def test_a_hash_leading_chunk_is_left_as_a6(self):
+        # a .hcmask line starting with '#' is read as a comment, so folding a
+        # chunk like '#pin' into one would silently drop it. Run it as -a 6,
+        # where a wordlist entry starting with '#' is tested normally.
+        self._dir()
+        with open("frags.txt", "w") as f:
+            f.write("cat\n#pin\n")
+        args = ["-a", "6", "frags.txt", "?d?d"]
+        self.assertEqual(recover._fast_wordmask(args), args)
+
+    def test_a_hash_leading_chunk_with_a_custom_charset_still_folds(self):
+        # with a custom charset the line starts with the charset column, not '#',
+        # so folding is safe and still happens
+        self._dir()
+        with open("frags.txt", "w") as f:
+            f.write("#pin\n")
+        out = recover._fast_wordmask(["-1", "?d", "-a", "6", "frags.txt", "?1"])
+        self.assertEqual(out, ["-a", "3", recover.MASK_FILE])
+        self.assertEqual(Path(recover.MASK_FILE).read_text().split(), ["?d,#pin?1"])
 
 
 class BackendDetectTests(unittest.TestCase):
@@ -912,6 +942,24 @@ class FrontierTests(unittest.TestCase):
         self.assertEqual(f.next(), "a")
         self.assertIsNone(f.next())
 
+    def test_requeue_reruns_an_interrupted_shape_without_spawning_neighbours(self):
+        f = recover.Frontier(
+            [""], neighbours=lambda n: ["child"] if n == "" else [],
+            est_seconds=lambda n: 1, max_ring=5, ceiling=100)
+        node = f.next()                              # hand out the seed
+        self.assertEqual(node, "")
+        self.assertTrue(f.requeue(node))             # interrupted, not finished
+        self.assertEqual(f.next(), "")               # so it comes back to run again
+        statuses = {e["node"]: e["status"] for e in f.snapshot()}
+        self.assertEqual(statuses[""], "pending")    # not marked done
+        self.assertNotIn("child", statuses)          # neighbours not spawned yet
+
+    def test_requeue_refuses_a_finished_shape(self):
+        f = recover.Frontier([""], neighbours=lambda n: [],
+                             est_seconds=lambda n: 1, ceiling=100)
+        f.ran(f.next())
+        self.assertFalse(f.requeue(""))
+
     def test_a_shape_reached_two_ways_runs_once(self):
         nb = lambda n: ["x"] if n in ("a", "b") else (["a", "b"] if n == "" else [])
         f = recover.Frontier([""], nb, lambda n: 1, max_ring=3, ceiling=100)
@@ -1215,6 +1263,102 @@ class WriteTruncatedWordlistTests(unittest.TestCase):
         self.assertEqual(Path("out.txt").read_bytes(), b"ok\n")
 
 
+class SafeExtractTests(unittest.TestCase):
+    def setUp(self):
+        self._cwd = os.getcwd()
+        d = tempfile.mkdtemp()
+        os.chdir(d)
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+
+    def _tar(self, add):
+        import tarfile, io
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as t:
+            add(t)
+        buf.seek(0)
+        return tarfile.open(fileobj=buf, mode="r")
+
+    def test_extracts_a_regular_member_to_its_basename(self):
+        import tarfile, io
+        def add(t):
+            data = b"the words\n"
+            info = tarfile.TarInfo("rockyou.txt")
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+        with self._tar(add) as t:
+            recover._safe_extract(t, "rockyou.txt")
+        self.assertEqual(Path("rockyou.txt").read_bytes(), b"the words\n")
+
+    def test_refuses_a_symlink_member(self):
+        import tarfile
+        def add(t):
+            info = tarfile.TarInfo("evil")
+            info.type = tarfile.SYMTYPE
+            info.linkname = "/etc/passwd"
+            t.addfile(info)
+        with self._tar(add) as t:
+            with self.assertRaises(ValueError):
+                recover._safe_extract(t, "evil")
+
+
+class ResolveToolTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(setattr, recover, "_WORKDIR_PATH", recover._WORKDIR_PATH)
+        self.addCleanup(setattr, recover.shutil, "which", recover.shutil.which)
+
+    def test_an_executable_in_the_working_folder_is_refused(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        recover._WORKDIR_PATH = d
+        planted = d / "openssl"
+        planted.write_text("#!/bin/sh\n")
+        recover.shutil.which = lambda name: str(planted)
+        self.assertIsNone(recover.resolve_tool("openssl"))
+
+    def test_an_executable_elsewhere_is_returned(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        recover._WORKDIR_PATH = d / "work"
+        (d / "work").mkdir()
+        elsewhere = d / "bin" / "openssl"
+        elsewhere.parent.mkdir()
+        elsewhere.write_text("#!/bin/sh\n")
+        recover.shutil.which = lambda name: str(elsewhere)
+        self.assertEqual(recover.resolve_tool("openssl"), str(elsewhere))
+
+
+class DownloadCapTests(unittest.TestCase):
+    class _Resp:
+        def __init__(self, body):
+            self._body = body
+        def read(self, n):
+            chunk, self._body = self._body[:n], self._body[n:]
+            return chunk
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def setUp(self):
+        self._cwd = os.getcwd()
+        d = tempfile.mkdtemp()
+        os.chdir(d)
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.addCleanup(setattr, recover.urllib.request, "urlopen",
+                        recover.urllib.request.urlopen)
+
+    def test_a_body_over_the_cap_is_refused_and_deleted(self):
+        recover.urllib.request.urlopen = lambda url, timeout=None: self._Resp(b"x" * 50)
+        with self.assertRaises(ValueError):
+            recover.download_file("http://x", "out.bin", cap=10)
+        self.assertFalse(Path("out.bin").exists())
+
+    def test_a_body_within_the_cap_is_written(self):
+        recover.urllib.request.urlopen = lambda url, timeout=None: self._Resp(b"small")
+        recover.download_file("http://x", "out.bin", cap=1000)
+        self.assertEqual(Path("out.bin").read_bytes(), b"small")
+
+
 class LooksLikeWifTests(unittest.TestCase):
     def test_a_wif_is_recognised(self):
         self.assertTrue(recover.looks_like_wif(
@@ -1225,6 +1369,52 @@ class LooksLikeWifTests(unittest.TestCase):
 
     def test_empty_is_not(self):
         self.assertFalse(recover.looks_like_wif(""))
+
+
+class DecodePlainTests(unittest.TestCase):
+    def test_a_plain_token_is_its_utf8_bytes(self):
+        self.assertEqual(recover.decode_plain("hunter2"), b"hunter2")
+
+    def test_hex_wrapped_output_is_decoded_to_raw_bytes(self):
+        # hashcat wraps a plain with awkward bytes: 'hunter2 ' (trailing space)
+        self.assertEqual(recover.decode_plain("$HEX[68756e7465723220]"), b"hunter2 ")
+
+    def test_hex_wrapped_non_ascii_round_trips(self):
+        self.assertEqual(recover.decode_plain("$HEX[636166e9]"), b"caf\xe9")
+
+    def test_a_trailing_space_plain_is_preserved(self):
+        self.assertEqual(recover.decode_plain("secret "), b"secret ")
+
+
+class ConfirmedWifTests(unittest.TestCase):
+    REAL_UNCOMPRESSED = "5HpjKrb7dH5kKQQzmbjB87Mxova7mek5bXUTWfndcX6tBoqUwzm"
+    REAL_COMPRESSED = "KwFfpDsaF7yxCELuyrH9gP5XL7TAt5b9HPWC1xCQbmrxvhJgMQHb"
+
+    def test_a_real_wif_checksum_passes(self):
+        self.assertTrue(recover.wif_checksum_ok(self.REAL_UNCOMPRESSED))
+        self.assertTrue(recover.wif_checksum_ok(self.REAL_COMPRESSED))
+
+    def test_a_wif_shaped_string_with_a_bad_checksum_fails(self):
+        # right shape, right alphabet, but not a real Base58Check key
+        self.assertTrue(recover.looks_like_wif(
+            "L4mXp2qR7sT9vWcZ3bN6dF8gH1jK5nQ4rS7tU2wX9yZ3aB6cD8eF"))
+        self.assertFalse(recover.wif_checksum_ok(
+            "L4mXp2qR7sT9vWcZ3bN6dF8gH1jK5nQ4rS7tU2wX9yZ3aB6cD8eF"))
+
+    def test_one_flipped_character_breaks_the_checksum(self):
+        broken = "6" + self.REAL_UNCOMPRESSED[1:]
+        self.assertFalse(recover.wif_checksum_ok(broken))
+
+    def test_confirmed_wif_finds_a_real_key_in_multiline_output(self):
+        self.assertTrue(recover.confirmed_wif(
+            f"{self.REAL_COMPRESSED} 2020-01-15\nsome label\n"))
+
+    def test_confirmed_wif_rejects_shaped_but_invalid_output(self):
+        self.assertFalse(recover.confirmed_wif(
+            "L4mXp2qR7sT9vWcZ3bN6dF8gH1jK5nQ4rS7tU2wX9yZ3aB6cD8eF label"))
+
+    def test_confirmed_wif_rejects_garbage(self):
+        self.assertFalse(recover.confirmed_wif("\ufffd\x07q\x00nonsense"))
 
 
 class SecureDeleteTests(unittest.TestCase):
@@ -1249,6 +1439,27 @@ class SecureDeleteTests(unittest.TestCase):
         p.touch()
         self.assertTrue(recover.secure_delete(p))
         self.assertFalse(p.exists())
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_a_symlink_is_removed_and_its_target_left_untouched(self):
+        target = Path("real-wordlist.txt")
+        target.write_text("the person's own list")
+        link = Path("linked.txt")
+        link.symlink_to(target)
+        self.assertTrue(recover.secure_delete(link))
+        self.assertFalse(link.is_symlink())
+        self.assertEqual(target.read_text(), "the person's own list")
+
+    def test_a_large_file_is_overwritten_in_bounded_pieces(self):
+        p = Path("big.bin")
+        p.write_bytes(b"x" * (3 * recover.SHRED_BLOCK + 17))
+        asked = []
+        real = os.urandom
+        self.addCleanup(setattr, recover.os, "urandom", real)
+        recover.os.urandom = lambda n: asked.append(n) or real(n)
+        self.assertTrue(recover.secure_delete(p))
+        self.assertEqual(sum(asked), 3 * recover.SHRED_BLOCK + 17)
+        self.assertLessEqual(max(asked), recover.SHRED_BLOCK)
 
 
 class WipeWorkdirTests(unittest.TestCase):
@@ -1288,6 +1499,30 @@ class WipeWorkdirTests(unittest.TestCase):
         self.assertEqual(recover.wipe_workdir(Path(self.outer)), -1)
         self.assertTrue(keep.exists())
 
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_a_file_symlinked_into_the_workdir_survives_the_wipe(self):
+        outside = Path(self.outer) / "my-wordlist.txt"
+        outside.write_text("keep me")
+        wd = Path("tmp")
+        wd.mkdir()
+        (wd / "rockyou.txt").symlink_to(outside)
+        (wd / "hash.txt").write_text("x")
+        recover.wipe_workdir(wd)
+        self.assertFalse(wd.exists())
+        self.assertEqual(outside.read_text(), "keep me")
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_a_folder_symlinked_into_the_workdir_keeps_its_contents(self):
+        outside = Path(self.outer) / "lists"
+        outside.mkdir()
+        (outside / "big.txt").write_text("keep me")
+        wd = Path("tmp")
+        wd.mkdir()
+        (wd / "lists").symlink_to(outside, target_is_directory=True)
+        recover.wipe_workdir(wd)
+        self.assertFalse(wd.exists())
+        self.assertEqual((outside / "big.txt").read_text(), "keep me")
+
 
 class UnsafeWipeTargetTests(unittest.TestCase):
     def test_launch_tool_home_and_root_are_all_refused(self):
@@ -1300,7 +1535,7 @@ class UnsafeWipeTargetTests(unittest.TestCase):
 
     def test_a_dedicated_working_subfolder_is_allowed(self):
         self.assertFalse(recover.unsafe_wipe_target(recover.LAUNCH_DIR / "tmp"))
-        self.assertFalse(recover.unsafe_wipe_target(Path("/dev/shm/multibit-recover")))
+        self.assertFalse(recover.unsafe_wipe_target(Path("/dev/shm/multibit-recover-1000")))
 
 
 class RamWorkdirTests(unittest.TestCase):
@@ -1326,6 +1561,59 @@ class RamWorkdirTests(unittest.TestCase):
         self.assertFalse(recover.in_ram_mode())
 
 
+@unittest.skipIf(os.name == "nt", "POSIX permissions and ownership")
+class PrivateWorkdirTests(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.shm = self.d / "shm"
+        self.shm.mkdir()
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        self.addCleanup(os.umask, os.umask(0o022))
+        for name in ("LAUNCH_DIR", "_IN_WORKDIR", "_RAM_MODE", "_WORKDIR_PATH",
+                     "ram_workdir_base"):
+            self.addCleanup(setattr, recover, name, getattr(recover, name))
+        recover.LAUNCH_DIR = self.d
+        recover.ram_workdir_base = lambda: self.shm
+
+    def mode(self, path):
+        return stat.S_IMODE(os.lstat(path).st_mode)
+
+    def test_the_ram_folder_is_named_per_user_and_private(self):
+        used = recover.enter_workdir(ram=True)
+        self.assertEqual(used, self.shm / f"multibit-recover-{os.getuid()}")
+        self.assertEqual(self.mode(used), 0o700)
+
+    def test_an_existing_ram_folder_of_ours_is_tightened_and_reused(self):
+        mine = recover.ram_workdir(self.shm)
+        mine.mkdir(mode=0o755)
+        recover.enter_workdir(ram=True)
+        self.assertEqual(self.mode(mine), 0o700)
+
+    def test_a_symlink_where_the_ram_folder_should_be_is_refused(self):
+        elsewhere = self.d / "elsewhere"
+        elsewhere.mkdir()
+        recover.ram_workdir(self.shm).symlink_to(elsewhere, target_is_directory=True)
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover.enter_workdir(ram=True)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_a_folder_owned_by_someone_else_is_refused(self):
+        d = self.shm / "someones-dir"
+        d.mkdir()
+        owner = os.lstat(d).st_uid
+        self.addCleanup(setattr, recover.os, "getuid", os.getuid)
+        recover.os.getuid = lambda: owner + 1
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover._own_private_dir(d)
+
+    def test_the_disk_folder_and_the_files_in_it_are_private(self):
+        used = recover.enter_workdir()
+        self.assertEqual(self.mode(used), 0o700)
+        Path("hash.txt").write_text("x")
+        self.assertEqual(self.mode("hash.txt"), 0o600)
+
+
 class WsTrailingsTests(unittest.TestCase):
     def test_counts_and_membership(self):
         tails = recover.ws_trailings(2)
@@ -1339,12 +1627,12 @@ class WsTrailingsTests(unittest.TestCase):
                          sorted([b" ", b"\t", b"\r", b"\n"]))
 
 
-@unittest.skipUnless(shutil.which("openssl"), "needs openssl")
 class DecryptStrippedRoundTripTests(unittest.TestCase):
     """A password MultiBit stored with its high bytes stripped round-trips only
-    when the exact stripped bytes reach openssl. Uses openssl to build the .key,
-    the same way the real wallet was made, so it runs only where openssl exists."""
-    WIF = "L4mXp2qR7sT9vWcZ3bN6dF8gH1jK5nQ4rS7tU2wX9yZ3aB6cD8eF\n"
+    when the exact stripped bytes reach the decryptor. The test .key is built in
+    pure Python (no openssl), the same Salted__ / EVP_BytesToKey / AES-CBC shape
+    the real wallet used, so this runs everywhere."""
+    WIF = "KwFfpDsaF7yxCELuyrH9gP5XL7TAt5b9HPWC1xCQbmrxvhJgMQHb\n"
 
     def setUp(self):
         self._cwd = os.getcwd()
@@ -1354,39 +1642,20 @@ class DecryptStrippedRoundTripTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
 
     def _make_key(self, pw_bytes, plaintext):
-        import subprocess
-        # Mirror decrypt_to_wif: bytes env + argv survive execve verbatim on
-        # POSIX; Windows CreateProcess only takes strings, so take the same
-        # latin-1 string path there (enough for ASCII passwords).
-        if os.name == "posix":
-            env = {k.encode(): v.encode() for k, v in os.environ.items()
-                   if k.isascii() and v.isascii()}
-            env[b"MB_PASS"] = pw_bytes
-            argv = [b"openssl", b"enc", b"-e", b"-aes-256-cbc", b"-md", b"md5",
-                    b"-pass", b"env:MB_PASS"]
-        else:
-            env = dict(os.environ, MB_PASS=pw_bytes.decode("latin-1"))
-            argv = ["openssl", "enc", "-e", "-aes-256-cbc", "-md", "md5",
-                    "-pass", "env:MB_PASS"]
-        enc = subprocess.run(
-            argv, input=plaintext, env=env,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        Path("wallet.key").write_text(base64.b64encode(enc.stdout).decode())
+        from test_aes_cbc import encrypt_salted
+        blob = encrypt_salted(plaintext, pw_bytes)
+        Path("wallet.key").write_text(base64.b64encode(blob).decode())
         return "wallet.key"
 
-    @unittest.skipIf(os.name == "nt",
-                     "stripped high bytes can't pass through a Windows env var")
     def test_stripped_bytes_decrypt_and_utf8_does_not(self):
         pw = "caf\u00e9\u20ac"
         raw = recover.multibit_truncate(pw)
         key = self._make_key(raw, self.WIF.encode())
         # the raw stripped bytes reveal the WIF
-        self.assertIn("L4mXp2qR7sT9", recover.decrypt_to_wif(key, pw, pw_bytes=raw))
+        self.assertIn("KwFfpDsaF7yx", recover.decrypt_to_wif(key, pw, pw_bytes=raw))
         # feeding the UTF-8 form instead does not
         self.assertFalse(recover.looks_like_wif(recover.decrypt_to_wif(key, pw)))
 
-    @unittest.skipIf(os.name == "nt",
-                     "stripped high bytes can't pass through a Windows env var")
     def test_decrypt_best_finds_the_stripped_form(self):
         pw = "\u043f\u0430\u0440\u043e\u043b\u044c"   # 'пароль'
         raw = recover.multibit_truncate(pw)
@@ -1414,6 +1683,21 @@ class DecryptStrippedRoundTripTests(unittest.TestCase):
         wif, used = recover.decrypt_best(key, "hunter2")
         self.assertTrue(recover.looks_like_wif(wif))
         self.assertEqual(used, b"hunter2 ")
+
+    def test_decrypt_best_reveals_from_exact_found_bytes(self):
+        # a password whose bytes are not valid UTF-8, as a hex-wrapped crack gives
+        raw = b"caf\xe9 "                       # 'café ' MultiBit-stored, trailing space
+        key = self._make_key(raw, self.WIF.encode())
+        pw = raw.decode("utf-8", "surrogateescape")
+        wif, used = recover.decrypt_best(key, pw)
+        self.assertTrue(recover.confirmed_wif(wif))
+        self.assertEqual(used, raw)
+
+    def test_a_wrong_password_yields_no_key_not_garbage(self):
+        key = self._make_key(b"the-real-one", self.WIF.encode())
+        wif, used = recover.decrypt_best(key, "a-wrong-guess")
+        self.assertIsNone(wif)
+        self.assertIsNone(used)
 
 
 if __name__ == "__main__":

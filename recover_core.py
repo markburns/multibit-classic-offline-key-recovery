@@ -14,11 +14,14 @@ it writes stay in the folder you run from. The things worth checking first:
     extract_hash()   turns your .key into the one hash.txt line. Reads, never
                      writes the .key.
     build_cmd()      the exact hashcat command a batch runs. Note
-                     --potfile-disable: hashcat never writes the cracked
-                     password to disk.
-    download_file()  the ONLY network call in the whole tool.
-    decrypt_to_wif() the optional private-key reveal: password via an env var,
-                     writes nothing.
+                     --potfile-disable and --logfile-disable: hashcat never
+                     writes the cracked password, nor logs the run.
+    download_file()  one of the tool's two network calls - the wordlist fetch.
+    network_reachable() the other: a bare TCP connect to a fixed IP to tell
+                     whether you're online. It sends nothing, does no DNS lookup,
+                     and nothing of yours leaves the machine.
+    decrypt_to_wif() the optional private-key reveal: pure-Python AES
+                     (aes_cbc.py), no external program, writes nothing.
 """
 
 import base64
@@ -31,12 +34,15 @@ import re
 import shlex
 import shutil
 import socket
+import stat
 import string
 import subprocess
 import sys
 import tarfile
 import urllib.request
 from pathlib import Path
+
+import aes_cbc
 
 HERE = Path(__file__).resolve().parent
 MODE = "22500"  # hashcat's number for "MultiBit Classic .key"
@@ -65,19 +71,61 @@ def ram_workdir_base():
         return None
 
 
+class UnsafeWorkdir(Exception):
+    """The working folder already exists but isn't safely ours (a symlink, or
+    owned by another user). We refuse rather than write secrets into it."""
+
+
+def ram_workdir(base):
+    """The RAM working folder for this user under `base`. The uid in the name
+    keeps separate users on a shared machine out of each other's folder."""
+    suffix = f"-{os.getuid()}" if hasattr(os, "getuid") else ""
+    return base / f"multibit-recover{suffix}"
+
+
+def _own_private_dir(d):
+    """Create `d` (and parents) owned only by us, mode 0700, or raise
+    UnsafeWorkdir if something already there isn't safely ours. A plain
+    pre-existing directory of ours is kept but tightened to 0700."""
+    d.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        d.mkdir(mode=0o700)
+        return d
+    except FileExistsError:
+        pass
+    try:
+        info = d.lstat()
+    except OSError as e:
+        raise UnsafeWorkdir(str(d)) from e
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        raise UnsafeWorkdir(f"{d} is not a directory we can trust")
+    if hasattr(os, "getuid") and info.st_uid != os.getuid():
+        raise UnsafeWorkdir(f"{d} is owned by another user")
+    if hasattr(os, "chmod"):
+        try:
+            os.chmod(d, 0o700)
+        except OSError:
+            pass
+    return d
+
+
 def enter_workdir(ram=False):
     """Switch into the working directory where every generated file lives. With
     ram=True and a tmpfs available, that directory is in RAM (nothing touches the
-    disk); otherwise it's ./tmp under the launch folder. Returns the directory."""
+    disk); otherwise it's ./tmp under the launch folder. Either way it is created
+    private to this user (mode 0700), and an existing one that isn't safely ours
+    is refused. Returns the directory."""
     global _IN_WORKDIR, _RAM_MODE, _WORKDIR_PATH
     base = ram_workdir_base() if ram else None
     if base is not None:
-        d = base / "multibit-recover"
+        d = ram_workdir(base)
         _RAM_MODE = True
     else:
         d = LAUNCH_DIR / WORK_DIR
         _RAM_MODE = False
-    d.mkdir(parents=True, exist_ok=True)
+    if hasattr(os, "umask"):
+        os.umask(0o077)
+    _own_private_dir(d)
     os.chdir(d)
     _IN_WORKDIR = True
     _WORKDIR_PATH = d
@@ -95,24 +143,37 @@ def current_workdir():
     return _WORKDIR_PATH
 
 
+SHRED_BLOCK = 1 << 20
+
+
+def _overwrite_with_random(path, size):
+    with open(path, "r+b", buffering=0) as f:
+        left = size
+        while left > 0:
+            n = min(left, SHRED_BLOCK)
+            f.write(os.urandom(n))
+            left -= n
+        os.fsync(f.fileno())
+
+
 def secure_delete(path):
     """Overwrite a file with random bytes, then remove it. Best effort: the
     overwrite is skipped on any error, and on an SSD or USB stick it is not a
-    guarantee (wear-levelling can leave the old bytes in a spare block). Returns
-    True if the file is gone afterwards."""
+    guarantee (wear-levelling can leave the old bytes in a spare block). A
+    symlink is only unlinked: overwriting through it would destroy a file that
+    lives outside the working folder. Returns True if the file is gone
+    afterwards."""
     path = Path(path)
     try:
-        size = path.stat().st_size
-        with open(path, "r+b", buffering=0) as f:
-            f.write(os.urandom(size))
-            f.flush()
-            os.fsync(f.fileno())
+        info = path.lstat()
+        if stat.S_ISREG(info.st_mode):
+            _overwrite_with_random(path, info.st_size)
     except OSError:
         pass
     try:
         path.unlink()
     except OSError:
-        return not path.exists()
+        return not (path.exists() or path.is_symlink())
     return True
 
 
@@ -152,8 +213,9 @@ def wipe_workdir(workdir):
             if secure_delete(Path(root) / name):
                 removed += 1
         for name in dirs:
+            sub = Path(root) / name
             try:
-                (Path(root) / name).rmdir()
+                sub.unlink() if sub.is_symlink() else sub.rmdir()
             except OSError:
                 pass
     try:
@@ -225,7 +287,8 @@ THANKS_CONTACT = ""
 
 __all__ = [
     "HERE", "MODE", "RULES", "WORK_DIR", "LAUNCH_DIR", "enter_workdir", "resolve_input",
-    "ram_workdir_base", "in_ram_mode", "current_workdir", "secure_delete",
+    "ram_workdir_base", "ram_workdir", "in_ram_mode", "current_workdir", "secure_delete", "SHRED_BLOCK",
+    "UnsafeWorkdir",
     "unsafe_wipe_target", "wipe_workdir",
     "network_reachable",
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
@@ -233,10 +296,10 @@ __all__ = [
     "FRAG_ENDINGS_FILE", "MASK_FILE",
     "SMALL_BASE", "MALWARE_PHRASE", "THANKS_CONTACT", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
-    "read_pinned_checksum", "platform_label", "_wants_ignore_opencl",
+    "read_pinned_checksum", "resolve_tool", "platform_label", "_wants_ignore_opencl",
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
-    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "decrypt_best",
+    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "confirmed_wif", "decode_plain", "decrypt_best",
     "WS_CHARSET_HEX", "ws_trailings",
     "log", "load_prefs", "save_prefs", "_human",
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
@@ -282,12 +345,37 @@ def clean_path(raw):
     return os.path.expanduser(raw)
 
 
+def _inside_workdir(path):
+    """True if `path` sits inside the working folder we switched into. An
+    executable found there is not one to trust - it would be whatever happened
+    to be copied alongside the wallet (e.g. on a shared USB stick)."""
+    wd = _WORKDIR_PATH
+    if wd is None:
+        return False
+    try:
+        return Path(path).resolve() == wd.resolve() or wd.resolve() in Path(path).resolve().parents
+    except OSError:
+        return True
+
+
+def resolve_tool(name):
+    """The absolute path of a helper program (hashcat), or None if it
+    isn't found. Resolving it ourselves, and refusing one that resolves into the
+    working folder, keeps a planted executable next to the wallet from being run
+    in place of the real one - the cwd-on-PATH hijack that mainly bites on
+    Windows."""
+    exe = shutil.which(name)
+    if exe is None or _inside_workdir(exe):
+        return None
+    return exe
+
+
 def read_pinned_checksum(filename="rockyou.txt", fallback=ROCKYOU_SHA256):
     """Read a pinned fingerprint from CHECKSUMS.txt so there's one source of truth."""
     f = HERE / "CHECKSUMS.txt"
     if not f.exists():
         return fallback
-    for line in f.read_text().splitlines():
+    for line in f.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line.startswith("#") or not line:
             continue
@@ -345,8 +433,8 @@ def extract_hash(key_path):
         data = base64.b64decode(b64[:64])
     except Exception:
         data = b""
-    if data[:8] != b"Salted__":
-        return None
+    if data[:8] != b"Salted__" or len(data) < 48:
+        return None                       # need the 8-byte salt and 32 of ciphertext
     salt = data[8:16].hex()               # 8-byte salt
     ciphertext = data[16:48].hex()        # first 32 bytes of ciphertext
     return f"$multibit$1*{salt}*{ciphertext}"
@@ -361,21 +449,44 @@ def sha256_of(path):
 
 
 def _safe_extract(tar, member):
-    """Extract one named member to the current directory, using the hardened
-    'data' filter on Pythons that support it (3.12+), which rejects absolute
-    paths, path traversal and symlinks. Belt-and-suspenders: we already verify
-    the archive's own fingerprint before opening it."""
-    try:
-        tar.extract(member, filter="data")
-    except TypeError:
-        tar.extract(member)
+    """Extract one named member to the current directory, by its basename, as a
+    plain file. Reading the one member's bytes and writing them out ourselves
+    means a member that is a symlink, device, or a traversal path is never
+    honoured as such on any Python version (the 3.12 'data' filter did this only
+    there). Belt-and-suspenders: the archive's own fingerprint is verified before
+    it is opened."""
+    info = tar.getmember(member)
+    if not info.isfile():
+        raise ValueError(f"{member} in the archive is not a regular file")
+    src = tar.extractfile(info)
+    if src is None:
+        raise ValueError(f"could not read {member} from the archive")
+    with src, open(os.path.basename(member), "wb") as out:
+        shutil.copyfileobj(src, out)
 
 
-def download_file(url, dest):
-    """The ONE network fetch in this whole tool: download `url` to `dest`. Used
-    only to get the public rockyou wordlist, which is then checked against a
-    pinned SHA-256 before anything reads it."""
-    urllib.request.urlretrieve(url, dest)
+DOWNLOAD_TIMEOUT = 60          # seconds to wait for the wordlist server
+DOWNLOAD_CAP = 200 * 1024 * 1024   # refuse a body larger than this (rockyou is ~53 MB)
+
+
+def download_file(url, dest, timeout=DOWNLOAD_TIMEOUT, cap=DOWNLOAD_CAP):
+    """One of the tool's two network calls: download `url` to `dest`. Used only
+    to get the public rockyou wordlist, which is then checked against a pinned
+    SHA-256 before anything reads it. A timeout stops a stalled server hanging
+    the tool, and a size cap stops a surprise huge body filling the disk; the
+    fingerprint check is what actually establishes trust in the bytes."""
+    with urllib.request.urlopen(url, timeout=timeout) as resp, open(dest, "wb") as out:
+        read = 0
+        while True:
+            chunk = resp.read(1 << 20)
+            if not chunk:
+                break
+            read += len(chunk)
+            if read > cap:
+                out.close()
+                os.remove(dest)
+                raise ValueError(f"download exceeded {cap} bytes; refusing it")
+            out.write(chunk)
     return dest
 
 
@@ -432,9 +543,8 @@ def has_non_ascii(text):
 def write_truncated_wordlist(words, out_path=MULTIBIT_WORDLIST):
     """Write each candidate as the raw bytes MultiBit would have hashed, one per
     line, for hashcat to test. Deduped. Skips any whose stripped bytes contain a
-    NUL, newline or carriage return, which a line-based wordlist can't carry (and
-    which openssl couldn't later read back from an env var). Returns
-    (written, skipped)."""
+    NUL, newline or carriage return, which a line-based wordlist can't carry.
+    Returns (written, skipped)."""
     seen = set()
     written = skipped = 0
     with open(out_path, "wb") as f:
@@ -474,6 +584,61 @@ def ws_trailings(max_len=2):
 _B58 = set("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")
 
 
+_B58_INDEX = {ch: i for i, ch in enumerate(
+    "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")}
+
+
+def _b58decode(s):
+    """Decode a Base58 string to bytes, or None if it holds a non-Base58
+    character. Leading '1's are leading zero bytes, as Bitcoin's Base58 does."""
+    n = 0
+    for ch in s:
+        if ch not in _B58_INDEX:
+            return None
+        n = n * 58 + _B58_INDEX[ch]
+    body = n.to_bytes((n.bit_length() + 7) // 8, "big") if n else b""
+    pad = len(s) - len(s.lstrip("1"))
+    return b"\x00" * pad + body
+
+
+def wif_checksum_ok(token):
+    """True if `token` is a valid Base58Check WIF private key: it decodes, carries
+    the 0x80 version byte, and its last four bytes are the double-SHA256 checksum
+    of the rest. This is the real test that a decrypt produced a key, where
+    looks_like_wif only checks the shape."""
+    raw = _b58decode(token)
+    if raw is None or len(raw) < 5 or raw[0] != 0x80:
+        return False
+    body, checksum = raw[:-4], raw[-4:]
+    return hashlib.sha256(hashlib.sha256(body).digest()).digest()[:4] == checksum
+
+
+def confirmed_wif(text):
+    """True if `text` holds at least one line whose first token is a checksum-valid
+    WIF key. Used at the reveal gate, so a wrong password's random output is never
+    shown as if it were the private key."""
+    if not text:
+        return False
+    for line in text.splitlines():
+        parts = line.split()
+        if parts and wif_checksum_ok(parts[0]):
+            return True
+    return False
+
+
+def decode_plain(text):
+    """The raw password bytes behind one of hashcat's cracked plains. hashcat
+    wraps any plain that holds awkward bytes - a trailing space, a control byte,
+    anything non-printable - as $HEX[...], so the literal string is not the
+    password. Unwrap that to the exact bytes; a plain token is just its UTF-8."""
+    if text.startswith("$HEX[") and text.endswith("]"):
+        try:
+            return bytes.fromhex(text[5:-1])
+        except ValueError:
+            pass
+    return text.encode("utf-8", "surrogateescape")
+
+
 def looks_like_wif(text):
     """True if the decrypted text holds at least one WIF private key (base58,
     starting 5/K/L, ~51-52 chars). Distinguishes a correct decrypt from the
@@ -492,20 +657,20 @@ def looks_like_wif(text):
 
 
 def log(line):
-    with open("runlog.txt", "a") as f:
+    with open("runlog.txt", "a", encoding="utf-8") as f:
         f.write(line + "\n")
 
 
 def load_prefs():
     try:
-        return json.loads(Path(PREFS_FILE).read_text())
+        return json.loads(Path(PREFS_FILE).read_text(encoding="utf-8"))
     except Exception:
         return {}
 
 
 def save_prefs(prefs):
     try:
-        Path(PREFS_FILE).write_text(json.dumps(prefs, indent=2) + "\n")
+        Path(PREFS_FILE).write_text(json.dumps(prefs, indent=2) + "\n", encoding="utf-8")
     except Exception:
         pass
 
@@ -602,7 +767,7 @@ def count_lines(path):
 def rule_count(path):
     if not Path(path).exists():
         return 1
-    n = sum(1 for line in Path(path).read_text().splitlines()
+    n = sum(1 for line in Path(path).read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.strip().startswith("#"))
     return max(n, 1)
 
@@ -628,14 +793,16 @@ def _append_rule(word):
 # the same mechanism that recovered the real wallet.
 
 AFFIX_RULE_FILE = "shape.rule"
-# the 32 printable ASCII punctuation marks, minus space (a space in a rule file
-# would be read as a separator, so we leave it out of what we bake)
-_SYMBOLS = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+# The symbols we can BAKE into a rule file: the 32 printable ASCII punctuation
+# marks, minus space. A space can't go in here - it separates tokens in a rule
+# file - so a baked "symbol" slot covers one fewer character than a hashcat ?s
+# mask, which does include space (see _SYMBOLS / SET_CHARS below, used for masks).
+_RULE_SYMBOLS = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 _CHARSETS = {
     "d": string.digits,
     "l": string.ascii_lowercase,
     "u": string.ascii_uppercase,
-    "s": _SYMBOLS,
+    "s": _RULE_SYMBOLS,
 }
 _CHARSETS["a"] = _CHARSETS["l"] + _CHARSETS["u"] + _CHARSETS["d"] + _CHARSETS["s"]
 
@@ -716,7 +883,7 @@ def write_affix_rules(prefix_segs, suffix_segs, chunk_words, out_path, cap):
             suf_rule = _append_rule(suf)
             rule = " ".join(part for part in (pre_rule, suf_rule) if part)
             lines.append(rule or ":")
-    Path(out_path).write_text("\n".join(lines) + "\n")
+    Path(out_path).write_text("\n".join(lines) + "\n", encoding="utf-8")
     return total
 
 
@@ -775,8 +942,8 @@ def mask_part(tokens, label=None):
 
 def write_append_rules(words_path, out_path=WORKSHOP_RULE_FILE):
     """Turn a list of chunks into a rule file that appends each one."""
-    rules = [_append_rule(w) for w in Path(words_path).read_text().splitlines() if w]
-    Path(out_path).write_text("\n".join(rules) + "\n")
+    rules = [_append_rule(w) for w in Path(words_path).read_text(encoding="utf-8").splitlines() if w]
+    Path(out_path).write_text("\n".join(rules) + "\n", encoding="utf-8")
     return len(rules)
 
 
@@ -819,7 +986,7 @@ def _sample_chunks(frags, n=3):
     src = FRAG_BASES_FILE if Path(FRAG_BASES_FILE).is_file() else frags
     chunks = []
     if src and Path(src).is_file():
-        chunks = [w for w in Path(src).read_text().splitlines() if w][:n]
+        chunks = [w for w in Path(src).read_text(encoding="utf-8").splitlines() if w][:n]
     if not chunks:
         return placeholders[:n]
     return [chunks[i % len(chunks)] for i in range(n)]
@@ -827,8 +994,8 @@ def _sample_chunks(frags, n=3):
 
 def write_prepend_rules(words_path, out_path=FRAG_RULE_FILE):
     """Turn a list of chunks into a rule file that prepends each one."""
-    rules = [_prepend_rule(w) for w in Path(words_path).read_text().splitlines() if w]
-    Path(out_path).write_text("\n".join(rules) + "\n")
+    rules = [_prepend_rule(w) for w in Path(words_path).read_text(encoding="utf-8").splitlines() if w]
+    Path(out_path).write_text("\n".join(rules) + "\n", encoding="utf-8")
     return len(rules)
 
 
@@ -873,15 +1040,19 @@ def _fast_wordmask(args):
     if not Path(wordlist).is_file() or count_lines(wordlist) > SMALL_BASE:
         return args
     try:
-        text = Path(wordlist).read_text()
+        text = Path(wordlist).read_text(encoding="utf-8")
     except UnicodeDecodeError:
         return args          # a raw-byte list (the MultiBit non-Latin one): let
         #                      hashcat read it natively instead of rewriting it
     charsets, kept = _split_custom_charsets(args[:i])
     prefix = "".join(c + "," for c in charsets)
     words = [w for w in text.splitlines() if w]
-    Path(MASK_FILE).write_text(
-        "\n".join(prefix + _mask_escape(w) + mask for w in words) + "\n")
+    lines = [prefix + _mask_escape(w) + mask for w in words]
+    if any(line.startswith("#") for line in lines):
+        return args          # a .hcmask line starting with '#' is read as a
+        #                      comment and dropped; run as -a 6 so the chunk (e.g.
+        #                      one starting with '#') is still tested
+    Path(MASK_FILE).write_text("\n".join(lines) + "\n", encoding="utf-8")
     return kept + ["-a", "3", MASK_FILE]
 
 
@@ -994,7 +1165,7 @@ def _args_seen(args):
         return False
     sig = _batch_signature(args)
     marker = " RUN "
-    for line in p.read_text().splitlines():
+    for line in p.read_text(encoding="utf-8").splitlines():
         i = line.find(marker)
         if i != -1 and line[i + len(marker):].strip() == sig:
             return True
@@ -1010,7 +1181,7 @@ def _batch_completed(args):
         return False
     sig = _batch_signature(args)
     current = None
-    for line in p.read_text().splitlines():
+    for line in p.read_text(encoding="utf-8").splitlines():
         i = line.find(" RUN ")
         if i != -1:
             current = line[i + 5:].strip()
@@ -1034,7 +1205,7 @@ def _batch_cracked(args):
         return False
     sig = _batch_signature(args)
     current = None
-    for line in p.read_text().splitlines():
+    for line in p.read_text(encoding="utf-8").splitlines():
         i = line.find(" RUN ")
         if i != -1:
             current = line[i + 5:].strip()
@@ -1090,7 +1261,7 @@ def _batch_crack_position(args):
         return None
     sig = _batch_signature(args)
     current = pos = tried = None
-    for line in p.read_text().splitlines():
+    for line in p.read_text(encoding="utf-8").splitlines():
         i = line.find(" RUN ")
         if i != -1:
             current = line[i + 5:].strip()
@@ -1208,7 +1379,7 @@ def completed_hashes(run_key):
     p = _done_path(run_key)
     if not p.exists():
         return set()
-    return {ln.strip() for ln in p.read_text().splitlines()
+    return {ln.strip() for ln in p.read_text(encoding="utf-8").splitlines()
             if ln.strip() and not ln.startswith("#")}
 
 
@@ -1224,7 +1395,7 @@ def mark_completed(run_key, hashes, header=None):
     fresh = [h for h in hashes if h not in existing]
     if not fresh:
         return
-    with open(p, "a") as f:
+    with open(p, "a", encoding="utf-8") as f:
         if is_new and header:
             f.write(f"# {header}\n")
         f.write("\n".join(fresh) + "\n")
@@ -1262,7 +1433,7 @@ def plan_incremental(args):
         return ("skip", None, run_key, [])
     if len(todo) == len(entries):
         return ("full", args, run_key, [h for _, h in entries])
-    Path(DELTA_FILE).write_text("\n".join(ln for ln, _ in todo) + "\n")
+    Path(DELTA_FILE).write_text("\n".join(ln for ln, _ in todo) + "\n", encoding="utf-8")
     new_args = list(args)
     new_args[delta] = DELTA_FILE
     return ("delta", new_args, run_key, [h for _, h in todo])
@@ -1468,6 +1639,19 @@ class Frontier:
         [(key, node, seconds)], longest-shot (biggest) last."""
         return [(k, n, s) for k, (n, _r, s) in
                 sorted(self._parked.items(), key=lambda kv: kv[1][2])]
+
+    def requeue(self, node):
+        """Put back a node that next() handed out but that didn't finish (the
+        person interrupted it), so it runs again - hashcat resumes it from its
+        restore file. Its neighbours are NOT spawned, because it never completed;
+        only ran() does that. Returns False for a node already finished or never
+        in the frontier."""
+        k = self._key(node)
+        if k in self._done or k not in self._node:
+            return False
+        heapq.heappush(self._open, (self._ring.get(k, 0), self._secs.get(k, 0),
+                                    next(self._order), node))
+        return True
 
     def unpark(self, key):
         """Promote a parked shape into the run queue regardless of the ceiling
@@ -1847,48 +2031,35 @@ def compile_shape(segments, wordfile, n_words):
 def decrypt_to_wif(key_path, pw, pw_bytes=None):
     """Decrypt the .key to its private-key text, on screen only. Return text or None.
 
-    openssl (if present) does the AES step. The password is passed through an
-    environment variable, not the command line, and nothing is written to disk.
+    The AES step is done in pure Python (aes_cbc.decrypt_salted), so there is no
+    external openssl dependency and the reveal runs anywhere Python 3 does. The
+    password bytes stay in memory; nothing is written to disk or passed to
+    another process.
 
     pw_bytes, when given, is the exact password byte sequence to use instead of
     pw's UTF-8 form - needed for a password MultiBit stored with its high bytes
-    stripped (see multibit_truncate). Those bytes can't survive a str env var on
-    POSIX (the value is re-encoded as UTF-8), so they go through a bytes env dict,
-    which execve takes verbatim. On Windows that path isn't available, so a
-    non-Latin password can only be revealed on macOS/Linux/Tails.
+    stripped (see multibit_truncate), and for the exact bytes a found password
+    carried through surrogateescape.
     """
-    if not shutil.which("openssl"):
-        return None
     try:
         raw = Path(key_path).read_bytes()
         blob = base64.b64decode(b"".join(raw.split()))
     except Exception:
         return None
-    try:
-        if pw_bytes is not None and os.name == "posix":
-            env = {k.encode(): v.encode() for k, v in os.environ.items()
-                   if k.isascii() and v.isascii()}
-            env[b"MB_PASS"] = pw_bytes
-            argv = [b"openssl", b"enc", b"-d", b"-aes-256-cbc", b"-md", b"md5",
-                    b"-pass", b"env:MB_PASS"]
-        else:
-            secret = pw if pw_bytes is None else pw_bytes.decode("latin-1")
-            env = dict(os.environ, MB_PASS=secret)
-            argv = ["openssl", "enc", "-d", "-aes-256-cbc", "-md", "md5",
-                    "-pass", "env:MB_PASS"]
-        out = subprocess.run(argv, input=blob, env=env,
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except Exception:
+    secret = pw_bytes if pw_bytes is not None else pw.encode("utf-8", "surrogateescape")
+    plaintext = aes_cbc.decrypt_salted(blob, secret)
+    if plaintext is None:
         return None
-    text = out.stdout.decode("utf-8", "replace")
+    text = plaintext.decode("utf-8", "replace")
     return text if text.strip() else None
 
 
 def decrypt_best(key_path, pw):
     """Reveal the key for a typed or found password, trying the encodings and
-    trailing bytes MultiBit might have stored, and keeping whichever actually
-    decrypts to a WIF. Returns (wif_text, pw_bytes_used), or the normal attempt's
-    raw output if none decrypts cleanly. The variations:
+    trailing bytes MultiBit might have stored, and keeping whichever decrypts to a
+    checksum-valid WIF. Returns (wif_text, pw_bytes_used), or (None, None) when no
+    variation produces a real key - so a wrong password never yields garbage that
+    a caller could mistake for the private key. The variations:
 
       - pw as UTF-8 (the ordinary case: tried first, nothing else runs if it works)
       - pw high-byte-stripped (multibit_truncate), only when pw has non-ASCII
@@ -1896,32 +2067,37 @@ def decrypt_best(key_path, pw):
         invisible paste artifact
 
     An ordinary password decrypts on the first try, so the extra attempts only run
-    when the plain one fails - they never change a clean result."""
+    when the plain one fails - they never change a clean result. Success is the
+    Base58Check test (confirmed_wif), not just the WIF shape."""
+    exact = pw.encode("utf-8", "surrogateescape")
     plain = decrypt_to_wif(key_path, pw)
-    if looks_like_wif(plain):
-        return plain, pw.encode("utf-8")
-    bases = [pw.encode("utf-8")]
+    if confirmed_wif(plain):
+        return plain, exact
+    bases = [exact]
     if has_non_ascii(pw):
         bases.append(multibit_truncate(pw))
     for base in bases:
         for tail in [b""] + ws_trailings():
             cand = base + tail
-            if cand == pw.encode("utf-8"):
+            if cand == exact:
                 continue                       # already tried as `plain`
             wif = decrypt_to_wif(key_path, pw, pw_bytes=cand)
-            if looks_like_wif(wif):
+            if confirmed_wif(wif):
                 return wif, cand
-    return plain, pw.encode("utf-8")
+    return None, None
 
 
 def build_cmd(hashcat, args):
     """The exact hashcat command one batch runs.
 
     --potfile-disable means hashcat never writes the cracked password to its pot
-    file (or anywhere on disk); recover_ui reads the password from hashcat's
-    output and keeps it in memory only. --status-json gives the live progress
-    line. backend_flags() may add a machine-specific speed-up (see above).
+    file; --logfile-disable stops it logging the run (which would name the files
+    searched). recover_ui reads the password from hashcat's output and keeps it in
+    memory only. hashcat still wraps an awkward plain as $HEX[...], which
+    decode_plain unwraps. --status-json gives the live progress line.
+    backend_flags() may add a machine-specific speed-up (see above).
     """
-    return [hashcat, "-m", MODE, "hash.txt", *args, "--potfile-disable",
+    return [hashcat, "-m", MODE, "hash.txt", *args,
+            "--potfile-disable", "--logfile-disable",
             *backend_flags(hashcat),
             "--status", "--status-json", "--status-timer", "1"]

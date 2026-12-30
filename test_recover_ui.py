@@ -470,18 +470,19 @@ class MultibitHitTests(unittest.TestCase):
     """_multibit_hit maps hashcat's reported (lossy) match bytes back to the
     readable remembered text, including any digits/symbols hashcat appended."""
 
-    def _lossy(self, text):
-        # what run_attack hands back: the matched bytes, decoded the lossy way
-        return recover_ui.multibit_truncate(text).decode("utf-8", "replace")
+    def _found(self, text):
+        # what run_attack now hands back: the exact matched bytes carried through
+        # a surrogateescape round-trip (decode_plain unwraps hashcat's $HEX[...])
+        return recover_ui.multibit_truncate(text).decode("utf-8", "surrogateescape")
 
     def test_plain_wordlist_hit_returns_the_candidate(self):
         cands = ["caf\u00e9", "th\u00e9"]
-        hit = recover_ui._multibit_hit(cands, self._lossy("caf\u00e9"), None)
+        hit = recover_ui._multibit_hit(cands, self._found("caf\u00e9"), None)
         self.assertEqual(hit, "caf\u00e9")
 
     def test_hybrid_hit_reattaches_the_digit_suffix(self):
         cands = ["\u30d1\u30b9", "caf\u00e9"]            # 'パス', 'café'
-        hit = recover_ui._multibit_hit(cands, self._lossy("caf\u00e92013"), 4)
+        hit = recover_ui._multibit_hit(cands, self._found("caf\u00e92013"), 4)
         self.assertEqual(hit, "caf\u00e92013")
 
     def test_unreconstructable_falls_back_to_hashcats_text(self):
@@ -543,8 +544,9 @@ class RamQuestionTests(unittest.TestCase):
 
     def test_a_ram_session_already_under_way_resumes_in_ram(self):
         shm = self.d / "shm"
-        (shm / "multibit-recover").mkdir(parents=True)
-        (shm / "multibit-recover" / "hash.txt").write_text("x")
+        ram = recover_ui.ram_workdir(shm)
+        ram.mkdir(parents=True)
+        (ram / "hash.txt").write_text("x")
         recover_ui.ram_workdir_base = lambda: shm
         recover_ui.yesno = lambda *a, **k: self.fail("should not ask")
         self.assertTrue(recover_ui._decide_ram())
@@ -600,5 +602,81 @@ class WipeFlowTests(unittest.TestCase):
         self.assertIn("won't shred it", "\n".join(self.said))
 
 
+
+class PrintableSampleTests(unittest.TestCase):
+    def test_control_sequences_from_a_wordlist_are_neutralised(self):
+        import tempfile, os
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        wl = Path(d) / "list.txt"
+        wl.write_text("safeword\n\x1b[31mevil\x07\n", encoding="utf-8")
+        pool = recover_ui._sample_pool(str(wl))
+        self.assertIn("safeword", pool)
+        self.assertFalse(any("\x1b" in w or "\x07" in w for w in pool))
+
+    def test_tab_is_kept_but_escape_is_not(self):
+        self.assertEqual(recover_ui._printable("a\tb"), "a\tb")
+        self.assertNotIn("\x1b", recover_ui._printable("a\x1bb"))
+
+
+class WordlistMemoryTests(unittest.TestCase):
+    def setUp(self):
+        self._cwd = os.getcwd()
+        self.d = Path(tempfile.mkdtemp())
+        os.chdir(self.d)
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+
+    def test_prefers_rockyou_in_the_working_folder(self):
+        Path("rockyou.txt").write_text("x")
+        self.assertEqual(recover_ui._current_wordlist(), "rockyou.txt")
+
+    def test_falls_back_to_a_remembered_custom_list(self):
+        custom = self.d / "mylist.txt"
+        custom.write_text("words")
+        recover_ui._remember_wordlist(str(custom))
+        self.assertEqual(recover_ui._current_wordlist(), str(custom))
+
+    def test_forgets_a_custom_list_that_is_gone(self):
+        recover_ui._remember_wordlist(str(self.d / "deleted.txt"))
+        self.assertIsNone(recover_ui._current_wordlist())
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class AcceptWordlistTests(unittest.TestCase):
+    def setUp(self):
+        self._cwd = os.getcwd()
+        self.d = Path(tempfile.mkdtemp())
+        os.chdir(self.d)
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        for n in ("say", "rule", "yesno", "read_pinned_checksum"):
+            self.addCleanup(setattr, recover_ui, n, getattr(recover_ui, n))
+        recover_ui.say = lambda *a, **k: None
+        recover_ui.rule = lambda *a, **k: None
+
+    def test_a_matching_rockyou_is_accepted(self):
+        Path("rockyou.txt").write_text("words\n")
+        recover_ui.read_pinned_checksum = lambda *a, **k: recover_ui.sha256_of("rockyou.txt")
+        recover_ui.yesno = lambda *a, **k: self.fail("should not ask on a match")
+        self.assertEqual(recover_ui._accept_wordlist("rockyou.txt"), "rockyou.txt")
+
+    def test_a_mismatching_rockyou_is_refused_when_declined(self):
+        Path("rockyou.txt").write_text("tampered\n")
+        recover_ui.read_pinned_checksum = lambda *a, **k: "0" * 64
+        recover_ui.yesno = lambda *a, **k: False
+        self.assertIsNone(recover_ui._accept_wordlist("rockyou.txt"))
+
+    def test_a_mismatching_rockyou_is_used_when_confirmed(self):
+        Path("rockyou.txt").write_text("different list\n")
+        recover_ui.read_pinned_checksum = lambda *a, **k: "0" * 64
+        recover_ui.yesno = lambda *a, **k: True
+        self.assertEqual(recover_ui._accept_wordlist("rockyou.txt"), "rockyou.txt")
+
+    def test_a_differently_named_list_is_used_without_a_check(self):
+        Path("mylist.txt").write_text("anything\n")
+        recover_ui.read_pinned_checksum = lambda *a, **k: self.fail("should not check a non-rockyou name")
+        recover_ui.yesno = lambda *a, **k: self.fail("should not ask")
+        self.assertEqual(recover_ui._accept_wordlist("mylist.txt"), "mylist.txt")

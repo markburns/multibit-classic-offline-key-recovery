@@ -16,9 +16,15 @@ read and to trust:
 For your safety this tool:
   - never sends your wallet, key, or password anywhere;
   - does NOT save the recovered password to disk (hashcat runs with
-    --potfile-disable; it's shown on screen only);
-  - works offline, bar the one optional, fingerprint-checked wordlist download;
-  - writes files only inside the folder you run it from;
+    --potfile-disable and --logfile-disable; it's shown on screen only). It does
+    remember which batch found it and roughly where, in the working folder, so
+    it can show it again - wipe that folder to remove even that;
+  - touches the network exactly twice, both without sending anything of yours:
+    the optional fingerprint-checked wordlist download, and a bare TCP connect
+    to 1.1.1.1:443 to check whether you're still online before showing a secret;
+  - writes its working files into a dedicated folder (tmp/ under where you launch
+    it, or RAM on Linux/Tails), created private to your user. hashcat keeps its
+    own cache and session files under its profile folder;
   - uses only the Python standard library.
 
 Recover a wallet YOU OWN. Keep the computer offline and work on a COPY of the

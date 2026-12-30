@@ -206,10 +206,21 @@ class RevealTests(FlowHarness):
     def test_reveal_reports_a_bad_decrypt_without_crashing(self):
         Path("w.key").write_text("x")
         self.patch("clean_path", lambda s: "w.key")
+        self.patch("camera_warning", lambda what: True)
         self.patch("decrypt_best", lambda p, pw: (None, None))
         self.drive(["w.key", "wrongpw"])
         recover_ui.reveal_standalone()
         self.assertIn("Couldn't decrypt", self.screen())
+
+    def test_reveal_asks_the_privacy_gate_before_the_password_is_typed(self):
+        Path("w.key").write_text("x")
+        order = []
+        self.patch("clean_path", lambda s: "w.key")
+        self.patch("camera_warning", lambda what: order.append("gate") or False)
+        self.patch("decrypt_best", lambda p, pw: order.append("decrypt") or (None, None))
+        self.drive(["w.key"])
+        recover_ui.reveal_standalone()
+        self.assertEqual(order, ["gate"])          # gate refused: never reached decrypt
 
     def test_reveal_stops_if_the_key_file_is_missing(self):
         self.patch("clean_path", lambda s: "nope.key")

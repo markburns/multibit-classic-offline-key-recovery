@@ -58,7 +58,7 @@ def text(name):
     """Load a block of on-screen prose from messages/<name>.txt. Keeping the
     long wording in plain files makes it easy to read and audit without reading
     Python; the files hold no code, only what you see on screen."""
-    return (HERE / "messages" / f"{name}.txt").read_text().rstrip("\n")
+    return (HERE / "messages" / f"{name}.txt").read_text(encoding="utf-8").rstrip("\n")
 
 
 def banner(title):
@@ -73,7 +73,7 @@ def ask(question):
     try:
         return input(question).strip()
     except (EOFError, KeyboardInterrupt):
-        say("\nStopped. Nothing was changed. Run me again any time.")
+        say("\nStopped. Your working files are kept; run me again to carry on.")
         sys.exit(0)
 
 
@@ -136,8 +136,7 @@ def _say_estimate(count):
 # ----------------------------------------------------------------------------
 
 def find_hashcat():
-    import shutil
-    exe = shutil.which("hashcat")
+    exe = resolve_tool("hashcat")
     if exe:
         return exe
 
@@ -160,10 +159,10 @@ def find_hashcat():
     say()
     say("If you already have it, tell me where it is. Otherwise press Enter to")
     say("stop, install it with the steps above, and run me again.")
-    path = ask("Path to the hashcat program (or Enter to stop): ")
+    path = clean_path(ask("Path to the hashcat program (or Enter to stop): "))
     if not path:
         sys.exit(0)
-    p = Path(path)
+    p = Path(resolve_input(path))
     if p.is_dir():
         for name in ("hashcat", "hashcat.exe", "hashcat.bin"):
             if (p / name).exists():
@@ -198,7 +197,7 @@ def do_hash_step():
             if not yesno("  Try a different file?"):
                 sys.exit(1)
             continue
-        Path("hash.txt").write_text(h + "\n")
+        Path("hash.txt").write_text(h + "\n", encoding="utf-8")
         say()
         say("  Done. I saved this one line to 'hash.txt':")
         say(f"    {h}")
@@ -212,19 +211,48 @@ def do_hash_step():
 # step 2: get the rockyou wordlist (download + verify, or use your own)
 # ----------------------------------------------------------------------------
 
+def _accept_wordlist(path):
+    """Let the person use a word list, but if it's named rockyou.txt check it
+    against the pinned fingerprint first - that name promises the known list, so
+    a file that doesn't match is worth flagging. A mismatch isn't refused (it may
+    just be a different list, and nothing secret is ever sent to it), but it's
+    shown and confirmed. A list under any other name is used as given."""
+    if Path(path).name == "rockyou.txt":
+        expected = read_pinned_checksum()
+        got = sha256_of(path)
+        if got != expected:
+            rule()
+            say(paint("  That rockyou.txt does NOT match the known fingerprint.", BOLD, YELLOW))
+            say(f"    expected: {expected}")
+            say(f"    got:      {got}")
+            say("  It may just be a different word list. Nothing of yours is ever sent")
+            say("  to it, so this isn't dangerous - but it isn't the list the docs pin.")
+            if not yesno("  Use it anyway?", default_yes=False):
+                return None
+        else:
+            say("  Fingerprint matches the known rockyou.txt.")
+    _remember_wordlist(path)
+    return path
+
+
 def do_rockyou_step():
     banner("Step 2 of 4:  get the password list (rockyou)")
     if Path("rockyou.txt").exists():
-        say("  Found rockyou.txt already in this folder. Using it.")
-        return "rockyou.txt"
+        say("  Found rockyou.txt already in this folder; checking its fingerprint.")
+        accepted = _accept_wordlist("rockyou.txt")
+        if accepted:
+            return accepted
 
     say(text("step2-rockyou"))
     say()
-    existing = clean_path(ask("Path to your rockyou.txt (or press Enter to download): "))
+    existing = resolve_input(clean_path(ask("Path to your rockyou.txt (or press Enter to download): ")))
     if existing:
         if Path(existing).exists():
-            return existing
-        say("  I couldn't find that file; I'll offer to download instead.")
+            accepted = _accept_wordlist(existing)
+            if accepted:
+                return accepted
+        else:
+            say("  I couldn't find that file; I'll offer to download instead.")
 
     say()
     say("  I'd download from:")
@@ -233,9 +261,9 @@ def do_rockyou_step():
     say("  and then confirm it matches this fingerprint (SHA-256):")
     say(f"    {expected}")
     if not yesno("  Download it now?"):
-        say("  No problem. Download rockyou.txt yourself, put it in this folder,")
-        say("  and run me again.")
-        sys.exit(0)
+        say("  No problem. Download rockyou.txt yourself and put it in this folder,")
+        say("  or point me at it next time. You can carry on without it for now.")
+        return None
 
     say("  Downloading (about 53 MB)...")
     tgz = "rockyou.txt.tar.gz"
@@ -322,22 +350,22 @@ def _rebuild_frags(bases, endings):
             Path(f).unlink(missing_ok=True)
         return []
     frags = expand_fragments(bases, endings)
-    Path("frags.txt").write_text("\n".join(frags) + "\n")
-    Path(FRAG_BASES_FILE).write_text("\n".join(bases) + "\n")
-    Path(FRAG_ENDINGS_FILE).write_text(json.dumps(endings))
+    Path("frags.txt").write_text("\n".join(frags) + "\n", encoding="utf-8")
+    Path(FRAG_BASES_FILE).write_text("\n".join(bases) + "\n", encoding="utf-8")
+    Path(FRAG_ENDINGS_FILE).write_text(json.dumps(endings), encoding="utf-8")
     return frags
 
 
 def _load_bases():
     p = Path(FRAG_BASES_FILE)
-    return [b for b in p.read_text().splitlines() if b.strip()] if p.is_file() else []
+    return [b for b in p.read_text(encoding="utf-8").splitlines() if b.strip()] if p.is_file() else []
 
 
 def _load_endings(wordlist):
     p = Path(FRAG_ENDINGS_FILE)
     if p.is_file():
         try:
-            return json.loads(p.read_text())
+            return json.loads(p.read_text(encoding="utf-8"))
         except (ValueError, OSError):
             pass
     return _suggested_endings(wordlist)[0]
@@ -468,13 +496,17 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         searched = 0
         base_pos = 0
         measured = 0.0
-        detail = open(DETAIL_LOG, "a")
+        detail = open(DETAIL_LOG, "a", encoding="utf-8")
         detail.write(f"\n===== {stamp}  hashcat {' '.join(args)} =====\n")
-        proc = subprocess.Popen(
-            run_cmd, stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, errors="replace", bufsize=1,
-        )
+        try:
+            proc = subprocess.Popen(
+                run_cmd, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, errors="replace", bufsize=1,
+            )
+        except OSError:
+            detail.close()               # don't leak the handle if hashcat won't start
+            raise
         try:
             for raw in proc.stdout:
                 for piece in raw.replace("\r", "\n").split("\n"):
@@ -482,7 +514,10 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                     if not piece:
                         continue
                     if piece.startswith("$multibit$") and ":" in piece:
-                        password = piece.split(":", 1)[1]   # memory only, never logged
+                        raw_plain = piece.split(":", 1)[1]   # memory only, never logged
+                        # hashcat wraps a plain with awkward bytes (a trailing
+                        # space, non-ASCII) as $HEX[...]; decode to the exact bytes
+                        password = decode_plain(raw_plain).decode("utf-8", "surrogateescape")
                         continue
                     if piece.startswith("{") and '"progress"' in piece:
                         try:
@@ -738,6 +773,9 @@ def reveal_standalone():
     if not key_path or not Path(key_path).exists():
         say(f"  I can't find a file there: {key_path}")
         return
+    if not camera_warning("your PASSWORD and PRIVATE KEY (they control the coins)"):
+        say("  Okay - not showing anything. Run this again when your screen is private.")
+        return
     pw = ask("  The password (from your paper): ").strip()
     if not pw:
         say("  No password given - nothing to do.")
@@ -745,10 +783,7 @@ def reveal_standalone():
     wif, _used = decrypt_best(key_path, pw)
     if not wif:
         say("  Couldn't decrypt. Check the password character for character, and")
-        say("  that this is the right .key file. (openssl must be installed too.)")
-        return
-    if not camera_warning("your PRIVATE KEY (it controls the coins)"):
-        say("  Okay - not showing it. Run this again when your screen is private.")
+        say("  that this is the right .key file.")
         return
     _show_key_and_guide(wif)
 
@@ -843,7 +878,7 @@ def reveal_here(pw):
         return
     wif, used = decrypt_best(key_path, pw)
     if not wif:
-        say("  Couldn't unlock the key (wrong .key file, or openssl missing).")
+        say("  Couldn't unlock the key (wrong password, or wrong .key file).")
         return
     if used != pw.encode("utf-8"):
         say(paint("  (your password had an invisible trailing character, or one "
@@ -912,7 +947,8 @@ def _offer_wipe(default_yes, reason):
     if in_ram_mode():
         say(paint("  (RAM mode: these files are in memory and clear on reboot anyway.)", DIM))
     say("  This overwrites and deletes the working files - your chunks, the hash,")
-    say("  the logs, all of it. Your .key file and your wordlist are not touched.")
+    say("  the logs, and any word list downloaded into this folder. Your .key file,")
+    say("  and a word list you keep elsewhere, are not touched.")
     if not yesno("  Wipe the working files now?", default_yes=default_yes):
         say(paint("  Left in place.", DIM))
         return False
@@ -953,11 +989,11 @@ def _run_plan(hashcat, plan, frags_for_bake, interruptible=False, quiet=False, o
                           quiet=quiet, on_progress=on_progress)
 
     bake = plan["bake"]
-    base_words = Path(frags_for_bake).read_text().splitlines()
+    base_words = Path(frags_for_bake).read_text(encoding="utf-8").splitlines()
     lines = [(a + w if bake["where"] == "prefix" else w + a)
              for w in base_words for a in bake["affixes"]]
     out = Path("shape-baked.txt")
-    out.write_text("\n".join(lines) + "\n")
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     if plan["mode"] == "6":
         args = plan["charset"] + ["-a", "6", str(out), plan["othermask"]]
     else:
@@ -1077,7 +1113,7 @@ def write_attack_kit():
         sh.append(f"# {comment}")
         sh.append(f"# $HC {COMMON_FLAGS} {_fmt_args(args, quote=True)}")
         sh.append("")
-    Path("my-attacks.sh").write_text("\n".join(sh) + "\n")
+    Path("my-attacks.sh").write_text("\n".join(sh) + "\n", encoding="utf-8")
 
     bat = [
         "@echo off",
@@ -1093,7 +1129,7 @@ def write_attack_kit():
         bat.append(f"rem {comment}")
         bat.append(f"rem hashcat {COMMON_FLAGS} {_fmt_args(args, quote=False)}")
         bat.append("")
-    Path("my-attacks.bat").write_text("\n".join(bat) + "\n")
+    Path("my-attacks.bat").write_text("\n".join(bat) + "\n", encoding="utf-8")
     return ["my-attacks.sh", "my-attacks.bat"]
 
 
@@ -1217,7 +1253,7 @@ def _affix_chunk_words(frags, bases=None):
     if bases:
         return expand_fragments(bases, [""])
     if frags and Path(frags).is_file():
-        return [ln for ln in Path(frags).read_text().splitlines() if ln]
+        return [ln for ln in Path(frags).read_text(encoding="utf-8").splitlines() if ln]
     return []
 
 
@@ -1446,7 +1482,7 @@ def _decide_ram():
         return False
     if (LAUNCH_DIR / WORK_DIR / "hash.txt").is_file():
         return False
-    if (base / "multibit-recover" / "hash.txt").is_file():
+    if (ram_workdir(base) / "hash.txt").is_file():
         return True
     return _ask_ram()
 
@@ -1469,18 +1505,22 @@ def _ask_nonlatin():
     return yes
 
 
-def _multibit_hit(candidates, lossy_pw, suffix_len):
-    """A non-Latin batch cracked. hashcat reports the matching BYTES, which lose
-    detail once decoded, so rather than trust that text we find which remembered
-    candidate (plus any trailing digits/symbols hashcat added) reproduces exactly
-    those bytes, and return its real, readable text. Falls back to hashcat's text
-    if nothing reproduces it."""
-    suffix = lossy_pw[-suffix_len:] if suffix_len else ""
+def _multibit_hit(candidates, found_pw, suffix_len):
+    """A non-Latin batch cracked. hashcat reports the matching BYTES (the buggy
+    low-byte form MultiBit stored), which aren't readable, so rather than show
+    those we find which remembered candidate - plus any trailing digits/symbols
+    hashcat added - reproduces them exactly, and return its real, readable text.
+    Falls back to a best-effort decode if nothing reproduces it.
+
+    found_pw is hashcat's plain as text carrying the exact bytes through a
+    surrogateescape round-trip; we compare in the byte domain, where the match
+    is exact."""
+    found = found_pw.encode("utf-8", "surrogateescape")
+    suffix = found[-suffix_len:] if suffix_len else b""
     for cand in candidates:
-        full = cand + suffix
-        if multibit_truncate(full).decode("utf-8", "replace") == lossy_pw:
-            return full
-    return lossy_pw
+        if multibit_truncate(cand) + suffix == found:
+            return cand + suffix.decode("latin-1")
+    return found.decode("utf-8", "replace")
 
 
 def multibit_nonlatin_fix(hashcat, wordlist):
@@ -1656,6 +1696,14 @@ def _vlen(s):
     return len(_ANSI.sub("", s))
 
 
+def _printable(text):
+    """Strip control characters from text taken from a word list before it is
+    printed. A third-party list could carry terminal escape sequences, which the
+    terminal would act on if shown raw; a replacement dot is shown instead."""
+    return "".join(ch if ch == "\t" or (ch.isprintable() and ch != "\x7f") else "\ufffd"
+                   for ch in text)
+
+
 def _sample_pool(path, cap=256):
     if not path or not Path(path).is_file():
         return []
@@ -1666,7 +1714,7 @@ def _sample_pool(path, cap=256):
                 break
             word = line.rstrip("\n")
             if word:
-                out.append(word)
+                out.append(_printable(word))
     return out
 
 
@@ -1944,19 +1992,26 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
                 return pw
             if action == "quit":
                 return None
-            frontier.ran(node)         # resume: step past the shape we interrupted
+            # resume: run the interrupted shape again (hashcat picks up from its
+            # restore file). Don't mark it done - it never finished, so its
+            # neighbours shouldn't be queued as if it had been fully searched.
+            frontier.requeue(node)
             continue
         ran += 1
         if pw:
             return pw
         rates.update(load_prefs().get("rates", {}))   # fold in what the run just measured
         frontier.ran(node)
+    # hit the per-run shape cap: say so rather than returning as if exhausted
+    _draw_coverage(frontier.snapshot(), frags, wordlist)
+    say(paint(f"  Searched {ran} shapes this run. Run me again to keep going "
+              "from here.", BOLD))
     return None
 
 
 def _runlog_text():
     p = Path("runlog.txt")
-    return p.read_text() if p.is_file() else ""
+    return p.read_text(encoding="utf-8") if p.is_file() else ""
 
 
 def _show_suggestions(wordlist):
@@ -2051,6 +2106,22 @@ def _saved_key_path():
     return kp if kp and Path(kp).exists() else None
 
 
+def _remember_wordlist(path):
+    prefs = load_prefs()
+    prefs["wordlist"] = str(path)
+    save_prefs(prefs)
+
+
+def _current_wordlist():
+    """The word list to use: rockyou.txt in the working folder if it's here,
+    otherwise a custom one chosen on an earlier run and still present. Without
+    this, a list the person kept outside the folder was forgotten next run."""
+    if Path("rockyou.txt").is_file():
+        return "rockyou.txt"
+    saved = load_prefs().get("wordlist")
+    return saved if saved and Path(saved).exists() else None
+
+
 def _setup_status(frags, wordlist):
     """One line describing what's on disk, so the hub shows where you left off."""
     bases = _load_bases()
@@ -2139,7 +2210,7 @@ def home(hashcat):
     on disk - no setup questions re-asked - and leads with the search."""
     while True:
         frags = "frags.txt" if Path("frags.txt").is_file() else None
-        wordlist = "rockyou.txt" if Path("rockyou.txt").is_file() else None
+        wordlist = _current_wordlist()
         winner = load_prefs().get("winner")
         rule()
         say(paint("  Where to from here?", BOLD, CYAN))
@@ -2319,7 +2390,8 @@ def first_run_setup(hashcat):
          "Sunshine, sunshine1, sunshine!, sunsh1ne"),
     ]
 
-    runnable = [b for b in batches if frags or not b[1]]
+    # a batch whose args reference a missing word list (None) can't run; skip it
+    runnable = [b for b in batches if (frags or not b[1]) and None not in b[0]]
     for i, (batch_args, _needs, title, count, example) in enumerate(runnable, 1):
         pw = run_attack(hashcat, batch_args, f"Batch {i}: {title}", count, example=example)
         if pw:

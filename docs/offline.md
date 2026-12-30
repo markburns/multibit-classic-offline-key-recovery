@@ -7,9 +7,12 @@ to do this is on a computer that never touches the internet. The password search
 needs no network at all. Here's the air-gapped version:
 
 1. **On your normal computer,** install hashcat, download this folder, and let
-   the helper fetch `rockyou.txt` once (run it up to Step 2, then quit), or grab
-   [rockyou.txt](https://github.com/brannondorsey/naive-hashcat/releases/download/data/rockyou.txt)
-   by hand and drop it in the folder.
+   the helper fetch `rockyou.txt` once (run it up to Step 2, then quit). Letting
+   the helper do it is best, because it checks the download against the
+   fingerprint in [`CHECKSUMS.txt`](../CHECKSUMS.txt). If you grab `rockyou.txt`
+   by hand from another mirror instead, verify it yourself before you trust it:
+   `shasum -a 256 rockyou.txt` (Mac) or `sha256sum rockyou.txt` (Linux) must
+   print `6dfa76aa0e02303994fd1062d0ac983f0b69ece5474d85a5bba36362e19c1076`.
 2. **Copy the whole folder** (helper, `rockyou.txt`, and your copied `.key`) to a
    USB stick. Also copy the hashcat installer for the offline machine.
 3. **On an offline computer,** one with Wi-Fi off and the cable unplugged,

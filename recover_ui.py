@@ -159,10 +159,10 @@ def find_hashcat():
     say()
     say("If you already have it, tell me where it is. Otherwise press Enter to")
     say("stop, install it with the steps above, and run me again.")
-    path = ask("Path to the hashcat program (or Enter to stop): ")
+    path = clean_path(ask("Path to the hashcat program (or Enter to stop): "))
     if not path:
         sys.exit(0)
-    p = Path(path)
+    p = Path(resolve_input(path))
     if p.is_dir():
         for name in ("hashcat", "hashcat.exe", "hashcat.bin"):
             if (p / name).exists():
@@ -233,9 +233,9 @@ def do_rockyou_step():
     say("  and then confirm it matches this fingerprint (SHA-256):")
     say(f"    {expected}")
     if not yesno("  Download it now?"):
-        say("  No problem. Download rockyou.txt yourself, put it in this folder,")
-        say("  and run me again.")
-        sys.exit(0)
+        say("  No problem. Download rockyou.txt yourself and put it in this folder,")
+        say("  or point me at it next time. You can carry on without it for now.")
+        return None
 
     say("  Downloading (about 53 MB)...")
     tgz = "rockyou.txt.tar.gz"
@@ -470,11 +470,15 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         measured = 0.0
         detail = open(DETAIL_LOG, "a", encoding="utf-8")
         detail.write(f"\n===== {stamp}  hashcat {' '.join(args)} =====\n")
-        proc = subprocess.Popen(
-            run_cmd, stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, errors="replace", bufsize=1,
-        )
+        try:
+            proc = subprocess.Popen(
+                run_cmd, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, errors="replace", bufsize=1,
+            )
+        except OSError:
+            detail.close()               # don't leak the handle if hashcat won't start
+            raise
         try:
             for raw in proc.stdout:
                 for piece in raw.replace("\r", "\n").split("\n"):
@@ -2351,7 +2355,8 @@ def first_run_setup(hashcat):
          "Sunshine, sunshine1, sunshine!, sunsh1ne"),
     ]
 
-    runnable = [b for b in batches if frags or not b[1]]
+    # a batch whose args reference a missing word list (None) can't run; skip it
+    runnable = [b for b in batches if (frags or not b[1]) and None not in b[0]]
     for i, (batch_args, _needs, title, count, example) in enumerate(runnable, 1):
         pw = run_attack(hashcat, batch_args, f"Batch {i}: {title}", count, example=example)
         if pw:

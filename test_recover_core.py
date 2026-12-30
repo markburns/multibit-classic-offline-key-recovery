@@ -1156,6 +1156,33 @@ class NetworkProbeTests(unittest.TestCase):
         recover.socket.create_connection = slow
         self.assertFalse(recover.network_reachable())
 
+    def test_a_later_host_still_counts_as_online(self):
+        # The point of probing several IPs: one blocked route must not read as
+        # offline, which would let a secret show on a machine that is online.
+        import contextlib
+        tried = []
+
+        @contextlib.contextmanager
+        def flaky(addr, *a, **k):
+            tried.append(addr[0])
+            if addr[0] == "1.1.1.1":
+                raise OSError("that one route is blocked")
+            yield object()
+        recover.socket.create_connection = flaky
+        self.assertTrue(recover.network_reachable())
+        self.assertEqual(tried[0], "1.1.1.1")              # tried the blocked one first
+        self.assertGreater(len(tried), 1)                  # ...then fell through to another
+
+    def test_offline_only_when_every_host_fails(self):
+        seen = []
+
+        def boom(addr, *a, **k):
+            seen.append(addr[0])
+            raise OSError("no route")
+        recover.socket.create_connection = boom
+        self.assertFalse(recover.network_reachable())
+        self.assertEqual(seen, list(recover.PROBE_HOSTS))  # exhausted all of them
+
 
 class WorkdirTests(unittest.TestCase):
     def setUp(self):

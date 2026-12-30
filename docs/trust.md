@@ -8,9 +8,12 @@ You don't have to take "it's safe" on faith. The claims are simple and checkable
   analytics, no "phone home".
 - **It touches the network exactly twice, and neither sends anything of yours.**
   One is the wordlist download you choose to allow, checked against a known
-  fingerprint (see below). The other is a bare TCP connection to `1.1.1.1:443`
-  to check whether you're still online before it shows a secret: no data, not
-  even a DNS lookup, just whether a socket opens. You can read both in
+  fingerprint (see below). The other is a bare TCP connection to a few fixed
+  public IPs (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`) on port 443 to check whether
+  you're still online before it shows a secret: no data, not even a DNS lookup,
+  just whether a socket opens. It tries more than one so a single blocked route
+  can't look like being offline, which is the direction that would matter. You
+  can read both in
   `recover_core.py` (`download_file` and `network_reachable`); grep the code and
   you'll find no other network use. You don't have to take that on trust either:
   [`test_trust_boundary.py`](../test_trust_boundary.py) walks the source and

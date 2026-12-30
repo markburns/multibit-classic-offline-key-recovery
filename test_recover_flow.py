@@ -698,8 +698,8 @@ class RootWarningTests(FlowHarness):
 class HashcatIdentityTests(FlowHarness):
     def setUp(self):
         super().setUp()
+        Path("hashcat-bin").write_bytes(b"real hashcat")
         self.hc = Path("hashcat-bin").resolve()
-        self.hc.write_bytes(b"real hashcat")
 
     def test_first_sight_shows_the_fingerprint_and_remembers_it(self):
         self.drive([])

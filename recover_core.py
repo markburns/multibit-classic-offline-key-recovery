@@ -1036,6 +1036,23 @@ def write_append_rules(words_path, out_path=WORKSHOP_RULE_FILE):
     return len(rules)
 
 
+def _off_the_option_parser(charset, mask):
+    """(charset flags, mask) with the mask fit to be a command-line word.
+
+    hashcat reads any word that starts with a dash as options. A mask built
+    from the chunk '-office' and two digits would be taken as '-o ffice?d?d':
+    save what you find to a file of that name. hashcat then runs its default
+    mask instead, writes a match to that file and prints nothing, so the search
+    reports no match while the password sits on disk. A leading dash is
+    therefore spelled as a custom charset holding only the dash, which guesses
+    exactly the same strings. The slot is the first one the flags leave free;
+    they are filled in order, which _split_custom_charsets relies on too."""
+    if not mask.startswith("-"):
+        return charset, mask
+    slot = str(len(charset) // 2 + 1)
+    return charset + ["-" + slot, "-"], "?" + slot + mask[1:]
+
+
 def compile_attempt(left, right):
     """Turn a two-part composition into (hashcat_args, keyspace, label)."""
     parts = [p for p in (left, right) if p[0] != "none"]
@@ -1043,17 +1060,22 @@ def compile_attempt(left, right):
         raise ValueError("nothing to try")
     if len(parts) == 1:
         kind, value, size, label = parts[0]
-        mode = "3" if kind == "mask" else "0"
-        return (["-a", mode, value], size, label)
+        if kind != "mask":
+            return (["-a", "0", value], size, label)
+        charset, mask = _off_the_option_parser([], value)
+        return (charset + ["-a", "3", mask], size, label)
     (ak, av, asz, al), (bk, bv, bsz, bl) = parts
     label = f"{al} + {bl}"
     size = asz * bsz
     if ak == "list" and bk == "mask":
-        return (["-a", "6", av, bv], size, label)
+        charset, mask = _off_the_option_parser([], bv)
+        return (charset + ["-a", "6", av, mask], size, label)
     if ak == "mask" and bk == "list":
-        return (["-a", "7", av, bv], size, label)
+        charset, mask = _off_the_option_parser([], av)
+        return (charset + ["-a", "7", mask, bv], size, label)
     if ak == "mask" and bk == "mask":
-        return (["-a", "3", av + bv], size, label)
+        charset, mask = _off_the_option_parser([], av + bv)
+        return (charset + ["-a", "3", mask], size, label)
     if min(asz, bsz) > WORKSHOP_RULE_CAP:
         # both sides are big word lists: the combinator glues every word of one
         # to every word of the other. The caller shows the (large) size first.
@@ -2076,7 +2098,8 @@ def compile_shape(segments, wordfile, n_words):
 
         if not word_at:
             mask, size = _mask_of(indexed, lengths)
-            plans.append({"args": charset + ["-a", "3", mask],
+            flags, mask = _off_the_option_parser(charset, mask)
+            plans.append({"args": flags + ["-a", "3", mask],
                           "count": size, "desc": desc})
             continue
 
@@ -2095,10 +2118,12 @@ def compile_shape(segments, wordfile, n_words):
             plans.append({"args": ["-a", "0", wordfile],
                           "count": n_words, "desc": desc})
         elif not before:
-            plans.append({"args": charset + ["-a", "6", wordfile, amask],
+            flags, amask = _off_the_option_parser(charset, amask)
+            plans.append({"args": flags + ["-a", "6", wordfile, amask],
                           "count": n_words * asize, "desc": desc})
         elif not after:
-            plans.append({"args": charset + ["-a", "7", bmask, wordfile],
+            flags, bmask = _off_the_option_parser(charset, bmask)
+            plans.append({"args": flags + ["-a", "7", bmask, wordfile],
                           "count": n_words * bsize, "desc": desc})
         else:
             small, small_mask = ("suffix", after) if asize <= bsize else ("prefix", before)
@@ -2112,11 +2137,13 @@ def compile_shape(segments, wordfile, n_words):
                     "characters / a narrower kind) and I can run it. Or search one "
                     "side at a time.")
             affixes = _enumerate_side(small_mask, lengths)
+            flags, othermask = _off_the_option_parser(
+                charset, bmask if small == "suffix" else amask)
             plans.append({
                 "bake": {"where": small, "affixes": affixes},
-                "othermask": (bmask if small == "suffix" else amask),
+                "othermask": othermask,
                 "mode": ("7" if small == "suffix" else "6"),
-                "charset": charset,
+                "charset": flags,
                 "count": n_words * asize * bsize, "desc": desc})
     return plans, None
 

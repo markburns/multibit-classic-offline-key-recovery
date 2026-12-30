@@ -546,6 +546,78 @@ class CumulativeTriedTests(unittest.TestCase):
         self.assertEqual(recover.cumulative_tried(log), 0)
 
 
+class DashLeadingMaskTests(unittest.TestCase):
+    """hashcat reads any command-line word that starts with a dash as options.
+    A mask built from the chunk '-office' and two digits would be taken as
+    '-o ffice?d?d': save what you find to a file of that name."""
+
+    def _plans(self, segments, n_words=300):
+        plans, reason = recover.compile_shape(segments, WF, n_words)
+        self.assertIsNone(reason, reason)
+        return plans
+
+    def _words_after_the_attack_mode(self, args):
+        return args[args.index("-a") + 2:]
+
+    def test_a_leading_dash_is_spelled_as_a_one_character_charset(self):
+        (plan,) = self._plans([("lit", "-office"), ("set", "d", 2, 2)])
+        self.assertEqual(plan["args"], ["-1", "-", "-a", "3", "?1office?d?d"])
+        self.assertEqual(plan["count"], 100)
+
+    def test_the_dash_takes_the_next_charset_when_letters_hold_the_first(self):
+        (plan,) = self._plans([("lit", "--out"), ("set", "L", 1, 1)])
+        self.assertEqual(plan["args"], ["-1", "?l?u", "-2", "-", "-a", "3", "?2-out?1"])
+
+    def test_a_word_then_a_dash_then_digits(self):
+        (plan,) = self._plans([("word",), ("lit", "-"), ("set", "d", 2, 2)])
+        self.assertEqual(plan["args"], ["-1", "-", "-a", "6", WF, "?1?d?d"])
+        self.assertEqual(plan["count"], 300 * 100)
+
+    def test_dashed_text_then_a_word(self):
+        (plan,) = self._plans([("lit", "-x"), ("word",)])
+        self.assertEqual(plan["args"], ["-1", "-", "-a", "7", "?1x", WF])
+
+    def test_a_dash_anywhere_but_the_front_is_left_alone(self):
+        (plan,) = self._plans([("lit", "of-fice"), ("set", "d", 1, 1)])
+        self.assertEqual(plan["args"], ["-a", "3", "of-fice?d"])
+
+    def test_a_word_with_parts_on_both_sides_keeps_its_mask_off_the_option_parser(self):
+        (plan,) = self._plans([("lit", "-"), ("set", "d", 3, 3), ("word",),
+                               ("lit", "x")], n_words=5)
+        self.assertIn("bake", plan)
+        self.assertFalse(plan["othermask"].startswith("-"), plan["othermask"])
+        self.assertEqual(plan["charset"], ["-1", "-"])
+
+    def test_no_shape_hands_hashcat_a_dash_leading_word_to_misread(self):
+        shapes = ([("lit", "-o"), ("set", "d", 1, 2)],
+                  [("lit", "-z"), ("set", "L", 1, 1)],
+                  [("word",), ("lit", "-end")],
+                  [("lit", "--json"), ("word",)],
+                  [("lit", "-")])
+        for segments in shapes:
+            for plan in self._plans(segments):
+                words = self._words_after_the_attack_mode(plan["args"])
+                self.assertEqual([w for w in words if w.startswith("-")], [], plan["args"])
+                self.assertEqual(recover.unsafe_hashcat_args(plan["args"]), [], plan["args"])
+
+    def test_a_typed_mask_part_gets_the_same_treatment(self):
+        args, size, _ = recover.compile_attempt(recover.mask_part("-ab?d"), recover.NO_PART)
+        self.assertEqual(args, ["-1", "-", "-a", "3", "?1ab?d"])
+        self.assertEqual(size, 10)
+
+    def test_the_word_to_mask_rewrite_carries_the_dash_charset_into_the_file(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        Path("frags.txt").write_text("alpha\nbravo\n")
+        args = recover._fast_wordmask(["-1", "-", "-a", "6", "frags.txt", "?1?d"])
+        self.assertEqual(args, ["-a", "3", recover.MASK_FILE])
+        self.assertEqual(Path(recover.MASK_FILE).read_text().splitlines(),
+                         ["-,alpha?1?d", "-,bravo?1?d"])
+
+
 class CompileAttemptTests(unittest.TestCase):
     def _list(self, words):
         import tempfile

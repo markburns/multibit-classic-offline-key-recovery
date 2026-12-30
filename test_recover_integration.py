@@ -90,6 +90,26 @@ class HashcatIntegrationTests(unittest.TestCase):
         rc, _prog, pw = run_cmd(core.build_cmd(HASHCAT, ["-a", "0", "words.txt"]))
         self.assertEqual(pw, "sesame")
 
+    def test_a_shape_that_starts_with_a_dash_cracks_and_saves_nothing(self):
+        # regression: the mask '-ob?d' went to hashcat as a command-line word and
+        # was read as '-o b?d'. hashcat then ran its default mask, wrote a match
+        # to a file called 'b?d' and printed nothing, so the tool saw no match.
+        forge_wallet("-ob7")
+        before = set(os.listdir("."))
+        (plan,), _reason = core.compile_shape([("lit", "-ob"), ("set", "d", 1, 1)], "unused", 1)
+        rc, _prog, pw = run_cmd(core.build_cmd(HASHCAT, plan["args"]) + ["--restore-disable"])
+        self.assertEqual(pw, "-ob7")
+        self.assertEqual(set(os.listdir(".")) - before, set())
+
+    def test_a_word_then_a_dash_then_digits_cracks(self):
+        forge_wallet("bravo-42")
+        Path("words.txt").write_text("alpha\nbravo\n")
+        (plan,), _reason = core.compile_shape(
+            [("word",), ("lit", "-"), ("set", "d", 2, 2)], "words.txt", 2)
+        for args in (plan["args"], core._fast_wordmask(plan["args"])):
+            rc, _prog, pw = run_cmd(core.build_cmd(HASHCAT, args) + ["--restore-disable"])
+            self.assertEqual(pw, "bravo-42", args)
+
     def test_letters_mask_batch_runs_without_code_254(self):
         # regression: -1 ?u -a 6 word ?1?1 used to hit hashcat 254 ("custom
         # charset with mask files is misleading"); _fast_wordmask now inlines

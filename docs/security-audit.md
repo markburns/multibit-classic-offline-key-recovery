@@ -29,16 +29,53 @@ functions wide, both verified, and an automated test fails the build if that
 ever grows. The audit found no key-leak defect. It did find three low-severity,
 defense-in-depth improvements, all now applied.
 
+This review was written by the maintainer. Two outside reviews followed on the
+same day; neither found a path that sends a key, password or wallet file
+anywhere, and both raised hardening points, listed under
+[Outside reviews](#outside-reviews) with what was done about each.
+
 ## Findings
 
 | # | Finding | Severity | Location | Status |
 |---|---------|----------|----------|--------|
-| 1 | `download_file` followed redirects without checking the scheme, so a future URL edit or an upstream redirect could reach `http://`/`file://`/`ftp://`. Content was already SHA-256-pinned, so this could not substitute wallet-affecting data; the risk was a plaintext downgrade or local-file read. | Low (defense-in-depth) | `recover_core.download_file` | **Fixed** — HTTPS now required for the URL and for the post-redirect final URL, before any byte is written. |
+| 1 | `download_file` followed redirects without checking the scheme, so a future URL edit or an upstream redirect could reach `http://`/`file://`/`ftp://`. Content was already SHA-256-pinned, so this could not substitute wallet-affecting data; the risk was a plaintext downgrade or local-file read. | Low (defense-in-depth) | `recover_core.download_file` | **Fixed**, then tightened after outside review (finding 4) — the download goes through an opener that can only speak HTTPS and checks each redirect target before requesting it. |
 | 2 | A recovered password unwrapped from hashcat's `$HEX[...]` form could contain raw control bytes; printing it emitted terminal escape sequences the terminal would act on. | Low (defense-in-depth) | `recover_ui._print_password`, `_print_wif` | **Fixed** — secrets render through `_safe_secret`: printable text is shown as-is, any control byte is shown as a visible `\xNN` with a note. |
 | 3 | A `hashcat` path **typed by the user** was accepted even if it resolved inside the working folder, bypassing the PATH-hijack guard that already protects the automatic lookup. | Low (defense-in-depth) | `recover_ui.find_hashcat` | **Fixed** — a typed path inside the working folder is now refused, same as `resolve_tool`. |
 
 Each fix ships with a unit test (`test_recover_core.DownloadCapTests`,
 `test_recover_ui.SafeSecretTests`, `test_recover_ui.FindHashcatGuardTests`).
+
+## Outside reviews
+
+Two AI-assisted reviews were run against `main` at commit `f747a2f` on
+2026-12-30. The first read the source. The second could not open the repository
+and worked from these docs and the demo recordings, so its points are about
+claims it could not confirm. Neither is a paid, independent human audit, and
+none has been done.
+
+A third automated review (GitHub Copilot) rated the `--run` pass-through as
+medium severity. That is finding 8 below.
+
+| #  | Raised                                                                                                                                             | Status                                                                                                                                                                                                                                                             |
+|----|----------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| 4  | `download_file` checked the scheme only after `urlopen` returned, so a redirect to `http://` was already requested by then.                         | **Fixed.** `_https_only_opener` holds the HTTPS handler alone (no `http`, `ftp` or `file`), and `_HttpsOnlyRedirects` rejects a non-HTTPS target before it is requested.                                                                                             |
+| 5  | `urllib` routes through `*_proxy` environment variables by default.                                                                                | **Fixed.** The opener has no proxy handler. Behind a mandatory proxy the download now fails; supply `rockyou.txt` yourself.                                                                                                                                         |
+| 6  | `--reveal` read the password with `input()`, which echoes it.                                                                                      | **Fixed.** `ask_secret` reads it through `getpass`.                                                                                                                                                                                                                |
+| 7  | The WIF and password go to standard output, so `tee`, a redirect or a logging wrapper would save them.                                             | **Fixed for pipes and redirects.** `camera_warning`, which every reveal passes through, refuses when standard output is not a terminal. A recorder (`script`), scrollback or a remote session cannot be detected; see the threat model.                              |
+| 8  | `--run` passes arguments straight to hashcat, and `--outfile` would write the password to disk.                                                    | **Fixed.** `unsafe_hashcat_args` refuses `-o`/`--outfile`, `--loopback`, `--debug-mode`, `--debug-file`, `--potfile-path`, and `-z`/`--brain-*` (which send candidate hashes to a server), including getopt prefixes such as `--outf` and clusters such as `-Oo`. |
+| 9  | The hashcat binary is not verified: no signature, checksum or provenance check.                                                                    | **Partly addressed.** The tool shows the binary's path and SHA-256 on first use and stops if either changes later. It ships no list of known-good hashes, since package-manager builds differ per platform and version. Verifying the install stays with you; [How to trust this](trust.md#hashcat-is-the-part-you-have-to-check-yourself) says how. |
+| 10 | hashcat runs with the launching user's privileges.                                                                                                 | **Mitigated.** Running as root now warns and defaults to stopping. The exposure for an ordinary user is unchanged and is covered in the threat model.                                                                                                              |
+| 11 | The offline check is a probe, and the person can continue online.                                                                                  | **By design, documented more plainly.** The typed override stays, because the probe can be wrong in both directions. The docs now say that disconnecting is the boundary.                                                                                           |
+| 12 | `test_trust_boundary.py` only looked for a few named calls and could be sidestepped with `importlib`, `getattr`, or a shell-out to `curl`.          | **Widened.** It now enforces an import allowlist per module, module-level imports only, no `eval`/`exec`/`compile`/`__import__`/`getattr`, `subprocess` only in the three functions that launch hashcat, no `shell=`, and no network tool in the launchers. It remains a regression check; a hostile commit could edit it. |
+| 13 | The demo recordings and `how-it-works.md` show hashcat commands without `--logfile-disable`.                                                       | **Docs fixed; recordings predate the flag.** `build_cmd` has passed `--logfile-disable` since commit `7696cc8`, and a test now pins both flags. The walkthrough text, the by-hand commands and the generated attack kit now include it. The `.cast` files are real recordings from before that commit and were left as recorded. |
+| 14 | This audit is the maintainer's own.                                                                                                                | **True.** Stated in the verdict above.                                                                                                                                                                                                                             |
+| 15 | The custom AES needs its padding handling checked.                                                                                                 | **No change needed.** `_pkcs7_unpad` validates the length byte and every padding byte, and a result is shown only after its Base58Check checksum passes.                                                                                                            |
+
+New tests: `test_recover_core.HttpsOnlyOpenerTests`, `UnsafeHashcatArgsTests`,
+`BuildCmdSafetyFlagTests`; `test_recover_flow.AskSecretTests`,
+`CustomRunGuardTests`, `RootWarningTests`, `HashcatIdentityTests`, and the
+terminal case in `CameraGateTests`; `test_trust_boundary.NoDynamicCodeTests` and
+`ProcessConfinementTests`.
 
 ## What the review confirmed is already correct
 
@@ -47,10 +84,10 @@ pinned by a test.
 
 - **The network surface is exactly two functions.** `network_reachable()` opens a
   bare TCP socket to a few fixed public IPs (no DNS, no payload) to decide online
-  vs. offline; `download_file()` fetches only the rockyou wordlist.
-  `test_trust_boundary.py` parses all four modules with the `ast` module and
-  fails if a network call (`create_connection`, `urlopen`, …) appears in any
-  other function, or if a network module is imported outside the core.
+  vs. offline; `download_file()` fetches only the rockyou wordlist, through
+  `_https_only_opener`. `test_trust_boundary.py` parses all four modules with
+  the `ast` module and fails if a network call appears in any other function, or
+  if a network module is imported outside the core.
 - **Downloaded bytes are pinned.** The rockyou `.tar.gz` is SHA-256-checked
   *before* it is unpacked and the extracted `.txt` is checked again after, both
   against values in `CHECKSUMS.txt`. A mismatch deletes the file and refuses it.
@@ -92,11 +129,11 @@ machine.
 | Surface | What it can see / do | What the tool does about it |
 |---------|----------------------|------------------------------|
 | **Other software on the machine** (malware, keylogger, clipboard manager) | Read the screen, the clipboard (the WIF you paste), or the tool's memory. This is the largest residual risk. | Cannot prevent it. Steers you to a clean, offline, ideally amnesic Tails machine; keeps secrets out of files so there is less to steal at rest. |
-| **hashcat** | Runs on your hardware with your privileges; sees the hash and every guess. | Install it yourself from the official source. The tool resolves the real binary and refuses one planted beside the wallet, runs it with no shell, and disables its pot/log files. |
+| **hashcat** | Runs on your hardware with your privileges; sees the hash and every guess. A tampered copy could read your files or open its own connections. | Install it yourself from the official source and verify it. The tool resolves the real binary and refuses one planted beside the wallet, shows its path and SHA-256 and stops if they change, runs it with no shell, disables its pot/log files, and warns against running as root. With the network physically disconnected, hashcat has nowhere to send anything. |
 | **The wordlist's host** (SecLists on GitHub) | Could serve different bytes. | Irrelevant to trust: the download is SHA-256-pinned both before and after unpacking, and now HTTPS-only. A changed upstream fails the check rather than running. (The URL tracks SecLists `master`, not a pinned commit — that is an *availability* trade-off, not a content one, since the pin is the trust anchor.) |
-| **Terminal scrollback / `tmux` buffer / screen recorder** | Keep a copy of a secret after it is "wiped" from view. | Clears the visible screen; cannot clear scrollback it does not own. Use a terminal set to little or no scrollback, and no recorder. |
+| **Terminal scrollback / `tmux` buffer / screen recorder** | Keep a copy of a secret after it is "wiped" from view. | Clears the visible screen; cannot clear scrollback it does not own. Refuses to show a secret when output is piped or redirected. Use a terminal set to little or no scrollback, and no recorder. |
 | **Swap / hibernation** | On a machine without full-disk/swap encryption, memory holding a secret can reach disk. | Offers a RAM-backed working folder on Linux/Tails. Full-disk encryption or amnesic Tails is the real answer. |
-| **Shell history** | If you drive hashcat yourself (`--run`), your arguments — including any chunks — land in history. | Documented; the guided flow keeps chunks in the working folder instead. |
+| **Shell history** | If you drive hashcat yourself (`--run`), your arguments — including any chunks — land in history, and in `runlog.txt` and `hashcat-details.log`. | Documented; the guided flow keeps chunks in the working folder instead. `--run` refuses the options that write the password to a file or use the network. |
 | **The wipe itself** | On an SSD or USB stick, overwriting cannot guarantee the old bytes are gone (wear-levelling). | Best-effort overwrite-then-unlink; the honest fix is full-disk encryption or amnesic Tails, which the docs recommend. |
 
 ## How to re-verify this yourself
@@ -111,8 +148,8 @@ python3 -m unittest test_trust_boundary -v
 python3 -m unittest -v
 
 # 3. No dangerous constructs crept in:
-grep -rn -E "eval\(|exec\(|pickle|os\.system|shell=True" --include=*.py .
-grep -rn -E "urlopen|create_connection|socket\." --include=*.py recover_core.py
+grep -rn -E "eval\(|exec\(|pickle|os\.system|shell=True|__import__|importlib|getattr\(" --include=*.py .
+grep -rn -E "urlopen|create_connection|socket\.|OpenerDirector|http\.client|curl|wget" recover*.py aes_cbc.py run.sh run.bat
 
 # 4. The wordlist pin matches a copy you already trust:
 shasum -a 256 rockyou.txt      # Mac

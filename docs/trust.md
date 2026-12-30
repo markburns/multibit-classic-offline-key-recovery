@@ -19,8 +19,12 @@ and the full threat model - see the [Security audit](security-audit.md).
   `recover_core.py` (`download_file` and `network_reachable`); grep the code and
   you'll find no other network use. You don't have to take that on trust either:
   [`test_trust_boundary.py`](../test_trust_boundary.py) walks the source and
-  fails the suite if a network module or call ever appears outside those two
-  functions.
+  fails the suite if a network module or call appears outside those two
+  functions, if an import is added that isn't on its allowlist, if code is
+  loaded or built at run time (`eval`, `exec`, `__import__`, `getattr`), or if
+  any program other than hashcat is launched. That test catches an accidental
+  change. A commit written to deceive could edit the test too, so it backs up
+  reading the code and does not replace it.
 - **It shows every command before running it, and asks you first.**
 - **It only writes into its own working folder.** That's `tmp/` under the folder
   you launch it from, or, if you choose it on Linux/Tails, a folder in RAM. The
@@ -50,6 +54,47 @@ Two honest caveats:
 Wipe the working folder when you're done (the tool offers to), or on Linux/Tails
 answer the start question to keep everything in RAM, or use amnesic Tails so
 nothing is written at all. See [Wiping it all](everyday-use.md#wiping-it-all).
+
+## hashcat is the part you have to check yourself
+
+hashcat is a separate program. It runs with your user's access, so a tampered
+copy could read your files or open its own network connections, and nothing in
+this tool's Python could stop it. The tool does three things about that:
+
+- It resolves the real binary and refuses one sitting in the working folder.
+- The first time it runs hashcat it shows the full path and the file's SHA-256,
+  and remembers both. If either differs on a later run it stops and asks whether
+  you changed hashcat yourself. An upgrade triggers this too. The fingerprint
+  covers the executable only, and it is stored in the working folder, so it
+  detects a swap during a recovery; it cannot tell you the first copy was
+  genuine.
+- It warns and defaults to stopping if you run it as root (on Windows, don't use
+  an Administrator prompt; the tool can't detect that one).
+
+Checking that first copy is yours to do. Install hashcat from your system's
+package manager (`brew`, `apt`, `dnf`, `pacman`), which verifies what it
+downloads, or from <https://hashcat.net/hashcat/>, which publishes a PGP
+signature next to each release and the signing key to check it with:
+
+```
+gpg --verify hashcat-X.Y.Z.7z.asc hashcat-X.Y.Z.7z
+```
+
+For a wallet that matters, do the search on a machine with the cable out and
+Wi-Fi off. A hashcat that cannot reach a network cannot send anything.
+
+## Run the commit you read
+
+`main` can change after you or anyone else reviewed it. Note the commit you
+checked and run exactly that:
+
+```
+git rev-parse HEAD          # the commit you have
+git status --short          # prints nothing if no file was altered
+```
+
+The [Security audit](security-audit.md) lists the commit each outside review
+looked at.
 
 **Read the core.** The code is split so the part you must trust is separate.
 [`recover_core.py`](../recover_core.py) holds everything that reads your wallet,
@@ -106,9 +151,16 @@ against everything on the machine itself. Worth knowing:
 - **Other software on the computer.** Malware, a keylogger, or a clipboard
   manager can read what's on screen or what you paste (the WIF key). This is why
   the safe path is a clean, offline machine - ideally amnesic Tails.
+- **The offline check is a check.** It tries three public addresses and reports
+  what it finds; it does not block anything, a VPN or captive portal can fool
+  it, and you can type a phrase to continue online. Pulling the cable and
+  switching Wi-Fi off is what keeps a secret on the machine.
 - **Screen history.** Terminal scrollback, a `tmux` buffer, or a screen recorder
   can keep a copy of a secret after it's "wiped" from view. Clearing the screen
-  clears the visible part, not always the scrollback.
+  clears the visible part, not always the scrollback. The tool refuses to show a
+  password or key when its output is piped or redirected (`| tee`, `> file`),
+  and `--reveal` reads the password without echoing it. It cannot see a
+  recorder such as `script` or a remote session, so don't use one.
 - **Swap and hibernation.** On a machine without full-disk or swap encryption,
   memory holding a secret can reach disk via swap. RAM mode and Tails avoid this.
 - **Shell history.** If you drive hashcat yourself with `--run`, the arguments

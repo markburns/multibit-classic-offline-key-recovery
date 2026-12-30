@@ -169,7 +169,7 @@ How to read each batch:
 ▸ Batch 1: a chunk you remember, then up to 4 digits (a year or PIN).
     e.g. monkey2013, monkey07, monkey1984
   ≈ 360.0K guesses  ·  est. under a second
-    $ hashcat -m 22500 hash.txt -a 6 frags.txt ?d?d?d?d --potfile-disable --status --status-json --status-timer 1
+    $ hashcat -m 22500 hash.txt -a 6 frags.txt ?d?d?d?d --potfile-disable --logfile-disable --status --status-json --status-timer 1
   Run it? [Y/n] y
   working 100.0%   |   360.0K / 360.0K guesses   |   speed shows a few seconds in   |   ~0s left
   no match - next
@@ -178,7 +178,7 @@ How to read each batch:
 ▸ Batch 2: a chunk you remember, then one or two symbols.
     e.g. monkey!, monkey!@, monkey#
   ≈ 39.2K guesses  ·  est. under a second
-    $ hashcat -m 22500 hash.txt -a 6 frags.txt ?s?s --potfile-disable --status --status-json --status-timer 1
+    $ hashcat -m 22500 hash.txt -a 6 frags.txt ?s?s --potfile-disable --logfile-disable --status --status-json --status-timer 1
   Run it? [Y/n] y
   working 100.0%   |   39.2K / 39.2K guesses   |   speed shows a few seconds in   |   ~0s left
   no match - next
@@ -187,7 +187,7 @@ How to read each batch:
 ▸ Batch 3: a chunk you remember, then a word from the list.
     e.g. monkeysunshine, monkeydragon, monkeylondon
   ≈ 515.3M guesses  ·  est. 5 seconds
-    $ hashcat -m 22500 hash.txt -a 0 rockyou.txt -r frags-prepend.rule --potfile-disable --status --status-json --status-timer 1
+    $ hashcat -m 22500 hash.txt -a 0 rockyou.txt -r frags-prepend.rule --potfile-disable --logfile-disable --status --status-json --status-timer 1
   Run it? [Y/n] y
   working  70.8%   |   364.8M / 515.3M guesses   |   54.1M passwords/sec   |   ~3s left
   🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌

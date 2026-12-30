@@ -73,7 +73,7 @@ def ask(question):
     try:
         return input(question).strip()
     except (EOFError, KeyboardInterrupt):
-        say("\nStopped. Nothing was changed. Run me again any time.")
+        say("\nStopped. Your working files are kept; run me again to carry on.")
         sys.exit(0)
 
 
@@ -2002,6 +2002,10 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
             return pw
         rates.update(load_prefs().get("rates", {}))   # fold in what the run just measured
         frontier.ran(node)
+    # hit the per-run shape cap: say so rather than returning as if exhausted
+    _draw_coverage(frontier.snapshot(), frags, wordlist)
+    say(paint(f"  Searched {ran} shapes this run. Run me again to keep going "
+              "from here.", BOLD))
     return None
 
 

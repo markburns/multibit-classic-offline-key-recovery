@@ -58,10 +58,20 @@ functions to read first:
 - `download_file()` and `network_reachable()` are the tool's only two network
   calls, described above.
 - `decrypt_to_wif()` / `decrypt_best()` are the optional on-screen private-key
-  reveal. The password is passed to `openssl` through an environment variable,
-  nothing is written, and a result is shown only once it is confirmed to be a
-  valid WIF key by its Base58Check checksum - a wrong password reports a failure
-  rather than printing garbage.
+  reveal. The AES decryption is done in pure Python
+  ([`aes_cbc.py`](../aes_cbc.py)) - there's no `openssl` or any other external
+  program involved, the password bytes stay in memory, and nothing is written. A
+  result is shown only once it's confirmed to be a valid WIF key by its
+  Base58Check checksum, so a wrong password reports a failure rather than
+  printing garbage.
+
+[`aes_cbc.py`](../aes_cbc.py) is the one piece of cryptography the tool
+implements itself (AES-CBC decryption and OpenSSL's `EVP_BytesToKey` key
+derivation), so the reveal needs no external binary and runs the same on a bare
+Windows box or a minimal Tails. It's small, decryption-only, and
+[`test_aes_cbc.py`](../test_aes_cbc.py) pins it to the published standard
+(FIPS-197 and NIST CBC vectors) and, where `openssl` happens to be installed,
+cross-checks a full decrypt against it.
 
 [`recover_ui.py`](../recover_ui.py) is the prompts, menus and flow; it calls the
 core to do anything sensitive (and writes `hash.txt` from what `extract_hash`

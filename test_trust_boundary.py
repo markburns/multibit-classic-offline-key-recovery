@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-MODULES = ["recover.py", "recover_core.py", "recover_ui.py"]
+MODULES = ["recover.py", "recover_core.py", "recover_ui.py", "aes_cbc.py"]
 
 # The only two functions allowed to touch the network, both in recover_core.
 NETWORK_FUNCTIONS = {"network_reachable", "download_file"}
@@ -70,7 +70,7 @@ class NetworkConfinementTests(unittest.TestCase):
         for name in MODULES:
             stdlib_like |= _imported_roots(_tree(name))
         # the tool's own modules are the only non-stdlib imports allowed
-        own = {"recover", "recover_core", "recover_ui"}
+        own = {"recover", "recover_core", "recover_ui", "aes_cbc"}
         third_party = {"requests", "urllib3", "numpy", "cryptography", "pycryptodome"}
         self.assertFalse(stdlib_like & third_party,
                          "a third-party dependency crept in; the tool is stdlib-only")

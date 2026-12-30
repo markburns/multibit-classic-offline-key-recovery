@@ -42,6 +42,8 @@ import tarfile
 import urllib.request
 from pathlib import Path
 
+import aes_cbc
+
 HERE = Path(__file__).resolve().parent
 MODE = "22500"  # hashcat's number for "MultiBit Classic .key"
 RULES = HERE / "rules" / "mutations.rule"
@@ -357,7 +359,7 @@ def _inside_workdir(path):
 
 
 def resolve_tool(name):
-    """The absolute path of a helper program (openssl, hashcat), or None if it
+    """The absolute path of a helper program (hashcat), or None if it
     isn't found. Resolving it ourselves, and refusing one that resolves into the
     working folder, keeps a planted executable next to the wallet from being run
     in place of the real one - the cwd-on-PATH hijack that mainly bites on
@@ -541,9 +543,8 @@ def has_non_ascii(text):
 def write_truncated_wordlist(words, out_path=MULTIBIT_WORDLIST):
     """Write each candidate as the raw bytes MultiBit would have hashed, one per
     line, for hashcat to test. Deduped. Skips any whose stripped bytes contain a
-    NUL, newline or carriage return, which a line-based wordlist can't carry (and
-    which openssl couldn't later read back from an env var). Returns
-    (written, skipped)."""
+    NUL, newline or carriage return, which a line-based wordlist can't carry.
+    Returns (written, skipped)."""
     seen = set()
     written = skipped = 0
     with open(out_path, "wb") as f:
@@ -2030,41 +2031,26 @@ def compile_shape(segments, wordfile, n_words):
 def decrypt_to_wif(key_path, pw, pw_bytes=None):
     """Decrypt the .key to its private-key text, on screen only. Return text or None.
 
-    openssl (if present) does the AES step. The password is passed through an
-    environment variable, not the command line, and nothing is written to disk.
+    The AES step is done in pure Python (aes_cbc.decrypt_salted), so there is no
+    external openssl dependency and the reveal runs anywhere Python 3 does. The
+    password bytes stay in memory; nothing is written to disk or passed to
+    another process.
 
     pw_bytes, when given, is the exact password byte sequence to use instead of
     pw's UTF-8 form - needed for a password MultiBit stored with its high bytes
-    stripped (see multibit_truncate). Those bytes can't survive a str env var on
-    POSIX (the value is re-encoded as UTF-8), so they go through a bytes env dict,
-    which execve takes verbatim. On Windows that path isn't available, so a
-    non-Latin password can only be revealed on macOS/Linux/Tails.
+    stripped (see multibit_truncate), and for the exact bytes a found password
+    carried through surrogateescape.
     """
-    openssl = resolve_tool("openssl")
-    if openssl is None:
-        return None
     try:
         raw = Path(key_path).read_bytes()
         blob = base64.b64decode(b"".join(raw.split()))
     except Exception:
         return None
-    try:
-        if pw_bytes is not None and os.name == "posix":
-            env = {k.encode(): v.encode() for k, v in os.environ.items()
-                   if k.isascii() and v.isascii()}
-            env[b"MB_PASS"] = pw_bytes
-            argv = [openssl.encode(), b"enc", b"-d", b"-aes-256-cbc", b"-md", b"md5",
-                    b"-pass", b"env:MB_PASS"]
-        else:
-            secret = pw if pw_bytes is None else pw_bytes.decode("latin-1")
-            env = dict(os.environ, MB_PASS=secret)
-            argv = [openssl, "enc", "-d", "-aes-256-cbc", "-md", "md5",
-                    "-pass", "env:MB_PASS"]
-        out = subprocess.run(argv, input=blob, env=env,
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except Exception:
+    secret = pw_bytes if pw_bytes is not None else pw.encode("utf-8", "surrogateescape")
+    plaintext = aes_cbc.decrypt_salted(blob, secret)
+    if plaintext is None:
         return None
-    text = out.stdout.decode("utf-8", "replace")
+    text = plaintext.decode("utf-8", "replace")
     return text if text.strip() else None
 
 

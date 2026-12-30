@@ -783,7 +783,7 @@ def reveal_standalone():
     wif, _used = decrypt_best(key_path, pw)
     if not wif:
         say("  Couldn't decrypt. Check the password character for character, and")
-        say("  that this is the right .key file. (openssl must be installed too.)")
+        say("  that this is the right .key file.")
         return
     _show_key_and_guide(wif)
 
@@ -878,7 +878,7 @@ def reveal_here(pw):
         return
     wif, used = decrypt_best(key_path, pw)
     if not wif:
-        say("  Couldn't unlock the key (wrong .key file, or openssl missing).")
+        say("  Couldn't unlock the key (wrong password, or wrong .key file).")
         return
     if used != pw.encode("utf-8"):
         say(paint("  (your password had an invisible trailing character, or one "

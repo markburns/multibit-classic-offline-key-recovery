@@ -915,7 +915,8 @@ def _offer_wipe(default_yes, reason):
     if in_ram_mode():
         say(paint("  (RAM mode: these files are in memory and clear on reboot anyway.)", DIM))
     say("  This overwrites and deletes the working files - your chunks, the hash,")
-    say("  the logs, all of it. Your .key file and your wordlist are not touched.")
+    say("  the logs, and any word list downloaded into this folder. Your .key file,")
+    say("  and a word list you keep elsewhere, are not touched.")
     if not yesno("  Wipe the working files now?", default_yes=default_yes):
         say(paint("  Left in place.", DIM))
         return False

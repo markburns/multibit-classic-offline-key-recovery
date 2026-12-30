@@ -14,9 +14,12 @@ it writes stay in the folder you run from. The things worth checking first:
     extract_hash()   turns your .key into the one hash.txt line. Reads, never
                      writes the .key.
     build_cmd()      the exact hashcat command a batch runs. Note
-                     --potfile-disable: hashcat never writes the cracked
-                     password to disk.
-    download_file()  the ONLY network call in the whole tool.
+                     --potfile-disable and --logfile-disable: hashcat never
+                     writes the cracked password, nor logs the run.
+    download_file()  one of the tool's two network calls - the wordlist fetch.
+    network_reachable() the other: a bare TCP connect to a fixed IP to tell
+                     whether you're online. It sends nothing, does no DNS lookup,
+                     and nothing of yours leaves the machine.
     decrypt_to_wif() the optional private-key reveal: password via an env var,
                      writes nothing.
 """

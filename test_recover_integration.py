@@ -46,6 +46,13 @@ def forge_wallet(password):
     Path("hash.txt").write_text(core.extract_hash("wallet.key") + "\n")
 
 
+def sessionless(args):
+    """The command for a batch that is not testing resume. Without a session of
+    its own hashcat keeps hashcat.restore in its profile folder, outside the
+    test's temp dir, and rotates a dated copy there on every run."""
+    return core.build_cmd(HASHCAT, args) + ["--restore-disable"]
+
+
 def run_cmd(cmd, interrupt_when=None):
     """Run a hashcat command, folding its --status-json into a list of progress
     [done, total] pairs. interrupt_when(done) -> True sends one SIGINT. Returns
@@ -87,7 +94,7 @@ class HashcatIntegrationTests(unittest.TestCase):
         # the format, the extractor and build_cmd all line up on a real crack
         forge_wallet("sesame")
         Path("words.txt").write_text("nope\nsesame\nalso-no\n")
-        rc, _prog, pw = run_cmd(core.build_cmd(HASHCAT, ["-a", "0", "words.txt"]))
+        rc, _prog, pw = run_cmd(sessionless(["-a", "0", "words.txt"]))
         self.assertEqual(pw, "sesame")
 
     def test_a_shape_that_starts_with_a_dash_cracks_and_saves_nothing(self):
@@ -97,7 +104,7 @@ class HashcatIntegrationTests(unittest.TestCase):
         forge_wallet("-ob7")
         before = set(os.listdir("."))
         (plan,), _reason = core.compile_shape([("lit", "-ob"), ("set", "d", 1, 1)], "unused", 1)
-        rc, _prog, pw = run_cmd(core.build_cmd(HASHCAT, plan["args"]) + ["--restore-disable"])
+        rc, _prog, pw = run_cmd(sessionless(plan["args"]))
         self.assertEqual(pw, "-ob7")
         self.assertEqual(set(os.listdir(".")) - before, set())
 
@@ -107,7 +114,7 @@ class HashcatIntegrationTests(unittest.TestCase):
         (plan,), _reason = core.compile_shape(
             [("word",), ("lit", "-"), ("set", "d", 2, 2)], "words.txt", 2)
         for args in (plan["args"], core._fast_wordmask(plan["args"])):
-            rc, _prog, pw = run_cmd(core.build_cmd(HASHCAT, args) + ["--restore-disable"])
+            rc, _prog, pw = run_cmd(sessionless(args))
             self.assertEqual(pw, "bravo-42", args)
 
     def test_letters_mask_batch_runs_without_code_254(self):
@@ -117,7 +124,7 @@ class HashcatIntegrationTests(unittest.TestCase):
         forge_wallet("catZZ")
         Path("words.txt").write_text("cat\ndog\n")
         args = core._fast_wordmask(["-1", "?u", "-a", "6", "words.txt", "?1?1"])
-        rc, _prog, pw = run_cmd(core.build_cmd(HASHCAT, args))
+        rc, _prog, pw = run_cmd(sessionless(args))
         self.assertNotEqual(rc, 254)
         self.assertEqual(pw, "catZZ")
 
@@ -157,7 +164,7 @@ class HashcatIntegrationTests(unittest.TestCase):
         self.addCleanup(lambda: setattr(ui, "_common_words_path", orig))
         seg = [("chunks",), ("set", "s", 2, 2), ("common",)]
         built = ui._compile_built(seg, "frags.txt", "rockyou.txt" if Path("rockyou.txt").exists() else "common.txt")
-        _rc, _prog, pw = run_cmd(core.build_cmd(HASHCAT, built["args"]))
+        _rc, _prog, pw = run_cmd(sessionless(built["args"]))
         self.assertEqual(pw, "myprefix!@andmore")
 
     def _silence_ui(self):
@@ -215,7 +222,7 @@ class HashcatIntegrationTests(unittest.TestCase):
         forge_wallet("never-found-here")
         Path("many.hcmask").write_text("?a?a?a?a?a\n" * 4)
         total = 4 * 95 ** 5
-        cmd = core.build_cmd(HASHCAT, ["-a", "3", "many.hcmask"])
+        cmd = sessionless(["-a", "3", "many.hcmask"])
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, bufsize=1)
         pcts, seen = [], 0

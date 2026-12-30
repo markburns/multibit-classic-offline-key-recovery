@@ -17,9 +17,9 @@ it writes stay in the folder you run from. The things worth checking first:
                      --potfile-disable and --logfile-disable: hashcat never
                      writes the cracked password, nor logs the run.
     download_file()  one of the tool's two network calls - the wordlist fetch.
-    network_reachable() the other: a bare TCP connect to a fixed IP to tell
-                     whether you're online. It sends nothing, does no DNS lookup,
-                     and nothing of yours leaves the machine.
+    network_reachable() the other: a bare TCP connect to each of a few fixed IPs
+                     to tell whether you're online. It sends nothing, does no DNS
+                     lookup, and nothing of yours leaves the machine.
     decrypt_to_wif() the optional private-key reveal: pure-Python AES
                      (aes_cbc.py), no external program, writes nothing.
 """
@@ -225,17 +225,27 @@ def wipe_workdir(workdir):
     return removed
 
 
-def network_reachable(host="1.1.1.1", port=443, timeout=2.0):
-    """Best-effort check for a live network: a bare TCP handshake to a fixed IP.
-    No HTTP, no DNS lookup, nothing identifying is sent - just whether a
-    connection opens. True only on a successful connect; any failure or timeout
-    is treated as offline. It is a heuristic (a captive portal or VPN can fool
-    it), never a guarantee."""
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
-        return False
+PROBE_HOSTS = ("1.1.1.1", "8.8.8.8", "9.9.9.9")   # Cloudflare, Google, Quad9
+
+
+def network_reachable(hosts=PROBE_HOSTS, port=443, timeout=1.5):
+    """Best-effort check for a live network: a bare TCP handshake to each of a
+    few fixed IPs, online if any one opens. No HTTP, no DNS lookup, nothing
+    identifying is sent - just whether a socket opens. Trying several addresses
+    (not one) means a single blocked route can't masquerade as being offline,
+    which is the dangerous direction here: it would let a secret show on a
+    machine that is really online. True on the first successful connect; only
+    every host failing or timing out is treated as offline. Still a heuristic (a
+    captive portal or VPN can fool it), never a guarantee."""
+    if isinstance(hosts, str):
+        hosts = (hosts,)
+    for host in hosts:
+        try:
+            with socket.create_connection((host, port), timeout=timeout):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def resolve_input(path):
@@ -290,7 +300,7 @@ __all__ = [
     "ram_workdir_base", "ram_workdir", "in_ram_mode", "current_workdir", "secure_delete", "SHRED_BLOCK",
     "UnsafeWorkdir",
     "unsafe_wipe_target", "wipe_workdir",
-    "network_reachable",
+    "network_reachable", "PROBE_HOSTS",
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
     "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",
     "FRAG_ENDINGS_FILE", "MASK_FILE",

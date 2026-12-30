@@ -31,6 +31,7 @@ import re
 import shlex
 import shutil
 import socket
+import stat
 import string
 import subprocess
 import sys
@@ -95,24 +96,37 @@ def current_workdir():
     return _WORKDIR_PATH
 
 
+SHRED_BLOCK = 1 << 20
+
+
+def _overwrite_with_random(path, size):
+    with open(path, "r+b", buffering=0) as f:
+        left = size
+        while left > 0:
+            n = min(left, SHRED_BLOCK)
+            f.write(os.urandom(n))
+            left -= n
+        os.fsync(f.fileno())
+
+
 def secure_delete(path):
     """Overwrite a file with random bytes, then remove it. Best effort: the
     overwrite is skipped on any error, and on an SSD or USB stick it is not a
-    guarantee (wear-levelling can leave the old bytes in a spare block). Returns
-    True if the file is gone afterwards."""
+    guarantee (wear-levelling can leave the old bytes in a spare block). A
+    symlink is only unlinked: overwriting through it would destroy a file that
+    lives outside the working folder. Returns True if the file is gone
+    afterwards."""
     path = Path(path)
     try:
-        size = path.stat().st_size
-        with open(path, "r+b", buffering=0) as f:
-            f.write(os.urandom(size))
-            f.flush()
-            os.fsync(f.fileno())
+        info = path.lstat()
+        if stat.S_ISREG(info.st_mode):
+            _overwrite_with_random(path, info.st_size)
     except OSError:
         pass
     try:
         path.unlink()
     except OSError:
-        return not path.exists()
+        return not (path.exists() or path.is_symlink())
     return True
 
 
@@ -152,8 +166,9 @@ def wipe_workdir(workdir):
             if secure_delete(Path(root) / name):
                 removed += 1
         for name in dirs:
+            sub = Path(root) / name
             try:
-                (Path(root) / name).rmdir()
+                sub.unlink() if sub.is_symlink() else sub.rmdir()
             except OSError:
                 pass
     try:
@@ -225,7 +240,7 @@ THANKS_CONTACT = ""
 
 __all__ = [
     "HERE", "MODE", "RULES", "WORK_DIR", "LAUNCH_DIR", "enter_workdir", "resolve_input",
-    "ram_workdir_base", "in_ram_mode", "current_workdir", "secure_delete",
+    "ram_workdir_base", "in_ram_mode", "current_workdir", "secure_delete", "SHRED_BLOCK",
     "unsafe_wipe_target", "wipe_workdir",
     "network_reachable",
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",

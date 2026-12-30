@@ -1250,6 +1250,27 @@ class SecureDeleteTests(unittest.TestCase):
         self.assertTrue(recover.secure_delete(p))
         self.assertFalse(p.exists())
 
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_a_symlink_is_removed_and_its_target_left_untouched(self):
+        target = Path("real-wordlist.txt")
+        target.write_text("the person's own list")
+        link = Path("linked.txt")
+        link.symlink_to(target)
+        self.assertTrue(recover.secure_delete(link))
+        self.assertFalse(link.is_symlink())
+        self.assertEqual(target.read_text(), "the person's own list")
+
+    def test_a_large_file_is_overwritten_in_bounded_pieces(self):
+        p = Path("big.bin")
+        p.write_bytes(b"x" * (3 * recover.SHRED_BLOCK + 17))
+        asked = []
+        real = os.urandom
+        self.addCleanup(setattr, recover.os, "urandom", real)
+        recover.os.urandom = lambda n: asked.append(n) or real(n)
+        self.assertTrue(recover.secure_delete(p))
+        self.assertEqual(sum(asked), 3 * recover.SHRED_BLOCK + 17)
+        self.assertLessEqual(max(asked), recover.SHRED_BLOCK)
+
 
 class WipeWorkdirTests(unittest.TestCase):
     def setUp(self):
@@ -1287,6 +1308,30 @@ class WipeWorkdirTests(unittest.TestCase):
         keep.write_text("not a working file")
         self.assertEqual(recover.wipe_workdir(Path(self.outer)), -1)
         self.assertTrue(keep.exists())
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_a_file_symlinked_into_the_workdir_survives_the_wipe(self):
+        outside = Path(self.outer) / "my-wordlist.txt"
+        outside.write_text("keep me")
+        wd = Path("tmp")
+        wd.mkdir()
+        (wd / "rockyou.txt").symlink_to(outside)
+        (wd / "hash.txt").write_text("x")
+        recover.wipe_workdir(wd)
+        self.assertFalse(wd.exists())
+        self.assertEqual(outside.read_text(), "keep me")
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_a_folder_symlinked_into_the_workdir_keeps_its_contents(self):
+        outside = Path(self.outer) / "lists"
+        outside.mkdir()
+        (outside / "big.txt").write_text("keep me")
+        wd = Path("tmp")
+        wd.mkdir()
+        (wd / "lists").symlink_to(outside, target_is_directory=True)
+        recover.wipe_workdir(wd)
+        self.assertFalse(wd.exists())
+        self.assertEqual((outside / "big.txt").read_text(), "keep me")
 
 
 class UnsafeWipeTargetTests(unittest.TestCase):

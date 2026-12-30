@@ -18,4 +18,6 @@ recordings. It is never loaded, imported, or executed by the recovery tool
 itself, which is pure standard-library Python with no web component.
 
 If you update it, replace both files from an official asciinema-player release
-and update the hashes above.
+and update the hashes above. Bump the `?v=` on both URLs in `../index.html` to
+the new release too: the file names don't change, so without it a browser keeps
+running its cached copy of the old player.

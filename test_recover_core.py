@@ -1479,6 +1479,46 @@ class UnsafeHashcatArgsTests(unittest.TestCase):
             recover.unsafe_hashcat_args(["-a", "0", "w.txt", "-o", "f.txt", "--brain-client"]),
             ["-o", "--brain-client"])
 
+    def test_any_argument_less_short_flag_can_not_hide_the_outfile_or_the_brain(self):
+        for args in (["-a", "3", "?d?d", "-io", "found.txt"],
+                     ["-a", "3", "?d?d", "-Bo", "found.txt"],
+                     ["-a", "3", "?d?d", "-Ho", "found.txt"],
+                     ["-a", "3", "?d?d", "-SiOo", "found.txt"],
+                     ["-a", "3", "?d?d", "-iz"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_changing_how_the_cracked_line_prints_is_refused(self):
+        for args in (["-a", "3", "?d?d", "-p", ","],
+                     ["-a", "3", "?d?d", "-p,"],
+                     ["-a", "3", "?d?d", "-ip", ","],
+                     ["-a", "3", "?d?d", "--separator", ","],
+                     ["-a", "3", "?d?d", "--sep=,"],
+                     ["-a", "3", "?d?d", "--outfile-format", "2"],
+                     ["-a", "3", "?d?d", "--outfile-format=2"],
+                     ["-a", "3", "?d?d", "--stdout"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_rewriting_hash_txt_is_refused(self):
+        for args in (["-a", "3", "?d?d", "--remove"],
+                     ["-a", "3", "?d?d", "--remove-timer", "5"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_switching_the_hash_mode_or_loading_a_bridge_is_refused(self):
+        for args in (["-a", "3", "?d?d", "-m", "73000"],
+                     ["-a", "3", "?d?d", "-m73000"],
+                     ["-a", "3", "?d?d", "-Om", "73000"],
+                     ["-a", "3", "?d?d", "--hash-type", "73000"],
+                     ["-a", "3", "?d?d", "--hash-type=73000"],
+                     ["-a", "3", "?d?d", "--bridge-parameter1", "plugin.py"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_look_alike_safe_options_still_pass(self):
+        for args in (["-a", "0", "w.txt", "--restore-disable"],
+                     ["-a", "0", "w.txt", "--status", "--session", "mine"],
+                     ["-a", "0", "w.txt", "--hex-charset", "--skip", "10"],
+                     ["-M", "-S", "-i", "-a", "3", "?d?d"]):
+            self.assertEqual(recover.unsafe_hashcat_args(args), [], args)
+
 
 class BuildCmdSafetyFlagTests(unittest.TestCase):
     def test_every_batch_disables_the_potfile_and_the_logfile(self):
@@ -1742,6 +1782,24 @@ class PrivateWorkdirTests(unittest.TestCase):
         self.assertEqual(self.mode(used), 0o700)
         Path("hash.txt").write_text("x")
         self.assertEqual(self.mode("hash.txt"), 0o600)
+
+    def test_a_working_folder_holding_a_symlink_is_refused_before_anything_is_written(self):
+        victim = self.d / "victim.txt"
+        victim.write_text("precious")
+        planted = self.d / "tmp"
+        planted.mkdir()
+        (planted / "hash.txt").symlink_to(victim)
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover.enter_workdir()
+        self.assertEqual(victim.read_text(), "precious")
+        self.assertNotEqual(Path.cwd().resolve(), planted.resolve())
+
+    def test_a_symlink_deeper_in_the_working_folder_is_refused_too(self):
+        planted = self.d / "tmp" / ".recover-runs"
+        planted.mkdir(parents=True)
+        (planted / "x.restore").symlink_to(self.d / "victim.txt")
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover.enter_workdir()
 
 
 class WsTrailingsTests(unittest.TestCase):

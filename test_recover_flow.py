@@ -137,6 +137,17 @@ class EntryRoutingTests(FlowHarness):
         recover_ui.main()
         self.assertEqual(ran, ["home"])          # setup NOT re-run
 
+    def test_an_unsafe_working_folder_stops_with_a_plain_message(self):
+        def refuse(*a, **k):
+            raise recover_ui.UnsafeWorkdir("tmp/hash.txt is a link")
+        self.patch("enter_workdir", refuse)
+        self.patch("argv", ["recover.py"], obj=sys)
+        self.drive([])
+        with self.assertRaises(SystemExit) as stop:
+            recover_ui.main()
+        self.assertEqual(stop.exception.code, 1)
+        self.assertIn("tmp/hash.txt is a link", self.screen())
+
     def test_no_wallet_runs_setup_then_home(self):
         ran = []
         self.patch("first_run_setup", lambda hc: ran.append("setup") or None)
@@ -417,6 +428,22 @@ class CrackedBatchRerunTests(FlowHarness):
         runlog = Path("runlog.txt").read_text(encoding="utf-8")
         self.assertNotIn("FOUNDPW", runlog)
 
+    def test_a_cracked_line_in_any_other_layout_is_kept_off_disk_too(self):
+        Path("rockyou.txt").write_text("a\n")
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+
+        class OddSeparator(self._CrackPopen):
+            def __init__(self, cmd, **kw):
+                super().__init__(cmd, **kw)
+                self.stdout = iter(["$multibit$1*s*c,FOUNDPW\n"])
+
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("Popen", lambda cmd, **kw: OddSeparator(cmd), obj=recover_ui.subprocess)
+        self.drive([])
+        recover_ui.run_attack("hashcat", ["-a", "0", "rockyou.txt"], "x", confirm=False)
+        detail = Path(recover_ui.DETAIL_LOG).read_text(encoding="utf-8")
+        self.assertNotIn("FOUNDPW", detail)
+
 
 class WizardStepTests(FlowHarness):
     def _patch_steps(self, calls):
@@ -503,6 +530,11 @@ class SignWalkthroughTests(FlowHarness):
         self.assertIn("destination matches your address", screen)
         self.assertIn("fee", screen)
         self.assertIn("don't send it yet", screen)
+
+    def test_walkthrough_has_the_key_taken_off_the_clipboard_after_pasting(self):
+        self.drive(["y", "y"])
+        recover_ui.sign_walkthrough()
+        self.assertIn("off the clipboard", self.screen().lower())
 
     def test_a_no_on_the_address_keeps_asking_before_moving_on(self):
         asked = []
@@ -594,7 +626,30 @@ class WinRevealTests(FlowHarness):
         self.assertIn("Kyfakewif", self.screen())
 
 
+class GoOfflineOnTheTailsPathTests(FlowHarness):
+    def _go_offline_choosing_tails(self):
+        self.patch("prep_before_offline", lambda: None)
+        self.drive(["2"])
+        recover_ui.go_offline_now()
+        return self.screen()
+
+    def test_it_does_not_claim_the_key_file_is_somewhere_else(self):
+        self.assertNotIn("isn't on this machine", self._go_offline_choosing_tails())
+
+    def test_it_says_to_move_the_key_copy_off_this_machine(self):
+        screen = self._go_offline_choosing_tails()
+        self.assertIn("hash.txt", screen)
+        self.assertIn("off this machine", screen)
+
+
 class WinHandoffToTailsTests(FlowHarness):
+    def test_tails_path_says_this_folder_can_still_reproduce_the_password(self):
+        self._choose_tails()
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
+        recover_ui.win("CARRYME123")
+        self.assertIn("find the password again in seconds", self.screen())
+
     def _choose_tails(self):
         recover_ui.save_prefs({"sweep_where": recover_ui.SWEEP_TAILS})
 
@@ -620,6 +675,11 @@ class WinHandoffToTailsTests(FlowHarness):
 
 
 class CameraGateTests(FlowHarness):
+    def test_the_gate_asks_about_clipboard_history_and_sync(self):
+        self.drive(["y"] * len(recover_ui.CAMERA_CHECKS))
+        recover_ui.camera_warning("your KEY")
+        self.assertIn("clipboard history", self.screen().lower())
+
     def test_all_clear_shows_only_after_every_check_is_yes(self):
         self.drive(["y"] * len(recover_ui.CAMERA_CHECKS))
         self.assertTrue(recover_ui.camera_warning("your KEY"))
@@ -834,6 +894,33 @@ class WinnerReshowTests(FlowHarness):
         self.assertIn("--skip", batch)
         skip = int(batch[batch.index("--skip") + 1])
         self.assertEqual(skip, 1_000_000_000 - recover_ui.WINNER_SKIP_MARGIN)
+
+    def _reshow_with_stored_args(self, stored_args):
+        recover_ui.save_prefs({"winner": {"args": stored_args, "near": 10}})
+        launched = []
+        self.patch("Popen", lambda cmd, **kw: launched.append(list(cmd)),
+                   obj=recover_ui.subprocess)
+        self.drive([])
+        return recover_ui._reshow_password("hashcat"), launched
+
+    def test_reshow_refuses_a_stored_batch_that_would_write_the_password_out(self):
+        pw, launched = self._reshow_with_stored_args(
+            ["-a", "3", "?d?d", "-o", "/somewhere/else.txt"])
+        self.assertIsNone(pw)
+        self.assertEqual(launched, [])
+        self.assertIn("recover-prefs.json", self.screen())
+
+    def test_reshow_refuses_a_stored_batch_that_switches_hashcat_to_a_bridge(self):
+        pw, launched = self._reshow_with_stored_args(
+            ["-m", "73000", "--bridge-parameter1", "plugin.py", "-a", "3", "?d"])
+        self.assertIsNone(pw)
+        self.assertEqual(launched, [])
+
+    def test_reshow_refuses_stored_arguments_that_are_not_a_list_of_text(self):
+        for stored in ("-a 3 ?d", [["-a"], "3"], None, [1, 2]):
+            pw, launched = self._reshow_with_stored_args(stored)
+            self.assertIsNone(pw, stored)
+            self.assertEqual(launched, [], stored)
 
 
 if __name__ == "__main__":

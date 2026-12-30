@@ -110,6 +110,19 @@ def _own_private_dir(d):
     return d
 
 
+def _refuse_links_inside(d):
+    """Raise UnsafeWorkdir if anything under `d` is a symlink. The tool never
+    creates one, and it writes to fixed names in here (hash.txt, the logs, the
+    downloaded list), so a link waiting under one of those names in a folder
+    that came with the wallet would send that write to a file somewhere else."""
+    for root, dirs, files in os.walk(d):
+        for name in dirs + files:
+            path = os.path.join(root, name)
+            if os.path.islink(path):
+                raise UnsafeWorkdir(
+                    f"{path} is a link to somewhere else, which I never create")
+
+
 def enter_workdir(ram=False):
     """Switch into the working directory where every generated file lives. With
     ram=True and a tmpfs available, that directory is in RAM (nothing touches the
@@ -127,6 +140,7 @@ def enter_workdir(ram=False):
     if hasattr(os, "umask"):
         os.umask(0o077)
     _own_private_dir(d)
+    _refuse_links_inside(d)
     os.chdir(d)
     _IN_WORKDIR = True
     _WORKDIR_PATH = d
@@ -2139,17 +2153,29 @@ UNSAFE_LONG_OPTIONS = (
     "brain-client", "brain-server", "brain-server-timer", "brain-client-features",
     "brain-host", "brain-port", "brain-password", "brain-session",
     "brain-session-whitelist",
+    # recover_ui finds the cracked line by its hash:password layout and keeps
+    # every other line of hashcat's output in the detail log. These change that
+    # layout, or print candidates, so the password would land in the log.
+    "separator", "outfile-format", "stdout",
+    "remove", "remove-timer",           # rewrites hash.txt, emptying it on a crack
+    # Another hash mode is never right for this wallet, and hashcat's bridge
+    # modes run a plugin or script named by --bridge-parameterN.
+    "hash-type", "bridge-parameter1", "bridge-parameter2", "bridge-parameter3",
+    "bridge-parameter4",
 )
-# -o is --outfile and -z is --brain-client. hashcat's getopt lets either hide
-# behind argument-less short flags in one cluster, e.g. -Oo found.txt.
-_UNSAFE_SHORT_CLUSTER = re.compile(r"^-[hVbIOSM]*[oz]")
+# -o is --outfile, -z --brain-client, -p --separator and -m --hash-type.
+# hashcat's getopt lets any of them hide behind argument-less short flags in one
+# cluster, e.g. -Oo found.txt or -io found.txt.
+_UNSAFE_SHORT_CLUSTER = re.compile(r"^-[hVbBHIOSMi]*[ozpm]")
 
 
 def unsafe_hashcat_args(args):
-    """The hand-written hashcat arguments that would break the tool's promises:
-    ones that write the cracked password (or the word and rule that produced it)
-    to a file, and the "brain" options, which send every candidate's hash to a
-    server. hashcat accepts any unambiguous prefix of a long option, so --outf
+    """The hashcat arguments that would break the tool's promises: ones that
+    put the cracked password (or the word and rule that produced it) in a file,
+    the "brain" options, which send every candidate's hash to a server, and ones
+    that point hashcat at a different hash mode or a bridge plugin. Applied to
+    arguments typed after --run and to a batch read back from the working
+    folder. hashcat accepts any unambiguous prefix of a long option, so --outf
     counts as --outfile."""
     bad = []
     for arg in args:

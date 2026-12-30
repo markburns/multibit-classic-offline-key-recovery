@@ -600,6 +600,10 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                         # space, non-ASCII) as $HEX[...]; decode to the exact bytes
                         password = decode_plain(raw_plain).decode("utf-8", "surrogateescape")
                         continue
+                    if piece.startswith("$multibit$"):
+                        continue     # the hash in a layout we can't parse; the rest
+                        #              of that line would be the password, so it
+                        #              stays out of the detail log
                     if piece.startswith("{") and '"progress"' in piece:
                         try:
                             obj = json.loads(piece)
@@ -762,6 +766,7 @@ CAMERA_CHECKS = [
     "Camera and phones away from the screen?",
     "Screen-share, calls, and recording all off?",
     "TV and second-display mirroring off?",
+    "Clipboard history and clipboard sync off (Win+V, Universal Clipboard, a clipboard app)?",
     "Alone, with no one able to read over your shoulder?",
 ]
 
@@ -832,6 +837,8 @@ def sign_walkthrough():
     pause("     Sweep tool open? Press Enter. ")
     say("  2. Paste the private key shown above into the sweep box.")
     pause("     Pasted? Press Enter. ")
+    say("     Now copy any ordinary word, so the key is off the clipboard.")
+    pause("     Copied something else? Press Enter. ")
     say("  3. Set the destination to your OWN receive address, then check it.")
     _must_confirm("  Destination matches your address, character for character?",
                   "Don't sign yet. Address-swapping malware rewrites it. Fix the",
@@ -1024,6 +1031,12 @@ def handoff_to_tails(pw):
     say("   4. Give it the .key and the password you just wrote down. It reveals")
     say("      the private key offline and guides the sweep from there.")
     say()
+    say(paint("  Until the coins have moved, look after this machine too.", BOLD))
+    say("  My working folder remembers which search found the password and where,")
+    say("  so anyone who gets that folder can find the password again in seconds.")
+    say("  Keep any copy of your .key off this machine. Once the sweep has")
+    say("  confirmed, come back and wipe the folder (menu 4, then w).")
+    say()
     say("  Nothing secret has touched your network. The hard part is done.")
 
 
@@ -1157,9 +1170,14 @@ def go_offline_now():
     where = choose_sweep_location()
     rule()
     if where == SWEEP_TAILS:
-        say(paint("  You'll unlock and sign on your clean machine, so your key never", BOLD))
-        say("  comes near this one. Offline here is still safer for the crack, but")
-        say("  it's your call - your .key isn't on this machine.")
+        say(paint("  You'll unlock and sign on your clean machine, so the unlocked key", BOLD))
+        say(paint("  never appears on this one.", BOLD))
+        say("  The copy of your .key that you just gave me is still here, though, and")
+        say("  that copy plus the password is the key. The search only needs hash.txt,")
+        say("  which I've already made. So move the .key copy onto your USB stick now")
+        say("  and off this machine. Then a password found here opens nothing here.")
+        say("  If the copy stays, treat this machine like the one you'd sign on: keep")
+        say("  it offline for the search.")
         pause("  Ready to start the search? Press Enter. ")
         return
     say(paint("  You'll do everything on this machine, so it stays offline from here.", BOLD))
@@ -1300,8 +1318,9 @@ def run_custom(argv):
     if refused:
         say(paint("  I won't run this: " + " ".join(refused), RED))
         say("  Those options make hashcat write the password (or what led to it) to")
-        say("  a file, or send every guess's hash to a server. Take them out and the")
-        say("  password still shows here, on screen only.")
+        say("  a file, send every guess's hash to a server, or switch it away from")
+        say("  this wallet's hash mode. Take them out and the password still shows")
+        say("  here, on screen only.")
         return
     if not Path("hash.txt").is_file():
         say("  There's no hash.txt here yet. Run " + paint("python3 recover.py", CYAN))
@@ -2310,6 +2329,15 @@ WINNER_SKIP_MARGIN = 50_000           # re-run this many base-keyspace steps (wo
                                       # amplify each step into many candidates.
 
 
+def _replayable(args):
+    """True if a batch read back from the working folder is one this tool could
+    have stored. Those arguments go to hashcat without being shown for approval,
+    and the folder may have arrived with the wallet, so they get the same check
+    as arguments typed after --run."""
+    return (isinstance(args, list) and all(isinstance(a, str) for a in args)
+            and not unsafe_hashcat_args(args))
+
+
 def _reshow_password(hashcat):
     """Re-run the batch that cracked, jumping in just before where it found the
     password, so a password lost to a stray Ctrl-C comes back in seconds without
@@ -2318,11 +2346,20 @@ def _reshow_password(hashcat):
     winner = load_prefs().get("winner")
     if not winner:
         return None
+    args = winner.get("args")
+    if not _replayable(args):
+        rule()
+        say(paint(f"  I won't re-run the batch stored in {PREFS_FILE}.", RED))
+        say("  It holds options I never write there - ones that save the password")
+        say("  to a file, use the network, or switch hashcat to another mode. That")
+        say("  file was edited by something other than me. Run the search again")
+        say("  from the menu instead.")
+        return None
     skip = max(0, int(winner.get("near", 0)) - WINNER_SKIP_MARGIN)
     rule()
     say(paint("  Re-running the search that found your password.", BOLD))
     say("  It jumps back in near where it found it, so this is quick.")
-    return run_attack(hashcat, list(winner["args"]),
+    return run_attack(hashcat, list(args),
                       "the search that found your password",
                       confirm=False, skip=skip)
 
@@ -2533,7 +2570,14 @@ def main():
     if "--reveal" in sys.argv[1:]:
         return reveal_standalone()
     refuse_root_unless_confirmed()
-    enter_workdir(ram=_decide_ram())
+    try:
+        enter_workdir(ram=_decide_ram())
+    except UnsafeWorkdir as unsafe:
+        say(paint("  I won't use this working folder:", BOLD, RED))
+        say(f"    {unsafe}")
+        say("  Something other than this tool put that there. Look at it, remove the")
+        say("  folder if it isn't yours, and run me again.")
+        sys.exit(1)
     if in_ram_mode():
         say(paint("  Keeping the working files in memory only. Nothing is written to "
                   "disk, and it clears on reboot.", DIM))

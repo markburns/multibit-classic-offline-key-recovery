@@ -5,6 +5,8 @@ run, not a unit test; what's worth pinning here is the message loader and the
 colour helpers.
 """
 
+import builtins
+import contextlib
 import io
 import os
 import shutil
@@ -681,6 +683,77 @@ class PrintableSampleTests(unittest.TestCase):
     def test_tab_is_kept_but_escape_is_not(self):
         self.assertEqual(recover_ui._printable("a\tb"), "a\tb")
         self.assertNotIn("\x1b", recover_ui._printable("a\x1bb"))
+
+
+class ScreenSafeTests(unittest.TestCase):
+    """Text from the working folder (the run log, chunk files, saved paths) and
+    from word lists is printed back to the person. The folder may have arrived
+    with the wallet, so nothing in it gets to drive the terminal."""
+
+    def _printed(self, call, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            call(*args)
+        return out.getvalue()
+
+    def test_ordinary_text_passes_untouched(self):
+        for text in ("  number, or Enter to search: ", "café ▸ 日本語 ⚠ ✓", "a\tb\nc", ""):
+            self.assertEqual(recover_ui._screen_safe(text), text)
+
+    def test_the_tools_own_colours_pass(self):
+        for painted in ("\033[1m" "bold" "\033[0m",
+                        "\033[1;31m" "bold red" "\033[0m",
+                        "\033[2m" "dim" "\033[0m",
+                        "\033[36m" "cyan" "\033[0m"):
+            self.assertEqual(recover_ui._screen_safe(painted), painted)
+
+    def test_an_escape_that_writes_the_clipboard_is_defused(self):
+        shown = recover_ui._screen_safe("chunk\033]52;c;YmMxcWV2aWw=\a")
+        self.assertNotIn("\033", shown)
+        self.assertNotIn("\a", shown)
+        self.assertIn("chunk", shown)
+
+    def test_sequences_that_move_the_cursor_or_clear_the_screen_are_defused(self):
+        for hostile in ("\033[2J", "\033[H", "\033[1A\033[2K", "\033[8m",
+                        "\033[41m", "\033[?1049h", "\033P+q\033\\", "\x9b2J"):
+            self.assertNotIn("\033", recover_ui._screen_safe("x" + hostile + "y"), hostile)
+            self.assertNotIn("\x9b", recover_ui._screen_safe("x" + hostile + "y"), hostile)
+
+    def test_characters_that_rewrite_what_was_already_shown_are_defused(self):
+        shown = recover_ui._screen_safe("send to bc1qmine\rsend to bc1qevil\x08\x08")
+        self.assertNotIn("\r", shown)
+        self.assertNotIn("\x08", shown)
+
+    def test_a_text_direction_override_is_defused(self):
+        self.assertNotIn("\u202e", recover_ui._screen_safe("abc\u202edef"))
+
+    def test_something_that_is_not_text_is_shown_as_text(self):
+        self.assertEqual(recover_ui._screen_safe(Path("a") / "b"), str(Path("a") / "b"))
+
+    def test_say_prints_through_the_filter(self):
+        self.assertEqual(self._printed(recover_ui.say, "run \033[2Jlog"), "run \ufffd[2Jlog\n")
+
+    def test_a_banner_prints_through_the_filter(self):
+        self.assertNotIn("\033]", self._printed(recover_ui.banner, "title\033]52;c;eA==\a"))
+
+    def test_a_progress_line_prints_through_the_filter(self):
+        self.assertNotIn("\033]", self._printed(recover_ui._show_progress, "5%\033]52;c;eA==\a"))
+
+    def test_a_question_is_asked_through_the_filter(self):
+        asked = []
+        old = builtins.input
+        builtins.input = lambda prompt="": asked.append(prompt) or "y"
+        self.addCleanup(setattr, builtins, "input", old)
+        recover_ui.ask("  Use \033[2Jthis.txt? ")
+        self.assertEqual(asked, ["  Use \ufffd[2Jthis.txt? "])
+
+    def test_a_hidden_question_is_asked_through_the_filter(self):
+        asked = []
+        old = recover_ui.getpass.getpass
+        recover_ui.getpass.getpass = lambda prompt="": asked.append(prompt) or "pw"
+        self.addCleanup(setattr, recover_ui.getpass, "getpass", old)
+        recover_ui.ask_secret("  Password for \033[2Jw.key: ")
+        self.assertEqual(asked, ["  Password for \ufffd[2Jw.key: "])
 
 
 class WordlistMemoryTests(unittest.TestCase):

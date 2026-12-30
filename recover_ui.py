@@ -20,6 +20,7 @@ import string
 import subprocess
 import sys
 import tarfile
+import warnings
 from pathlib import Path
 
 from recover_core import *
@@ -51,8 +52,33 @@ def paint(text, *codes):
     return "\033[" + ";".join(codes) + "m" + text + "\033[0m"
 
 
+_OWN_COLOUR = re.compile(r"\033\[(?:[012]|3[1-6])(?:;(?:[012]|3[1-6]))*m")
+
+
+def _without_controls(text):
+    return "".join(ch if ch in "\n\t" or ch.isprintable() else "\ufffd" for ch in text)
+
+
+def _screen_safe(text):
+    """What is about to be printed, with anything that would drive the terminal
+    replaced by a visible mark. The run log, the chunk files and the saved
+    paths are read back from the working folder and shown, and that folder may
+    have arrived with the wallet; a word list is someone else's file. An escape
+    sequence in any of them could clear the warning above it, rewrite a line
+    already shown, or load the clipboard with an address. Only the colour codes
+    paint() produces get through."""
+    text = str(text)
+    out, pos = [], 0
+    for own in _OWN_COLOUR.finditer(text):
+        out.append(_without_controls(text[pos:own.start()]))
+        out.append(own.group())
+        pos = own.end()
+    out.append(_without_controls(text[pos:]))
+    return "".join(out)
+
+
 def say(msg=""):
-    print(msg)
+    print(_screen_safe(msg))
 
 
 def text(name):
@@ -64,15 +90,15 @@ def text(name):
 
 def banner(title):
     line = paint("=" * 64, DIM)
-    print()
-    print(line)
-    print(paint(title, BOLD, CYAN))
-    print(line)
+    say()
+    say(line)
+    say(paint(title, BOLD, CYAN))
+    say(line)
 
 
 def ask(question):
     try:
-        return input(question).strip()
+        return input(_screen_safe(question)).strip()
     except (EOFError, KeyboardInterrupt):
         say("\nStopped. Your working files are kept; run me again to carry on.")
         sys.exit(0)
@@ -82,7 +108,18 @@ def ask_secret(question):
     """Ask for something that must not be echoed as it is typed, so it never
     lands in the terminal's scrollback or a screen capture."""
     try:
-        return getpass.getpass(question).strip()
+        # Where getpass can't switch echo off it warns and reads the line with
+        # echo on. For a wallet password that is the wrong fallback, so the
+        # warning is turned into a stop before anything is typed.
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            return getpass.getpass(_screen_safe(question)).strip()
+    except getpass.GetPassWarning:
+        say(paint("  I can't hide what you type in this terminal, so I won't ask for", RED))
+        say(paint("  the password here.", RED))
+        say("  Run me in an ordinary terminal window, not through a pipe, an editor's")
+        say("  run panel or a remote shell that has no terminal of its own.")
+        sys.exit(1)
     except (EOFError, KeyboardInterrupt):
         say("\nStopped. Nothing was shown or saved.")
         sys.exit(0)
@@ -111,6 +148,7 @@ def rule():
 
 def _show_progress(line):
     """Print the progress line, overwriting it in place on a real terminal."""
+    line = _screen_safe(line)
     if sys.stdout.isatty():
         sys.stdout.write("\r\033[K" + line)
         sys.stdout.flush()
@@ -209,6 +247,7 @@ def _confirm_hashcat_identity(hashcat):
         say("    SHA-256 " + paint(seen["sha256"], DIM))
         say("  It runs with your user's access, so it must be one you installed from a")
         say("  source you trust. docs/trust.md shows how to check it.")
+        pause("  Noted which hashcat this is? Press Enter. ")
     else:
         rule()
         say(paint("  ⚠  hashcat is not the program I ran last time.", BOLD, RED))
@@ -806,9 +845,21 @@ def camera_warning(what):
     return True
 
 
-def _hide_after():
-    pause("  Done with the key on screen? Press Enter to wipe it. ")
-    clear_screen()
+class _SecretOnScreen:
+    """Whatever is printed inside this block is wiped off the screen when the
+    block ends, however it ends. ask() ends the program from inside whichever
+    prompt is waiting when the person presses Ctrl-C or closes the input, so a
+    wipe placed after the last prompt never ran for them and the secret stayed
+    in the terminal."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, error, trace):
+        clear_screen()
+        if kind is not None:
+            say("  Stopped, and wiped the screen first. Your working files are kept.")
+        return False
 
 
 def _show_key_and_guide(wif, pw=None):
@@ -817,11 +868,12 @@ def _show_key_and_guide(wif, pw=None):
     produce the key and talk them through it. When pw is given (path A, where the
     search found it and they've never seen it), show the password too, behind the
     same gate - the menu promises it and it's theirs to see."""
-    if pw:
-        _print_password(pw)
-    _print_wif(wif)
-    sign_walkthrough()
-    _hide_after()
+    with _SecretOnScreen():
+        if pw:
+            _print_password(pw)
+        _print_wif(wif)
+        sign_walkthrough()
+        pause("  Done with the key on screen? Press Enter to wipe it. ")
     broadcast_step()
     closing_note()
     _offer_wipe(default_yes=True,
@@ -1016,7 +1068,7 @@ def reveal_here(pw):
     if not wif:
         say("  Couldn't unlock the key (wrong password, or wrong .key file).")
         return
-    if used != pw.encode("utf-8"):
+    if used != pw.encode("utf-8", "surrogateescape"):
         say(paint("  (your password had an invisible trailing character, or one "
                   "MultiBit stored specially; the key below already accounts for it)", DIM))
     _show_key_and_guide(wif, pw)
@@ -1034,9 +1086,9 @@ def handoff_to_tails(pw):
     if not camera_warning("your PASSWORD (to write on paper)"):
         say("  Okay - not showing it. Come back from the menu when the screen's private.")
         return
-    _print_password(pw, on_paper=True)
-    pause("  Written it down, exactly, character for character? Press Enter to wipe it. ")
-    clear_screen()
+    with _SecretOnScreen():
+        _print_password(pw, on_paper=True)
+        pause("  Written it down, exactly, character for character? Press Enter to wipe it. ")
     rule()
     say(paint("  Now continue on your clean machine:", BOLD))
     say("   1. Put your .key file on a USB stick.")
@@ -1174,6 +1226,7 @@ def warn_if_online(why):
         say("  " + why)
         say("  Nothing leaves this machine during the guessing, so it's not")
         say("  critical here - but switching Wi-Fi off is tidier.")
+        pause()
 
 
 def go_offline_now():

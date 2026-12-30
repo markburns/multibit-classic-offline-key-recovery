@@ -291,6 +291,21 @@ class OfflineNudgeTests(FlowHarness):
         recover_ui.warn_if_online("still online")
         self.assertNotIn("still reach the internet", self.screen())
 
+    def test_the_warning_waits_to_be_read_before_the_screen_moves_on(self):
+        self.patch("network_reachable", lambda *a, **k: True)
+        self.drive([])
+        waited = []
+        self.patch("pause", lambda prompt="": waited.append(1))
+        recover_ui.warn_if_online("still online")
+        self.assertEqual(waited, [1])
+
+    def test_nothing_to_wait_for_when_offline(self):
+        self.drive([])
+        waited = []
+        self.patch("pause", lambda prompt="": waited.append(1))
+        recover_ui.warn_if_online("still online")
+        self.assertEqual(waited, [])
+
 
 class ResumeRetryTests(FlowHarness):
     def _fake_popen(self, calls):
@@ -665,6 +680,20 @@ class WinRevealTests(FlowHarness):
         self.assertIn("still reach the internet", screen)
         self.assertIn("Kyfakewif", screen)               # proceeds once offline
 
+    def test_a_found_password_that_is_not_utf8_still_reveals(self):
+        # what the search hands over for a password MultiBit stored as raw bytes:
+        # the bytes carried through text by surrogateescape
+        found = b"caf\xe9".decode("utf-8", "surrogateescape")
+        Path("w.key").write_text("x")
+        self.patch("_saved_key_path", lambda: "w.key")
+        self.patch("decrypt_best", lambda k, pw: ("Kyfakewif here", b"caf\xe9"))
+        self.patch("camera_warning", lambda what: True)
+        self.patch("sign_walkthrough", lambda: None)
+        self.drive([])
+        recover_ui.win(found)
+        self.assertIn("Kyfakewif", self.screen())
+        self.assertNotIn("invisible trailing character", self.screen())
+
     def test_typing_the_risk_phrase_goes_ahead_online(self):
         Path("w.key").write_text("x")
         self.patch("_saved_key_path", lambda: "w.key")
@@ -676,6 +705,54 @@ class WinRevealTests(FlowHarness):
         recover_ui.win("SECRETPW123")
         self.assertIn("at your own risk", self.screen())
         self.assertIn("Kyfakewif", self.screen())
+
+
+class SecretLeavesTheScreenTests(FlowHarness):
+    """ask() ends the program from inside whichever prompt is waiting when the
+    person presses Ctrl-C or closes the input, so the wipe can't sit only at the
+    end of the walk-through."""
+
+    def setUp(self):
+        super().setUp()
+        self.cleared = []
+        self.patch("clear_screen", lambda: self.cleared.append(self.screen()))
+
+    def _stop(self, *a, **k):
+        raise SystemExit(0)
+
+    def test_stopping_part_way_through_the_sweep_wipes_the_key_off_the_screen(self):
+        self.drive([])
+        self.patch("sign_walkthrough", self._stop)
+        with self.assertRaises(SystemExit):
+            recover_ui._show_key_and_guide("Kyfakewifvalue 2020-01-01", "SECRETPW123")
+        self.assertEqual(len(self.cleared), 1)
+        self.assertIn("Kyfakewifvalue", self.cleared[0])     # it was showing when wiped
+
+    def test_ctrl_c_between_prompts_wipes_the_key_too(self):
+        self.drive([])
+
+        def interrupted():
+            raise KeyboardInterrupt
+        self.patch("sign_walkthrough", interrupted)
+        with self.assertRaises(KeyboardInterrupt):
+            recover_ui._show_key_and_guide("Kyfakewifvalue 2020-01-01", "SECRETPW123")
+        self.assertEqual(len(self.cleared), 1)
+
+    def test_a_finished_sweep_wipes_the_key_once(self):
+        self.drive([])
+        self.patch("sign_walkthrough", lambda: None)
+        self.patch("broadcast_step", lambda: None)
+        recover_ui._show_key_and_guide("Kyfakewifvalue 2020-01-01", "SECRETPW123")
+        self.assertEqual(len(self.cleared), 1)
+
+    def test_stopping_while_the_password_is_up_for_copying_wipes_it(self):
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
+        self.patch("pause", self._stop)
+        with self.assertRaises(SystemExit):
+            recover_ui.handoff_to_tails("SECRETPW123")
+        self.assertEqual(len(self.cleared), 1)
+        self.assertIn("SECRETPW123", self.cleared[0])
 
 
 class GoOfflineOnTheTailsPathTests(FlowHarness):
@@ -762,6 +839,25 @@ class AskSecretTests(unittest.TestCase):
         self.assertEqual(recover_ui.ask_secret("  The password: "), "s3cret")
         self.assertEqual(seen, ["  The password: "])
 
+    def test_it_stops_rather_than_let_the_password_echo(self):
+        import warnings
+
+        def echoing_getpass(prompt=""):
+            warnings.warn("Can not control echo on the terminal.",
+                          recover_ui.getpass.GetPassWarning)
+            return "typed in plain view"
+
+        old = recover_ui.getpass.getpass
+        recover_ui.getpass.getpass = echoing_getpass
+        self.addCleanup(setattr, recover_ui.getpass, "getpass", old)
+        said = []
+        old_say = recover_ui.say
+        recover_ui.say = lambda msg="": said.append(msg)
+        self.addCleanup(setattr, recover_ui, "say", old_say)
+        with self.assertRaises(SystemExit):
+            recover_ui.ask_secret("  The password: ")
+        self.assertIn("can't hide", "\n".join(said))
+
 
 class CustomRunGuardTests(FlowHarness):
     def setUp(self):
@@ -827,6 +923,14 @@ class HashcatIdentityTests(FlowHarness):
         self.assertIn(fingerprint, self.screen())
         self.assertEqual(recover_ui.load_prefs()["hashcat"],
                          {"path": str(self.hc), "sha256": fingerprint})
+
+    def test_first_sight_waits_to_be_read_before_the_screen_moves_on(self):
+        self.drive([])
+        waited = []
+        self.patch("pause", lambda prompt="": waited.append(self.screen()))
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertEqual(len(waited), 1)
+        self.assertIn(recover_ui.sha256_of(str(self.hc)), waited[0])
 
     def test_an_unchanged_hashcat_is_silent_next_time(self):
         self.drive([])

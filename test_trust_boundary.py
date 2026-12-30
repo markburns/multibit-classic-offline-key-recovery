@@ -37,7 +37,8 @@ ALLOWED_IMPORTS = {
                         "os", "pathlib", "re", "shlex", "shutil", "socket", "stat",
                         "string", "subprocess", "sys", "tarfile", "urllib"},
     "recover_ui.py": {"recover_core", "datetime", "getpass", "json", "os", "pathlib",
-                      "random", "re", "string", "subprocess", "sys", "tarfile"},
+                      "random", "re", "string", "subprocess", "sys", "tarfile",
+                      "warnings"},
     "aes_cbc.py": {"hashlib"},
 }
 

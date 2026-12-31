@@ -2734,7 +2734,10 @@ def clear_screen():
     if os.name == "nt":
         os.system("cls")
     else:
-        sys.stdout.write("\033[3J\033[2J\033[H")
+        # The history goes last. tmux and GNOME's terminals clear the screen by
+        # moving its lines into the history, so emptied first it would get the
+        # secret straight back.
+        sys.stdout.write("\033[H\033[2J\033[3J")
         sys.stdout.flush()
 
 

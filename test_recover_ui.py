@@ -869,6 +869,27 @@ class ScreenSafeTests(unittest.TestCase):
         self.assertEqual(asked, ["  Password for \ufffd[2Jw.key: "])
 
 
+class ClearScreenTests(unittest.TestCase):
+    class Terminal(io.StringIO):
+        def isatty(self):
+            return True
+
+    @unittest.skipIf(os.name == "nt", "Windows clears with cls")
+    def test_the_history_is_emptied_after_the_screen_is_cleared(self):
+        terminal = self.Terminal()
+        with contextlib.redirect_stdout(terminal):
+            recover_ui.clear_screen()
+        written = terminal.getvalue()
+        self.assertIn("\033[2J", written)
+        self.assertLess(written.index("\033[2J"), written.index("\033[3J"))
+
+    def test_output_that_is_not_a_terminal_gets_nothing(self):
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            recover_ui.clear_screen()
+        self.assertEqual(captured.getvalue(), "")
+
+
 class WordlistMemoryTests(unittest.TestCase):
     def setUp(self):
         self._cwd = os.getcwd()

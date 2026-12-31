@@ -45,6 +45,11 @@ from pathlib import Path
 
 import aes_cbc
 
+try:
+    import resource
+except ImportError:      # Windows has no resource limits
+    resource = None
+
 HERE = Path(__file__).resolve().parent
 MODE = "22500"  # hashcat's number for "MultiBit Classic .key"
 RULES = HERE / "rules" / "mutations.rule"
@@ -58,6 +63,22 @@ LAUNCH_DIR = Path.cwd()
 _IN_WORKDIR = False
 _RAM_MODE = False
 _WORKDIR_PATH = None
+
+
+def forbid_core_dumps():
+    """Ask the system to keep no memory image if this process or one it starts
+    crashes. Such an image lands on disk and can hold the chunks, the guesses
+    in flight, the password or the key. hashcat is where a crash is likeliest
+    (it drives the graphics driver), and it inherits the limit. A plain core
+    file and systemd-coredump both honour it. Ubuntu's apport does not, so
+    docs/trust.md says to switch that off by hand. True if the limit was set."""
+    if resource is None:
+        return False
+    try:
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    except (ValueError, OSError):
+        return False
+    return True
 
 
 def ram_workdir_base():
@@ -342,7 +363,7 @@ __all__ = [
     "ram_workdir_base", "ram_workdir", "in_ram_mode", "current_workdir", "secure_delete", "SHRED_BLOCK",
     "UnsafeWorkdir",
     "unsafe_wipe_target", "wipe_workdir",
-    "network_reachable", "PROBE_HOSTS", "ROUTE_PROBES",
+    "network_reachable", "PROBE_HOSTS", "ROUTE_PROBES", "forbid_core_dumps",
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
     "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",
     "FRAG_ENDINGS_FILE", "MASK_FILE",

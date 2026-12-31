@@ -36,6 +36,7 @@ class FlowHarness(unittest.TestCase):
         self.patch("_session_recorder", lambda: None)
         self.patch("_remote_session", lambda: False)
         self.patch("_running_as_root", lambda: False)
+        self.patch("forbid_core_dumps", lambda: None)       # leave this process's limits alone
 
     def patch(self, name, value, obj=recover_ui):
         old = getattr(obj, name)
@@ -155,6 +156,25 @@ class EntryRoutingTests(FlowHarness):
             recover_ui.main()
         self.assertEqual(stop.exception.code, 1)
         self.assertIn("tmp/hash.txt is a link", self.screen())
+
+    def test_crash_images_are_switched_off_before_anything_else(self):
+        order = []
+        self.patch("forbid_core_dumps", lambda: order.append("no crash images"))
+        self.patch("enter_workdir", lambda *a, **k: order.append("working folder"))
+        self.patch("find_hashcat", lambda: order.append("hashcat") or "hc")
+        self.patch("home", lambda hc: None)
+        Path("hash.txt").write_text("$multibit$1*a*b")
+        self.patch("argv", ["recover.py"], obj=sys)
+        recover_ui.main()
+        self.assertEqual(order, ["no crash images", "working folder", "hashcat"])
+
+    def test_crash_images_are_switched_off_for_the_reveal_too(self):
+        order = []
+        self.patch("forbid_core_dumps", lambda: order.append("no crash images"))
+        self.patch("reveal_standalone", lambda: order.append("reveal"))
+        self.patch("argv", ["recover.py", "--reveal"], obj=sys)
+        recover_ui.main()
+        self.assertEqual(order, ["no crash images", "reveal"])
 
     def test_no_wallet_runs_setup_then_home(self):
         ran = []

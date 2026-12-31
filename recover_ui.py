@@ -2706,6 +2706,7 @@ def first_run_setup(hashcat):
 
 def main():
     _enable_utf8()
+    forbid_core_dumps()
     if "--reveal" in sys.argv[1:]:
         return reveal_standalone()
     refuse_root_unless_confirmed()

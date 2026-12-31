@@ -5,6 +5,8 @@ import os
 import shutil
 import socket
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -2129,6 +2131,52 @@ class DecryptStrippedRoundTripTests(unittest.TestCase):
         wif, used = recover.decrypt_best(key, "a-wrong-guess")
         self.assertIsNone(wif)
         self.assertIsNone(used)
+
+
+class CoreDumpLimitTests(unittest.TestCase):
+    def _with_limits(self, fake):
+        old = recover.resource
+        recover.resource = fake
+        self.addCleanup(setattr, recover, "resource", old)
+
+    def test_the_limit_on_crash_images_is_set_to_nothing(self):
+        asked = []
+
+        class Limits:
+            RLIMIT_CORE = "core"
+            setrlimit = staticmethod(lambda which, limits: asked.append((which, limits)))
+
+        self._with_limits(Limits)
+        self.assertTrue(recover.forbid_core_dumps())
+        self.assertEqual(asked, [("core", (0, 0))])
+
+    def test_a_system_without_resource_limits_is_left_alone(self):
+        self._with_limits(None)            # Windows: the module does not exist
+        self.assertFalse(recover.forbid_core_dumps())
+
+    def test_a_refused_limit_does_not_stop_the_tool(self):
+        class Limits:
+            RLIMIT_CORE = "core"
+
+            @staticmethod
+            def setrlimit(which, limits):
+                raise ValueError("not allowed to raise or set that limit")
+
+        self._with_limits(Limits)
+        self.assertFalse(recover.forbid_core_dumps())
+
+    @unittest.skipIf(recover.resource is None, "no resource limits on this system")
+    def test_the_limit_reaches_a_program_the_tool_starts(self):
+        # hashcat is where a crash is likeliest, and it gets the limit only by
+        # inheriting it. The check runs in a child so this process keeps its own.
+        probe = ("import resource, subprocess, sys, recover_core;"
+                 "recover_core.forbid_core_dumps();"
+                 "print(subprocess.run([sys.executable, '-c',"
+                 " 'import resource; print(resource.getrlimit(resource.RLIMIT_CORE))'],"
+                 " capture_output=True, text=True).stdout.strip())")
+        out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True,
+                             cwd=str(Path(recover.__file__).resolve().parent))
+        self.assertEqual(out.stdout.strip(), "(0, 0)", out.stderr)
 
 
 if __name__ == "__main__":

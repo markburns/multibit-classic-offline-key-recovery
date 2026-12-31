@@ -47,7 +47,7 @@ The recovered password is **never written to disk as a password**. hashcat runs
 with `--potfile-disable`, so it isn't saved to the pot file; the UI reads it from
 hashcat's output and keeps it in memory only.
 
-Three honest caveats:
+Four honest caveats:
 
 - **`hash.txt` becomes part of the key once the password is known.** It holds the
   salt and the first 32 bytes of the encrypted file. With the password, those
@@ -64,6 +64,14 @@ Three honest caveats:
   working folder) so it can show the password again without searching from
   scratch. That is not the password itself, but for a plain-wordlist hit it does
   narrow it to a small window of a public list. Treat those files as sensitive.
+- **A crash can leave a memory image on disk.** If hashcat or Python crashes, a
+  desktop Linux may save what was in its memory, and that can include your
+  chunks, the guesses in flight, the password or the key. The tool asks the
+  system to keep no such image (it sets the core-file limit to zero, and hashcat
+  inherits that). A plain core file and systemd-coredump honour the limit.
+  Ubuntu's crash reporter, apport, does not: it still saves a report under
+  `/var/crash` for a crashed program that was installed as a package. On Ubuntu,
+  stop it for the session before you search: `sudo systemctl stop apport`.
 
 Wipe the working folder when you're done (the tool offers to), or on Linux/Tails
 answer the start question to keep everything in RAM, or use amnesic Tails so

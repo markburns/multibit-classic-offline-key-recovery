@@ -60,14 +60,16 @@ running when you stopped.
 | 8 and later  | carries on from where it stopped |
 | older than 8 | starts again from its beginning  |
 
-hashcat 8 added `--restore-position`, which takes only the position from its
-restore file and runs the command the tool gives it. Older versions can resume
-only with `--restore`, which runs whatever command line the restore file holds.
-A file in the working folder would then choose hashcat's options, including the
-ones that write a found password to disk, and hashcat itself later fixed that as
-a security bug (CVE-2026-68766). The tool never passes `--restore`. On an older
-hashcat it keeps no restore file at all and says, before you stop anything, that
-a stopped batch starts over.
+hashcat 8 added `--restore-position`, which takes the position from its restore
+file, changes into the folder that file was written in, and runs the command
+the tool gives it. A batch therefore resumes only in the folder it was stopped
+in, and starts over if the folder has moved. Older versions can resume only
+with `--restore`, which runs whatever command line the restore file holds. A
+file in the working folder would then choose hashcat's options, including the
+ones that write a found password to disk, and hashcat itself later fixed that
+as a security bug (CVE-2026-68766). The tool never passes `--restore`. On an
+older hashcat it keeps no restore file at all and says, before you stop
+anything, that a stopped batch starts over.
 
 Most batches take seconds or minutes, so this costs little. It matters for the
 parked long-shots that run for hours: for those, install hashcat 8 or later.

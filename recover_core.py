@@ -611,12 +611,13 @@ _CAN_RESUME = None
 def can_resume(hashcat):
     """True when this hashcat can pick a stopped batch back up (asked once).
 
-    That takes --restore-position, new in hashcat 8: it reads only the position
-    from the restore file and runs the command we give it. Before 8 the one way
-    to resume is --restore, which runs whatever command line the restore file
-    holds, so a file in the working folder would pick hashcat's options, the
-    ones that write the password out included (hashcat fixed this as
-    CVE-2026-68766). On those versions a stopped batch starts over instead."""
+    That takes --restore-position, new in hashcat 8: it takes the position, and
+    the folder to run in, from the restore file and runs the command we give
+    it there. Before 8 the one way to resume is --restore, which runs whatever
+    command line the restore file holds, so a file in the working folder would
+    pick hashcat's options, the ones that write the password out included
+    (hashcat fixed this as CVE-2026-68766). On those versions a stopped batch
+    starts over instead."""
     global _CAN_RESUME
     if _CAN_RESUME is not None:
         return _CAN_RESUME
@@ -1466,9 +1467,10 @@ def restore_path(args):
 
 def resume_flags(args, resumable):
     """Flags that make a run resumable, and pick up where it left off if it was
-    stopped before. --restore-position takes ONLY the keyspace position from the
-    restore file (not --restore, which in hashcat 8 just prints the stored
-    command and stops). A hashcat that cannot resume (see can_resume) is told
+    stopped before. --restore-position takes the keyspace position from the
+    restore file, changes into the folder recorded there, and runs our command
+    (not --restore, which in hashcat 8 just prints the stored command and
+    stops). A hashcat that cannot resume (see can_resume) is told
     to keep no restore file at all, since nothing would ever read it."""
     if not resumable:
         return ["--restore-disable"]

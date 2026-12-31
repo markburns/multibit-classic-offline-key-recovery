@@ -45,6 +45,11 @@ from pathlib import Path
 
 import aes_cbc
 
+try:
+    import resource
+except ImportError:      # Windows has no resource limits
+    resource = None
+
 HERE = Path(__file__).resolve().parent
 MODE = "22500"  # hashcat's number for "MultiBit Classic .key"
 RULES = HERE / "rules" / "mutations.rule"
@@ -58,6 +63,22 @@ LAUNCH_DIR = Path.cwd()
 _IN_WORKDIR = False
 _RAM_MODE = False
 _WORKDIR_PATH = None
+
+
+def forbid_core_dumps():
+    """Ask the system to keep no memory image if this process or one it starts
+    crashes. Such an image lands on disk and can hold the chunks, the guesses
+    in flight, the password or the key. hashcat is where a crash is likeliest
+    (it drives the graphics driver), and it inherits the limit. A plain core
+    file and systemd-coredump both honour it. Ubuntu's apport does not, so
+    docs/trust.md says to switch that off by hand. True if the limit was set."""
+    if resource is None:
+        return False
+    try:
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    except (ValueError, OSError):
+        return False
+    return True
 
 
 def ram_workdir_base():
@@ -110,6 +131,122 @@ def _own_private_dir(d):
     return d
 
 
+def _refuse_links_inside(d):
+    """Raise UnsafeWorkdir if anything under `d` is a symlink. The tool never
+    creates one, and it writes to fixed names in here (hash.txt, the logs, the
+    downloaded list), so a link waiting under one of those names in a folder
+    that came with the wallet would send that write to a file somewhere else."""
+    for root, dirs, files in os.walk(d):
+        for name in dirs + files:
+            path = os.path.join(root, name)
+            if os.path.islink(path):
+                raise UnsafeWorkdir(
+                    f"{path} is a link to somewhere else, which I never create")
+
+
+def _is_inside(folder, parent):
+    folder, parent = (os.path.normcase(os.path.realpath(p)) for p in (folder, parent))
+    try:
+        return os.path.commonpath([folder, parent]) == parent
+    except ValueError:      # on Windows, two drives have no common path
+        return False
+
+
+FOLDER_IGNORES_PERMISSIONS = "ignores-permissions"
+FOLDER_OUTSIDE_HOME = "outside-home"
+
+
+def folder_open_to_others(d, windows=None, home=None):
+    """Why other accounts on this computer could read folder `d`, as one of the
+    two constants above, or None when nothing says they can.
+
+    Mode 0700 is a request, and not every drive grants it: FAT and exFAT (most
+    USB sticks and SD cards) keep no permissions at all, and some network
+    shares ignore them. Windows has no such mode. A folder there takes its
+    permissions from where it sits, which inside your user folder means you
+    alone and almost anywhere else means every account."""
+    if windows is None:
+        windows = os.name == "nt"
+    if windows:
+        return None if _is_inside(d, home or Path.home()) else FOLDER_OUTSIDE_HOME
+    if stat.S_IMODE(os.stat(d).st_mode) & 0o077:
+        return FOLDER_IGNORES_PERMISSIONS
+    return None
+
+
+# The folder names sync services give the folder they copy to their servers,
+# lower-cased. A folder matches when its name is one of these, or starts with
+# one and goes on with a space, a dash or a bracket: "OneDrive - Example Ltd",
+# "Dropbox (Personal)". "toolbox" and "megaphone" do not match.
+SYNC_FOLDER_NAMES = (
+    ("dropbox", "Dropbox"),
+    ("onedrive", "OneDrive"),
+    ("google drive", "Google Drive"),
+    ("googledrive", "Google Drive"),
+    ("my drive", "Google Drive"),
+    ("icloud drive", "iCloud Drive"),
+    ("iclouddrive", "iCloud Drive"),
+    ("mobile documents", "iCloud Drive"),
+    ("box sync", "Box"),
+    ("pcloud", "pCloud"),
+    ("nextcloud", "Nextcloud"),
+    ("owncloud", "ownCloud"),
+    ("proton drive", "Proton Drive"),
+    ("protondrive", "Proton Drive"),
+    ("mega", "MEGA"),
+    ("megasync", "MEGA"),
+    ("synologydrive", "Synology Drive"),
+    ("tresorit", "Tresorit"),
+    ("syncthing", "Syncthing"),
+)
+ICLOUD_SYNCED_HOME_FOLDERS = ("Desktop", "Documents")
+
+
+def _sync_folder_name(part):
+    for prefix, service in SYNC_FOLDER_NAMES:
+        if part == prefix or (part.startswith(prefix) and part[len(prefix)] in " -("):
+            return service
+    return None
+
+
+def _macos_cloud_storage(parts):
+    """macOS keeps every sync app's folder under ~/Library/CloudStorage, named
+    for the app and the account: GoogleDrive-you@example.com, Box-Box."""
+    for i in range(len(parts) - 2):
+        if parts[i:i + 2] == ["library", "cloudstorage"]:
+            app = parts[i + 2].split("-")[0]
+            return _sync_folder_name(app) or app
+    return None
+
+
+def _icloud_synced_home_folder(folder, home):
+    """iCloud can sync the Desktop and Documents folders where they are. It
+    leaves a link to each one it syncs inside its own folder."""
+    cloud = Path(home) / "Library" / "Mobile Documents" / "com~apple~CloudDocs"
+    for name in ICLOUD_SYNCED_HOME_FOLDERS:
+        if os.path.lexists(cloud / name) and _is_inside(folder, Path(home) / name):
+            return f"iCloud Drive (it syncs your {name})"
+    return None
+
+
+def sync_service_for(folder, home=None, mac=None):
+    """The sync service that would copy `folder` off this machine, by name, or
+    None if nothing about where it sits says one would. The chunks, hash.txt
+    and the place the password was found all live in the working folder, and a
+    synced folder hands them to that service as they are written. This goes by
+    the names those services give their folders, so it misses a folder synced
+    under a name of its owner's choosing, and it cannot see a backup program."""
+    if mac is None:
+        mac = sys.platform == "darwin"
+    home = home or Path.home()
+    parts = [part.lower() for part in Path(os.path.realpath(folder)).parts]
+    named = _macos_cloud_storage(parts) or next(
+        (service for service in map(_sync_folder_name, parts) if service), None)
+    if named or not mac:
+        return named
+    return _icloud_synced_home_folder(folder, home)
+
+
 def enter_workdir(ram=False):
     """Switch into the working directory where every generated file lives. With
     ram=True and a tmpfs available, that directory is in RAM (nothing touches the
@@ -127,6 +264,7 @@ def enter_workdir(ram=False):
     if hasattr(os, "umask"):
         os.umask(0o077)
     _own_private_dir(d)
+    _refuse_links_inside(d)
     os.chdir(d)
     _IN_WORKDIR = True
     _WORKDIR_PATH = d
@@ -227,17 +365,44 @@ def wipe_workdir(workdir):
 
 
 PROBE_HOSTS = ("1.1.1.1", "8.8.8.8", "9.9.9.9")   # Cloudflare, Google, Quad9
+# Addresses set aside for documentation (RFC 5737, RFC 3849): the internet
+# carries no route to them, so asking how to reach one says whether this machine
+# has a way off itself without there being anyone at the other end.
+ROUTE_PROBES = ("192.0.2.1", "2001:db8::1")
+
+
+def _route_off_this_machine():
+    """True if the system would send a packet for a public address out through
+    some network. connect() on a UDP socket only consults the routing table and
+    sends nothing. This catches what the handshakes in network_reachable miss:
+    a machine that is on a network but can't open those three addresses. Tails
+    is the case that matters, since its firewall lets nothing out except
+    through Tor, so a Tails session that is online would otherwise read as
+    offline. A VPN or a tether left running counts as a way off the machine
+    too, which is the safe direction to be wrong in."""
+    for address in ROUTE_PROBES:
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        try:
+            with socket.socket(family, socket.SOCK_DGRAM) as probe:
+                probe.connect((address, 9))
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def network_reachable(hosts=PROBE_HOSTS, port=443, timeout=1.5):
-    """Best-effort check for a live network: a bare TCP handshake to each of a
-    few fixed IPs, online if any one opens. No HTTP, no DNS lookup, nothing
+    """Best-effort check for a live network. First the routing table (see
+    _route_off_this_machine): a route off this machine counts as online and
+    nothing is sent. Only without one, a bare TCP handshake to each of a few
+    fixed IPs, online if any one opens. No HTTP, no DNS lookup, nothing
     identifying is sent - just whether a socket opens. Trying several addresses
     (not one) means a single blocked route can't masquerade as being offline,
     which is the dangerous direction here: it would let a secret show on a
-    machine that is really online. True on the first successful connect; only
-    every host failing or timing out is treated as offline. Still a heuristic (a
-    captive portal or VPN can fool it), never a guarantee."""
+    machine that is really online. Only no route and every host failing or
+    timing out is treated as offline. Still a heuristic, never a guarantee."""
+    if _route_off_this_machine():
+        return True
     if isinstance(hosts, str):
         hosts = (hosts,)
     for host in hosts:
@@ -301,16 +466,20 @@ __all__ = [
     "ram_workdir_base", "ram_workdir", "in_ram_mode", "current_workdir", "secure_delete", "SHRED_BLOCK",
     "UnsafeWorkdir",
     "unsafe_wipe_target", "wipe_workdir",
-    "network_reachable", "PROBE_HOSTS",
+    "network_reachable", "PROBE_HOSTS", "ROUTE_PROBES", "forbid_core_dumps",
+    "folder_open_to_others", "FOLDER_IGNORES_PERMISSIONS", "FOLDER_OUTSIDE_HOME",
+    "sync_service_for", "SYNC_FOLDER_NAMES",
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
     "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",
-    "FRAG_ENDINGS_FILE", "MASK_FILE",
+    "FRAG_ENDINGS_FILE", "MASK_FILE", "growing_mask_keyspace",
+    "RULE_FUNCTIONS_MAX", "chunks_a_rule_can_carry",
     "SMALL_BASE", "MALWARE_PHRASE", "THANKS_CONTACT", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
     "read_pinned_checksum", "resolve_tool", "_inside_workdir", "platform_label", "_wants_ignore_opencl",
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file", "_require_https", "unsafe_hashcat_args",
+    "SEARCH_LONG_OPTIONS", "SEARCH_SHORT_FLAGS", "SEARCH_SHORT_VALUED",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
-    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "confirmed_wif", "decode_plain", "decrypt_best",
+    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best", "bytes_from_shown",
     "WS_CHARSET_HEX", "ws_trailings",
     "log", "load_prefs", "save_prefs", "_human",
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
@@ -318,7 +487,7 @@ __all__ = [
     "_fast_wordmask", "record_speed", "last_speed", "human_duration",
     "_file_fingerprint", "_signature", "_batch_signature", "_args_seen", "_batch_completed",
     "_batch_cracked", "_batch_crack_position", "_amplifier",
-    "restore_path", "resume_flags", "_escape_literal",
+    "restore_path", "resume_flags", "can_resume", "_escape_literal",
     "describe_shape", "_length_choices", "_mask_of", "_enumerate_side",
     "compile_shape", "decrypt_to_wif", "build_cmd", "clean_path",
     "_append_rule", "affix_stats", "cumulative_tried", "explain_run",
@@ -434,6 +603,32 @@ def backend_flags(hashcat):
     if _wants_ignore_opencl(info):
         _BACKEND_FLAGS = ["--backend-ignore-opencl"]
     return _BACKEND_FLAGS
+
+
+_CAN_RESUME = None
+
+
+def can_resume(hashcat):
+    """True when this hashcat can pick a stopped batch back up (asked once).
+
+    That takes --restore-position, new in hashcat 8: it takes the position, and
+    the folder to run in, from the restore file and runs the command we give
+    it there. Before 8 the one way to resume is --restore, which runs whatever
+    command line the restore file holds, so a file in the working folder would
+    pick hashcat's options, the ones that write the password out included
+    (hashcat fixed this as CVE-2026-68766). On those versions a stopped batch
+    starts over instead."""
+    global _CAN_RESUME
+    if _CAN_RESUME is not None:
+        return _CAN_RESUME
+    try:
+        listing = subprocess.run([hashcat, "--help"], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, errors="replace", timeout=60).stdout
+    except Exception:
+        listing = ""
+    _CAN_RESUME = "--restore-position" in listing
+    return _CAN_RESUME
 
 
 def extract_hash(key_path):
@@ -660,17 +855,29 @@ def wif_checksum_ok(token):
     return hashlib.sha256(hashlib.sha256(body).digest()).digest()[:4] == checksum
 
 
+def wif_keys(text):
+    """The private keys in a decrypted export, in file order, and how many of
+    its other lines are not one. A line is a key only when its first word
+    passes the Base58Check test, so nothing else in the file is ever handed on
+    as a key. Blank lines and the '#' comment header MultiBit writes are
+    expected and not counted."""
+    keys, others = [], 0
+    for line in (text or "").splitlines():
+        words = line.split()
+        if not words or words[0].startswith("#"):
+            continue
+        if wif_checksum_ok(words[0]):
+            keys.append(words[0])
+        else:
+            others += 1
+    return keys, others
+
+
 def confirmed_wif(text):
-    """True if `text` holds at least one line whose first token is a checksum-valid
-    WIF key. Used at the reveal gate, so a wrong password's random output is never
-    shown as if it were the private key."""
-    if not text:
-        return False
-    for line in text.splitlines():
-        parts = line.split()
-        if parts and wif_checksum_ok(parts[0]):
-            return True
-    return False
+    """True if `text` holds at least one checksum-valid WIF key. Used at the
+    reveal gate, so a wrong password's random output is never shown as if it
+    were the private key."""
+    return bool(wif_keys(text)[0])
 
 
 def decode_plain(text):
@@ -797,6 +1004,22 @@ def mask_keyspace(mask):
     return total
 
 
+def _mask_lengths(mask):
+    """The mask at every length hashcat's --increment would try: its first
+    position alone, its first two, and so on up to all of it."""
+    positions, at = [], 0
+    while at < len(mask):
+        step = 2 if mask[at] == "?" and at + 1 < len(mask) else 1
+        positions.append(mask[at:at + step])
+        at += step
+    return ["".join(positions[:length]) for length in range(1, len(positions) + 1)]
+
+
+def growing_mask_keyspace(mask):
+    """How many strings a mask matches when it runs with --increment."""
+    return sum(mask_keyspace(shorter) for shorter in _mask_lengths(mask))
+
+
 _LINE_COUNTS = {}
 
 
@@ -817,6 +1040,17 @@ def rule_count(path):
     n = sum(1 for line in Path(path).read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.strip().startswith("#"))
     return max(n, 1)
+
+
+# hashcat drops a rule with more functions than this from a rule file and
+# carries on with the rest, and a chunk costs one function a character.
+RULE_FUNCTIONS_MAX = 31
+
+
+def chunks_a_rule_can_carry(words_path):
+    """The chunks in a file that fit in one hashcat rule."""
+    chunks = Path(words_path).read_text(encoding="utf-8").splitlines()
+    return [chunk for chunk in chunks if chunk and len(chunk) <= RULE_FUNCTIONS_MAX]
 
 
 def _prepend_rule(word):
@@ -994,6 +1228,23 @@ def write_append_rules(words_path, out_path=WORKSHOP_RULE_FILE):
     return len(rules)
 
 
+def _off_the_option_parser(charset, mask):
+    """(charset flags, mask) with the mask fit to be a command-line word.
+
+    hashcat reads any word that starts with a dash as options. A mask built
+    from the chunk '-office' and two digits would be taken as '-o ffice?d?d':
+    save what you find to a file of that name. hashcat then runs its default
+    mask instead, writes a match to that file and prints nothing, so the search
+    reports no match while the password sits on disk. A leading dash is
+    therefore spelled as a custom charset holding only the dash, which guesses
+    exactly the same strings. The slot is the first one the flags leave free;
+    they are filled in order, which _split_custom_charsets relies on too."""
+    if not mask.startswith("-"):
+        return charset, mask
+    slot = str(len(charset) // 2 + 1)
+    return charset + ["-" + slot, "-"], "?" + slot + mask[1:]
+
+
 def compile_attempt(left, right):
     """Turn a two-part composition into (hashcat_args, keyspace, label)."""
     parts = [p for p in (left, right) if p[0] != "none"]
@@ -1001,17 +1252,22 @@ def compile_attempt(left, right):
         raise ValueError("nothing to try")
     if len(parts) == 1:
         kind, value, size, label = parts[0]
-        mode = "3" if kind == "mask" else "0"
-        return (["-a", mode, value], size, label)
+        if kind != "mask":
+            return (["-a", "0", value], size, label)
+        charset, mask = _off_the_option_parser([], value)
+        return (charset + ["-a", "3", mask], size, label)
     (ak, av, asz, al), (bk, bv, bsz, bl) = parts
     label = f"{al} + {bl}"
     size = asz * bsz
     if ak == "list" and bk == "mask":
-        return (["-a", "6", av, bv], size, label)
+        charset, mask = _off_the_option_parser([], bv)
+        return (charset + ["-a", "6", av, mask], size, label)
     if ak == "mask" and bk == "list":
-        return (["-a", "7", av, bv], size, label)
+        charset, mask = _off_the_option_parser([], av)
+        return (charset + ["-a", "7", mask, bv], size, label)
     if ak == "mask" and bk == "mask":
-        return (["-a", "3", av + bv], size, label)
+        charset, mask = _off_the_option_parser([], av + bv)
+        return (charset + ["-a", "3", mask], size, label)
     if min(asz, bsz) > WORKSHOP_RULE_CAP:
         # both sides are big word lists: the combinator glues every word of one
         # to every word of the other. The caller shows the (large) size first.
@@ -1040,16 +1296,25 @@ def _sample_chunks(frags, n=3):
 
 
 def write_prepend_rules(words_path, out_path=FRAG_RULE_FILE):
-    """Turn a list of chunks into a rule file that prepends each one."""
-    rules = [_prepend_rule(w) for w in Path(words_path).read_text(encoding="utf-8").splitlines() if w]
+    """Turn a list of chunks into a rule file that prepends each one hashcat
+    would accept, and return how many that is."""
+    rules = [_prepend_rule(chunk) for chunk in chunks_a_rule_can_carry(words_path)]
     Path(out_path).write_text("\n".join(rules) + "\n", encoding="utf-8")
     return len(rules)
 
 
+def _in_mask_file(mask):
+    """A command-line mask or character set, written so that a mask file reads
+    it the same. On the command line a comma and a backslash are plain
+    characters. In a mask file a comma ends a character-set column and a
+    backslash escapes what follows."""
+    return mask.replace("\\", "\\\\").replace(",", "\\,")
+
+
 def _mask_escape(text):
-    """Make literal text safe inside a hashcat mask: '?' -> '??', and escape
-    backslash and comma (comma separates custom charsets in a mask file)."""
-    return text.replace("\\", "\\\\").replace("?", "??").replace(",", "\\,")
+    """Literal text as part of a mask-file line: '?' -> '??', then the comma
+    and backslash as _in_mask_file writes them."""
+    return _in_mask_file(text.replace("?", "??"))
 
 
 _CHARSET_FLAG = {"-1": 0, "-2": 1, "-3": 2, "-4": 3}
@@ -1074,8 +1339,10 @@ def _fast_wordmask(args):
 
     hashcat rejects --custom-charsetX (-1 ?l?u) alongside a mask FILE, so any
     custom charsets move INTO the file as leading comma columns on each line
-    (?l?u,word?1?1) instead of staying on the command line. Anything that isn't
-    this shape is returned unchanged."""
+    (?l?u,word?1?1) instead of staying on the command line. A mask that grows
+    (--increment) is written out one length to a line, so the file says what is
+    searched whatever the installed hashcat makes of --increment beside a mask
+    file. Anything that isn't this shape is returned unchanged."""
     if "-a" not in args or "--hex-charset" in args:
         return args          # a hex-charset hybrid (the whitespace pass) can't be
         #                      folded into a comma-column mask file; run it as-is
@@ -1092,9 +1359,15 @@ def _fast_wordmask(args):
         return args          # a raw-byte list (the MultiBit non-Latin one): let
         #                      hashcat read it natively instead of rewriting it
     charsets, kept = _split_custom_charsets(args[:i])
-    prefix = "".join(c + "," for c in charsets)
+    masks = [mask]
+    if "--increment" in kept or "-i" in kept:
+        if any(option.startswith("--increment-") for option in kept):
+            return args
+        kept = [option for option in kept if option not in ("--increment", "-i")]
+        masks = _mask_lengths(mask)
+    prefix = "".join(_in_mask_file(c) + "," for c in charsets)
     words = [w for w in text.splitlines() if w]
-    lines = [prefix + _mask_escape(w) + mask for w in words]
+    lines = [prefix + _mask_escape(w) + _in_mask_file(m) for w in words for m in masks]
     if any(line.startswith("#") for line in lines):
         return args          # a .hcmask line starting with '#' is read as a
         #                      comment and dropped; run as -a 6 so the chunk (e.g.
@@ -1192,11 +1465,15 @@ def restore_path(args):
     return Path(RUNS_DIR) / f"{_restore_key(args)}.restore"
 
 
-def resume_flags(args):
+def resume_flags(args, resumable):
     """Flags that make a run resumable, and pick up where it left off if it was
-    stopped before. --restore-position takes ONLY the keyspace position from the
-    restore file (not --restore, which in hashcat 8 just prints the stored
-    command and stops)."""
+    stopped before. --restore-position takes the keyspace position from the
+    restore file, changes into the folder recorded there, and runs our command
+    (not --restore, which in hashcat 8 just prints the stored command and
+    stops). A hashcat that cannot resume (see can_resume) is told
+    to keep no restore file at all, since nothing would ever read it."""
+    if not resumable:
+        return ["--restore-disable"]
     rp = restore_path(args)
     flags = ["--session", _restore_key(args), "--restore-file-path", str(rp)]
     if rp.exists():
@@ -1468,7 +1745,7 @@ def plan_incremental(args):
         # a big static list (e.g. rockyou) is never edited, so tracking it line
         # by line would store millions of hashes to no purpose. Leave it
         # untracked: a completed shape is remembered by the frontier, and
-        # mid-run position by hashcat's own --restore.
+        # mid-run position by hashcat's own restore file.
         return ("full", args, None, [])
     run_key = _run_key(args)
     done = completed_hashes(run_key)
@@ -1578,10 +1855,14 @@ def remember_rate(prefs, args, hs):
 
 def probe_speed(hashcat, args, timeout=90):
     """Measure this batch's real rate with hashcat --speed-only, without running
-    the search. Returns guesses/sec, or None if hashcat couldn't be measured."""
+    the search. Returns guesses/sec, or None if hashcat couldn't be measured.
+    hashcat 8 stops before guessing anything here, but the probe still names the
+    real hash and the real lists, so it carries the same write-nothing flags as
+    a batch rather than leaning on that."""
     try:
         out = subprocess.run(
             [hashcat, "-m", MODE, "hash.txt", *args, "--speed-only",
+             "--potfile-disable", "--logfile-disable", "--restore-disable",
              *backend_flags(hashcat)],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout,
@@ -1755,8 +2036,10 @@ def chunk_pool(bases, radius, cap=CHUNK_POOL_CAP):
     for _ in range(max(0, radius)):
         nxt = set()
         for word in frontier:
-            nxt |= _edits1(word)
-        frontier = nxt - pool
+            nxt |= _edits1(word) - pool
+            if len(pool) + len(nxt) >= cap:
+                break
+        frontier = nxt
         pool |= frontier
         if len(pool) >= cap:
             break
@@ -1829,8 +2112,27 @@ def _singular(name):
     return name[:-1] if name.endswith("s") else name
 
 
-def _describe_mask(mask):
-    """A hashcat mask like '?d?d?s' -> ('2 digits, then 1 symbol', '00!')."""
+def _class_words(cls):
+    name = _CLASS_WORD.get(cls, "characters")
+    return name, _singular(name), _CLASS_EG.get(cls, "x")
+
+
+_STRAY_SPACE_WORDS = ("spaces, tabs or line breaks", "space, tab or line break", "")
+
+
+def _sets_known_by_sight(toks):
+    """(plural, singular, sample) for each of ?1 to ?4 in a logged run whose
+    set this tool builds itself: the stray spaces of the first batches. Any
+    other set reads as plain "characters"."""
+    if "--hex-charset" not in toks:
+        return {}
+    return {flag[1]: _STRAY_SPACE_WORDS for flag, value in zip(toks, toks[1:])
+            if flag in _CHARSET_FLAG and value == WS_CHARSET_HEX}
+
+
+def _describe_mask(mask, growing, known_sets):
+    """A hashcat mask like '?d?d?s' -> ('2 digits, then 1 symbol', '00!').
+    growing is --increment, which tries every shorter start of the mask too."""
     desc, example, i = [], [], 0
     while i < len(mask):
         if mask[i] == "?" and i + 1 < len(mask):
@@ -1838,14 +2140,20 @@ def _describe_mask(mask):
             n, i = 1, i + 2
             while mask[i:i + 2] == "?" + cls:
                 n, i = n + 1, i + 2
-            name = _CLASS_WORD.get(cls, "characters")
-            desc.append(f"{n} {name}" if n != 1 else f"1 {_singular(name)}")
-            example.append(_CLASS_EG.get(cls, "x") * n)
+            plural, single, sample = known_sets.get(cls) or _class_words(cls)
+            desc.append(f"{n} {plural}" if n != 1 else f"1 {single}")
+            example.append(sample * n)
         else:
             desc.append(f"the character '{mask[i]}'")
             example.append(mask[i])
             i += 1
-    return ", then ".join(desc), "".join(example)
+    english = ", then ".join(desc)
+    one_run_longer_than_one = len(desc) == 1 and len(mask) > 2
+    if growing and one_run_longer_than_one:
+        english = "up to " + english
+    elif growing and len(desc) > 1:
+        english += ", or any shorter start of that"
+    return english, "".join(example)
 
 
 def _rule_phrase(rule_file):
@@ -1865,7 +2173,7 @@ def _wordlist_phrase(path):
     return f"every word in {Path(path).name}"
 
 
-def _mask_or_file(token):
+def _mask_or_file(token, growing, known_sets):
     """A mode-3 argument is either a mask string or a .hcmask file of masks."""
     if token.endswith(".hcmask"):
         if "chunk" in Path(token).name.lower():
@@ -1873,7 +2181,7 @@ def _mask_or_file(token):
                     "computer tries each combination of a few characters in turn"), ""
         return (f"every combination from the patterns in {Path(token).name}, "
                 f"tried one by one"), ""
-    return _describe_mask(token)
+    return _describe_mask(token, growing, known_sets)
 
 
 def explain_run(signature):
@@ -1881,19 +2189,12 @@ def explain_run(signature):
     (plain_english, example_guess). example_guess is '' when there's nothing
     concrete to show."""
     signature = signature.split(_HASH_MARKER)[0]      # drop the per-wallet marker
-    toks, mode, rule_file, positional = signature.split(), None, None, []
-    i = 0
-    while i < len(toks):
-        tok = toks[i].split("#", 1)[0]          # drop the content fingerprint
-        if tok == "-a" and i + 1 < len(toks):
-            mode, i = toks[i + 1], i + 2
-            continue
-        if tok == "-r" and i + 1 < len(toks):
-            rule_file, i = toks[i + 1].split("#", 1)[0], i + 2
-            continue
-        if not tok.startswith("-"):
-            positional.append(tok)
-        i += 1
+    words = [word.split("#", 1)[0] for word in signature.split()]   # drop each content fingerprint
+    mode, positional_at, rule_at = _parse_attack(words)
+    positional = [words[at] for at in positional_at]
+    rule_file = words[rule_at] if rule_at is not None else None
+    growing = "--increment" in words or "-i" in words
+    known_sets = _sets_known_by_sight(words)
 
     if mode == "0" and positional:
         english = _wordlist_phrase(positional[0])
@@ -1901,13 +2202,13 @@ def explain_run(signature):
             english += _rule_phrase(rule_file)
         return english, ""
     if mode == "3" and positional:
-        return _mask_or_file(positional[0])
+        return _mask_or_file(positional[0], growing, known_sets)
     if mode == "6" and len(positional) >= 2:
-        desc, eg = _describe_mask(positional[1])
-        return f"{_wordlist_phrase(positional[0])}, then {desc}", "<word>" + eg
+        desc, eg = _describe_mask(positional[1], growing, known_sets)
+        return f"{_wordlist_phrase(positional[0])}, then {desc}", eg and "<word>" + eg
     if mode == "7" and len(positional) >= 2:
-        desc, eg = _describe_mask(positional[0])
-        return f"{desc}, then {_wordlist_phrase(positional[1])}", eg + "<word>"
+        desc, eg = _describe_mask(positional[0], growing, known_sets)
+        return f"{desc}, then {_wordlist_phrase(positional[1])}", eg and eg + "<word>"
     if mode == "1" and len(positional) >= 2:
         return (f"{_wordlist_phrase(positional[0])} joined to "
                 f"{_wordlist_phrase(positional[1])}", "")
@@ -2030,7 +2331,8 @@ def compile_shape(segments, wordfile, n_words):
 
         if not word_at:
             mask, size = _mask_of(indexed, lengths)
-            plans.append({"args": charset + ["-a", "3", mask],
+            flags, mask = _off_the_option_parser(charset, mask)
+            plans.append({"args": flags + ["-a", "3", mask],
                           "count": size, "desc": desc})
             continue
 
@@ -2049,10 +2351,12 @@ def compile_shape(segments, wordfile, n_words):
             plans.append({"args": ["-a", "0", wordfile],
                           "count": n_words, "desc": desc})
         elif not before:
-            plans.append({"args": charset + ["-a", "6", wordfile, amask],
+            flags, amask = _off_the_option_parser(charset, amask)
+            plans.append({"args": flags + ["-a", "6", wordfile, amask],
                           "count": n_words * asize, "desc": desc})
         elif not after:
-            plans.append({"args": charset + ["-a", "7", bmask, wordfile],
+            flags, bmask = _off_the_option_parser(charset, bmask)
+            plans.append({"args": flags + ["-a", "7", bmask, wordfile],
                           "count": n_words * bsize, "desc": desc})
         else:
             small, small_mask = ("suffix", after) if asize <= bsize else ("prefix", before)
@@ -2066,11 +2370,13 @@ def compile_shape(segments, wordfile, n_words):
                     "characters / a narrower kind) and I can run it. Or search one "
                     "side at a time.")
             affixes = _enumerate_side(small_mask, lengths)
+            flags, othermask = _off_the_option_parser(
+                charset, bmask if small == "suffix" else amask)
             plans.append({
                 "bake": {"where": small, "affixes": affixes},
-                "othermask": (bmask if small == "suffix" else amask),
+                "othermask": othermask,
                 "mode": ("7" if small == "suffix" else "6"),
-                "charset": charset,
+                "charset": flags,
                 "count": n_words * asize * bsize, "desc": desc})
     return plans, None
 
@@ -2101,6 +2407,18 @@ def decrypt_to_wif(key_path, pw, pw_bytes=None):
     return text if text.strip() else None
 
 
+_SHOWN_BYTE = re.compile(rb"\\x([0-9a-fA-F]{2})")
+
+
+def bytes_from_shown(pw):
+    """The password behind text typed in the notation this tool shows an
+    unprintable byte in: every \\xNN becomes the one byte it stands for. A
+    password found on one machine is carried to the clean one on paper, and a
+    byte with no key on the keyboard can only travel written out like that."""
+    return _SHOWN_BYTE.sub(lambda shown: bytes([int(shown.group(1), 16)]),
+                           pw.encode("utf-8", "surrogateescape"))
+
+
 def decrypt_best(key_path, pw):
     """Reveal the key for a typed or found password, trying the encodings and
     trailing bytes MultiBit might have stored, and keeping whichever decrypts to a
@@ -2110,7 +2428,10 @@ def decrypt_best(key_path, pw):
 
       - pw as UTF-8 (the ordinary case: tried first, nothing else runs if it works)
       - pw high-byte-stripped (multibit_truncate), only when pw has non-ASCII
-      - either of those plus a trailing space / tab / CR / LF run (1-2 bytes), the
+      - pw with each \\xNN read as one byte (bytes_from_shown), only when pw
+        holds that notation; a password that really contains those four
+        characters has already been tried as typed
+      - any of those plus a trailing space / tab / CR / LF run (1-2 bytes), the
         invisible paste artifact
 
     An ordinary password decrypts on the first try, so the extra attempts only run
@@ -2123,6 +2444,9 @@ def decrypt_best(key_path, pw):
     bases = [exact]
     if has_non_ascii(pw):
         bases.append(multibit_truncate(pw))
+    written_out = bytes_from_shown(pw)
+    if written_out != exact:
+        bases.append(written_out)
     for base in bases:
         for tail in [b""] + ws_trailings():
             cand = base + tail
@@ -2134,32 +2458,101 @@ def decrypt_best(key_path, pw):
     return None, None
 
 
-UNSAFE_LONG_OPTIONS = (
-    "outfile", "loopback", "debug-mode", "debug-file", "potfile-path",
-    "brain-client", "brain-server", "brain-server-timer", "brain-client-features",
-    "brain-host", "brain-port", "brain-password", "brain-session",
-    "brain-session-whitelist",
-)
-# -o is --outfile and -z is --brain-client. hashcat's getopt lets either hide
-# behind argument-less short flags in one cluster, e.g. -Oo found.txt.
-_UNSAFE_SHORT_CLUSTER = re.compile(r"^-[hVbIOSM]*[oz]")
+# The hashcat options a batch may carry: the ones that choose what to guess and
+# how hard to drive the hardware. Everything else is refused, the options this
+# tool has never heard of included. A list of the dangerous ones was tried
+# first and fell behind twice: hashcat 8 brought --json (the cracked line
+# becomes a JSON object, which the reader below takes for ordinary output and
+# writes to the detail log) and --encrypt-with-pubkey, and nothing here knew
+# to refuse them. Names from hashcat 6 and 7 are kept so an older install
+# still works.
+SEARCH_LONG_OPTIONS = frozenset({
+    "attack-mode", "rules-file", "rule-left", "rule-right",
+    "generate-rules", "generate-rules-func-min", "generate-rules-func-max",
+    "generate-rules-func-sel", "generate-rules-seed",
+    "custom-charset1", "custom-charset2", "custom-charset3", "custom-charset4",
+    "custom-charset5", "custom-charset6", "custom-charset7", "custom-charset8",
+    "hex-charset", "hex-wordlist", "encoding-from", "encoding-to",
+    "increment", "increment-min", "increment-max",
+    "markov-disable", "markov-classic", "markov-inverse", "markov-threshold",
+    "skip", "limit", "runtime", "slow-candidates", "keep-guessing",
+    "wordlist-autohex-disable", "outfile-autohex-disable",
+    "optimized-kernel-enable", "multiply-accel-disable", "workload-profile",
+    "kernel-accel", "kernel-loops", "kernel-threads", "segment-size",
+    "bitmap-min", "bitmap-max", "cpu-affinity", "hook-threads", "spin-damp",
+    "backend-devices", "backend-devices-virtmulti", "backend-devices-virthost",
+    "backend-vector-width", "backend-ignore-cuda", "backend-ignore-hip",
+    "backend-ignore-metal", "backend-ignore-opencl",
+    "opencl-device-types", "opencl-devices", "opencl-platforms", "opencl-vector-width",
+    "hwmon-disable", "hwmon-temp-abort", "metal-compiler-runtime",
+    "force", "self-test-disable", "deprecated-check-disable", "quiet",
+    "status", "status-json", "status-timer",
+    "potfile-disable", "logfile-disable", "restore-disable",
+})
+SEARCH_SHORT_FLAGS = frozenset("OMSi")
+SEARCH_SHORT_VALUED = frozenset("arjkgtslwcnuTdDYR12345678")
+
+
+def _is_search_option(arg):
+    """True if this one command-line word is a hashcat option that only shapes
+    the search. Long options must be spelled out in full: hashcat itself
+    accepts any unambiguous prefix, so a shortened name means whatever the
+    installed version makes of it. A cluster of short flags is read the way
+    hashcat's getopt reads it, flag by flag, stopping at the first one that
+    takes a value (the rest of the word is that value)."""
+    if arg.startswith("--"):
+        return arg[2:].split("=", 1)[0] in SEARCH_LONG_OPTIONS
+    for flag in arg[1:]:
+        if flag in SEARCH_SHORT_VALUED:
+            return True
+        if flag not in SEARCH_SHORT_FLAGS:
+            return False
+    return True
+
+
+# Word list, two lists, mask, and the two hybrids: the attack modes this tool
+# builds. hashcat 8 added mode 8, which loads the library its first word names,
+# so a mode is passed on only if it is one of these.
+ATTACK_MODES = frozenset("01367")
+
+
+def _attack_modes_asked_for(args):
+    """Every value given to -a or --attack-mode, read the way hashcat's getopt
+    reads the words: attached (-a3, -Oa3, --attack-mode=3) or as the word that
+    follows."""
+    asked = []
+    for at, arg in enumerate(args):
+        following = args[at + 1] if at + 1 < len(args) else ""
+        if arg.startswith("--"):
+            name, attached, value = arg[2:].partition("=")
+            if name == "attack-mode":
+                asked.append(value if attached else following)
+        elif arg.startswith("-"):
+            for position, flag in enumerate(arg[1:], 2):
+                if flag in SEARCH_SHORT_VALUED:
+                    if flag == "a":
+                        asked.append(arg[position:] or following)
+                    break
+    return asked
 
 
 def unsafe_hashcat_args(args):
-    """The hand-written hashcat arguments that would break the tool's promises:
-    ones that write the cracked password (or the word and rule that produced it)
-    to a file, and the "brain" options, which send every candidate's hash to a
-    server. hashcat accepts any unambiguous prefix of a long option, so --outf
-    counts as --outfile."""
-    bad = []
-    for arg in args:
-        if arg.startswith("--"):
-            name = arg[2:].split("=", 1)[0]
-            if name and any(option.startswith(name) for option in UNSAFE_LONG_OPTIONS):
-                bad.append(arg)
-        elif _UNSAFE_SHORT_CLUSTER.match(arg):
-            bad.append(arg)
-    return bad
+    """The hashcat arguments this tool will not pass on: every option outside
+    SEARCH_LONG_OPTIONS and the two short sets, and an attack mode outside
+    ATTACK_MODES. That takes in the ones that put
+    the cracked password (or the word and rule that produced it) in a file, the
+    ones that change how hashcat prints it, the "brain" options, which send
+    every candidate's hash to a server, a different hash mode or a bridge
+    plugin, the ones that move hashcat's own session and cache files, and a
+    bare "--", after which hashcat reads the safety flags this tool appends as
+    file names. Applied to arguments typed after --run and to a batch read
+    back from the working folder. Masks, word lists and option values are not
+    options and pass, unless one starts with a dash; write those as
+    --custom-charset1=-_ so the value stays attached."""
+    refused = [arg for arg in args
+               if arg.startswith("-") and len(arg) > 1 and not _is_search_option(arg)]
+    return refused + [f"-a {mode}".rstrip() for mode in _attack_modes_asked_for(args)
+                      if mode not in ATTACK_MODES]
 
 
 def build_cmd(hashcat, args):

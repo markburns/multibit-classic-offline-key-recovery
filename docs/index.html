@@ -36,7 +36,7 @@
   <p class="sub">A step-by-step helper for recovering the password to your own MultiBit Classic wallet. Watch a full run of each path below.</p>
 
   <h2>On this machine</h2>
-  <p class="cap">Crack the password, reveal the key, and sweep the coins — all here, offline.</p>
+  <p class="cap">Crack the password, reveal the key and sign the sweep, all here and offline.</p>
   <div class="player" id="player-here"></div>
 
   <h2>On a clean Tails machine</h2>
@@ -62,13 +62,13 @@
 <script src="vendor/asciinema-player.min.js?v=3.19.0"></script>
 <script>
   const opts = {
-    cols: 73, rows: 30,
+    cols: 80, rows: 30,
     autoPlay: false, loop: false, preload: true,
     idleTimeLimit: 1.5, speed: 1.3, fit: "width",
     theme: "asciinema"
   };
   AsciinemaPlayer.create("demo.cast", document.getElementById("player-here"), opts);
-  AsciinemaPlayer.create("tails-demo.cast", document.getElementById("player-tails"), { ...opts, cols: 132 });
+  AsciinemaPlayer.create("tails-demo.cast", document.getElementById("player-tails"), opts);
   AsciinemaPlayer.create("unattended.cast", document.getElementById("player-search"), { ...opts, cols: 132 });
 </script>
 </body>

@@ -17,6 +17,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -28,6 +29,10 @@ import recover_ui as ui
 HASHCAT = shutil.which("hashcat")
 OPENSSL = shutil.which("openssl")
 REASON = "needs hashcat and openssl on PATH"
+
+# Set in CI, where a failure cannot be re-run by hand: what hashcat itself said
+# is then in the log beside the test that failed.
+SHOW_HASHCAT_OUTPUT = bool(os.environ.get("SHOW_HASHCAT_OUTPUT"))
 
 # A base58-ish plaintext, so a cracked key decodes to something WIF-shaped - the
 # same shape a real MultiBit key holds.
@@ -46,10 +51,17 @@ def forge_wallet(password):
     Path("hash.txt").write_text(core.extract_hash("wallet.key") + "\n")
 
 
+def sessionless(args):
+    """The command for a batch that is not testing resume. Without a session of
+    its own hashcat keeps hashcat.restore in its profile folder, outside the
+    test's temp dir, and rotates a dated copy there on every run."""
+    return core.build_cmd(HASHCAT, args) + ["--restore-disable"]
+
+
 def run_cmd(cmd, interrupt_when=None):
-    """Run a hashcat command, folding its --status-json into a list of progress
-    [done, total] pairs. interrupt_when(done) -> True sends one SIGINT. Returns
-    (returncode, progress_pairs, cracked_password_or_None)."""
+    """Run a hashcat command, collecting each --status-json line it prints.
+    interrupt_when(status) -> True sends one SIGINT. Returns
+    (returncode, statuses, cracked_password_or_None)."""
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, bufsize=1)
     progress, cracked, fired = [], None, False
@@ -64,12 +76,18 @@ def run_cmd(cmd, interrupt_when=None):
                 except ValueError:
                     continue
                 progress.append(obj)
-                done = (obj.get("progress") or [0])[0]
-                if interrupt_when and not fired and interrupt_when(done):
+                if interrupt_when and not fired and interrupt_when(obj):
                     proc.send_signal(signal.SIGINT)
                     fired = True
+                continue
+            if SHOW_HASHCAT_OUTPUT and piece:
+                print("    hashcat: " + piece, file=sys.stderr)
     proc.stdout.close()
     proc.wait()
+    if SHOW_HASHCAT_OUTPUT:
+        if progress:
+            print("    hashcat: last status " + json.dumps(progress[-1])[:400], file=sys.stderr)
+        print(f"    hashcat exit code {proc.returncode}", file=sys.stderr)
     return proc.returncode, progress, cracked
 
 
@@ -87,8 +105,28 @@ class HashcatIntegrationTests(unittest.TestCase):
         # the format, the extractor and build_cmd all line up on a real crack
         forge_wallet("sesame")
         Path("words.txt").write_text("nope\nsesame\nalso-no\n")
-        rc, _prog, pw = run_cmd(core.build_cmd(HASHCAT, ["-a", "0", "words.txt"]))
+        rc, _prog, pw = run_cmd(sessionless(["-a", "0", "words.txt"]))
         self.assertEqual(pw, "sesame")
+
+    def test_a_shape_that_starts_with_a_dash_cracks_and_saves_nothing(self):
+        # regression: the mask '-ob?d' went to hashcat as a command-line word and
+        # was read as '-o b?d'. hashcat then ran its default mask, wrote a match
+        # to a file called 'b?d' and printed nothing, so the tool saw no match.
+        forge_wallet("-ob7")
+        before = set(os.listdir("."))
+        (plan,), _reason = core.compile_shape([("lit", "-ob"), ("set", "d", 1, 1)], "unused", 1)
+        rc, _prog, pw = run_cmd(sessionless(plan["args"]))
+        self.assertEqual(pw, "-ob7")
+        self.assertEqual(set(os.listdir(".")) - before, set())
+
+    def test_a_word_then_a_dash_then_digits_cracks(self):
+        forge_wallet("bravo-42")
+        Path("words.txt").write_text("alpha\nbravo\n")
+        (plan,), _reason = core.compile_shape(
+            [("word",), ("lit", "-"), ("set", "d", 2, 2)], "words.txt", 2)
+        for args in (plan["args"], core._fast_wordmask(plan["args"])):
+            rc, _prog, pw = run_cmd(sessionless(args))
+            self.assertEqual(pw, "bravo-42", args)
 
     def test_letters_mask_batch_runs_without_code_254(self):
         # regression: -1 ?u -a 6 word ?1?1 used to hit hashcat 254 ("custom
@@ -97,33 +135,97 @@ class HashcatIntegrationTests(unittest.TestCase):
         forge_wallet("catZZ")
         Path("words.txt").write_text("cat\ndog\n")
         args = core._fast_wordmask(["-1", "?u", "-a", "6", "words.txt", "?1?1"])
-        rc, _prog, pw = run_cmd(core.build_cmd(HASHCAT, args))
+        rc, _prog, pw = run_cmd(sessionless(args))
         self.assertNotEqual(rc, 254)
         self.assertEqual(pw, "catZZ")
 
-    def test_wordlist_rules_resumes_past_the_interrupt_point(self):
-        # regression: resume used to drop the whole batch (wrong flag). Build a
-        # batch big enough to interrupt mid-run, stop it, re-run, and check it
-        # starts from the checkpoint - not zero - and finishes clean.
+    RULES_PER_WORD = 250
+
+    def _stopped_partway(self, password="not-in-this-wordlist-at-all"):
+        """Run a wordlist+rules batch and interrupt it with a restore point
+        inside the list. Returns (args, words).
+
+        hashcat moves the restore point only when a whole chunk of base words
+        is done, and how many words make a chunk depends on the device. On a
+        list too short for the device, the first status arrives with the batch
+        finished or still inside its first chunk, and a restore file left then
+        resumes at the end or at the start, which proves nothing. So the list
+        grows until a run is caught between two chunks."""
+        forge_wallet(password)
+        appended = [f"${a}${b}${c}" for a in "0123456789" for b in "0123456789"
+                    for c in "0123456789"]
+        Path("r.rule").write_text("\n".join(appended[:self.RULES_PER_WORD]) + "\n")
+        args = ["-a", "0", "words.txt", "-r", "r.rule"]
+        for count in (250_000, 1_000_000, 4_000_000):
+            words = [f"w{i:07d}" for i in range(count)]
+            Path("words.txt").write_text("\n".join(words) + "\n")
+
+            def inside(status):
+                return 0 < status.get("restore_point", 0) < count
+
+            _rc, statuses, _pw = run_cmd(
+                core.build_cmd(HASHCAT, args) + core.resume_flags(args, True),
+                interrupt_when=inside)
+            if core.restore_path(args).exists() and any(inside(s) for s in statuses):
+                return args, words
+            core.restore_path(args).unlink(missing_ok=True)
+        self.fail("this device finished every list before hashcat reported a restore point inside it")
+
+    def _needs_a_hashcat_that_resumes(self):
+        if not core.can_resume(HASHCAT):
+            self.skipTest("this hashcat has no --restore-position (new in hashcat 8)")
+
+    def test_a_resumed_batch_does_not_search_its_first_part_again(self):
+        # regression: resume used to drop the whole batch (wrong flag), and a
+        # later version of this test passed on a batch that had already
+        # finished when it was interrupted. The proof here does not depend on
+        # how fast the device is: after the batch is stopped partway, the
+        # password is planted in the part already searched. Resumed, the batch
+        # must not find it. Run from the start, the same batch must.
+        self._needs_a_hashcat_that_resumes()
+        args, words = self._stopped_partway(password="zebra05000")
+        resumed = core.build_cmd(HASHCAT, args) + core.resume_flags(args, True)
+        self.assertIn("--restore-position", resumed)
+        restore = core.restore_path(args)
+
+        words[5] = "zebra05"
+        Path("words.txt").write_text("\n".join(words) + "\n")
+
+        rc, _statuses, found = run_cmd(resumed)
+        self.assertIsNone(found, "the resumed run went back over the start of the list")
+        self.assertEqual(rc, 1, "the resumed run should reach the end of the list")
+        self.assertFalse(restore.exists(), "finishing should clear the restore point")
+
+        from_the_start = core.build_cmd(HASHCAT, args) + core.resume_flags(args, True)
+        self.assertNotIn("--restore-position", from_the_start)
+        _rc, _statuses, found = run_cmd(from_the_start)
+        self.assertEqual(found, "zebra05000", "run from the start, the batch does find it")
+
+    def test_a_hashcat_that_cannot_resume_keeps_no_restore_file_and_starts_over(self):
+        # hashcat before 8 resumes only with --restore, which runs the command
+        # line stored in the restore file. The tool never passes that: it keeps
+        # no restore file there, and a stopped batch is searched again in full.
+        if core.can_resume(HASHCAT):
+            self.skipTest("this hashcat resumes with --restore-position")
         forge_wallet("not-in-this-wordlist-at-all")
         Path("words.txt").write_text("\n".join(f"w{i:05d}" for i in range(60000)) + "\n")
         Path("r.rule").write_text("\n".join(f"${a}${b}${c}"
                                             for a in "0123" for b in "0123"
-                                            for c in "0123456789") + "\n")  # 320 rules
+                                            for c in "0123456789") + "\n")
         args = ["-a", "0", "words.txt", "-r", "r.rule"]
 
-        cut = 8_000_000
-        rc1, prog1, _ = run_cmd(core.build_cmd(HASHCAT, args) + core.resume_flags(args),
-                                interrupt_when=lambda done: done >= cut)
-        stopped_at = prog1[-1]["progress"][0]
-        self.assertTrue(core.restore_path(args).exists(), "interrupt should leave a restore point")
-        self.assertIn("--restore-position", core.resume_flags(args))
+        run_cmd(core.build_cmd(HASHCAT, args) + core.resume_flags(args, False),
+                interrupt_when=lambda status: status["progress"][0] > 0)
+        self.assertEqual(os.listdir(core.RUNS_DIR), [], "there is nothing to keep a restore file for")
 
-        rc2, prog2, _ = run_cmd(core.build_cmd(HASHCAT, args) + core.resume_flags(args))
-        resumed_first = prog2[0]["progress"][0]
-        self.assertGreater(resumed_first, cut // 2, "resume restarted near zero")
-        self.assertEqual(rc2, 1, "resumed run should exhaust the keyspace")
-        self.assertFalse(core.restore_path(args).exists(), "finish should clear the restore point")
+        said = self._silence_ui()
+        out = ui.run_attack(HASHCAT, args, "x", count=None, confirm=False)
+        blob = "\n".join(said)
+        self.assertNotIn("picking up", blob)
+        self.assertNotIn("couldn't pick up", blob)
+        self.assertIn("no match", blob, "the batch should run through to its end")
+        self.assertIsNone(out)
+        self.assertEqual(os.listdir(core.RUNS_DIR), [])
 
     def test_build_shape_chunk_symbols_common_word_cracks(self):
         # regression: "chunk + symbols + a common word" used to be rejected as
@@ -137,7 +239,7 @@ class HashcatIntegrationTests(unittest.TestCase):
         self.addCleanup(lambda: setattr(ui, "_common_words_path", orig))
         seg = [("chunks",), ("set", "s", 2, 2), ("common",)]
         built = ui._compile_built(seg, "frags.txt", "rockyou.txt" if Path("rockyou.txt").exists() else "common.txt")
-        _rc, _prog, pw = run_cmd(core.build_cmd(HASHCAT, built["args"]))
+        _rc, _prog, pw = run_cmd(sessionless(built["args"]))
         self.assertEqual(pw, "myprefix!@andmore")
 
     def _silence_ui(self):
@@ -157,18 +259,10 @@ class HashcatIntegrationTests(unittest.TestCase):
         # jumps back there on resume. When state moved into ./tmp, resume looked
         # for the word list in the OLD dir, hit 254, and the batch was lost.
         # run_attack must notice the dead resume and run the batch from scratch.
-        forge_wallet("not-in-this-wordlist-at-all")
-        Path("words.txt").write_text("\n".join(f"w{i:05d}" for i in range(60000)) + "\n")
-        Path("r.rule").write_text("\n".join(f"${a}${b}${c}"
-                                            for a in "0123" for b in "0123"
-                                            for c in "0123456789") + "\n")
-        args = ["-a", "0", "words.txt", "-r", "r.rule"]
+        self._needs_a_hashcat_that_resumes()
+        args, _words = self._stopped_partway()
         base = os.getcwd()
-
-        run_cmd(core.build_cmd(HASHCAT, args) + core.resume_flags(args),
-                interrupt_when=lambda done: done >= 8_000_000)
         restore = core.restore_path(args)
-        self.assertTrue(restore.exists(), "interrupt should leave a restore point")
 
         # migrate state into ./tmp, exactly as the tool now does; base loses the
         # word list, so resume (which jumps back to base) can't find it.
@@ -188,6 +282,35 @@ class HashcatIntegrationTests(unittest.TestCase):
         self.assertIsNone(out)
         self.assertFalse(core.restore_path(args).exists(), "stale restore should be dropped")
 
+    def test_a_win_in_a_mask_file_can_be_shown_again_on_this_hashcat(self):
+        # regression: showing the password again jumped back in with --skip,
+        # which hashcat before version 8 refuses beside a mask file
+        forge_wallet("bravo7")
+        Path("masks.hcmask").write_text("alpha?d\nbravo?d\n")
+        self._silence_ui()
+        found = ui.run_attack(HASHCAT, ["-a", "3", "masks.hcmask"], "x", count=None, confirm=False)
+        self.assertEqual(found, "bravo7")
+        self.assertEqual(self._shown_again_from(1), "bravo7")
+
+    def test_a_win_in_a_growing_mask_can_be_shown_again_on_this_hashcat(self):
+        # the other kind of batch hashcat before version 8 will not jump into
+        forge_wallet("742")
+        self._silence_ui()
+        found = ui.run_attack(HASHCAT, ["--increment", "-a", "3", "?d?d?d"], "x",
+                              count=None, confirm=False)
+        self.assertEqual(found, "742")
+        self.assertEqual(self._shown_again_from(1), "742")
+
+    def _shown_again_from(self, position):
+        # a batch this small is stored as won at position 0, and a replay from
+        # there asks hashcat for no jump; a real win lies further in
+        prefs = ui.load_prefs()
+        prefs["winner"]["near"] = position
+        ui.save_prefs(prefs)
+        self.addCleanup(setattr, ui, "WINNER_SKIP_MARGIN", ui.WINNER_SKIP_MARGIN)
+        ui.WINNER_SKIP_MARGIN = 0
+        return ui._reshow_password(HASHCAT)
+
     def test_multi_mask_progress_only_climbs(self):
         # regression: on a mask FILE hashcat reports per-mask progress that
         # resets each mask, so the bar jumped backward. _progress_line folds it
@@ -195,7 +318,7 @@ class HashcatIntegrationTests(unittest.TestCase):
         forge_wallet("never-found-here")
         Path("many.hcmask").write_text("?a?a?a?a?a\n" * 4)
         total = 4 * 95 ** 5
-        cmd = core.build_cmd(HASHCAT, ["-a", "3", "many.hcmask"])
+        cmd = sessionless(["-a", "3", "many.hcmask"])
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, bufsize=1)
         pcts, seen = [], 0

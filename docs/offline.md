@@ -14,18 +14,38 @@ needs no network at all. Here's the air-gapped version:
    `shasum -a 256 rockyou.txt` (Mac) or `sha256sum rockyou.txt` (Linux) must
    print `6dfa76aa0e02303994fd1062d0ac983f0b69ece5474d85a5bba36362e19c1076`.
 2. **Copy the whole folder** (helper, `rockyou.txt`, and your copied `.key`) to a
-   USB stick. Also copy the hashcat installer for the offline machine.
+   USB stick. Also copy the hashcat installer for the offline machine. The
+   offline machine will run what is on that stick, so this step trusts your
+   normal computer. Checking the copy with git on the other side does not
+   help, because the copy brings its own git data
+   ([why](trust.md#run-the-commit-you-read)). If your normal computer may not
+   be clean, see the last paragraph of this page.
 3. **On an offline computer,** one with Wi-Fi off and the cable unplugged,
    install hashcat and run the helper from the stick. It generates the hash and
    does the whole search there. Nothing leaves that machine.
 4. **Write the recovered password on paper.** Don't type it back into the online
    computer. Carry only the paper.
-5. **Sweep on the offline machine, broadcast from a phone.** This keeps the
-   computer offline for good; see below.
+5. **Sign on the offline machine; let an online one do the rest.** This keeps
+   the computer that holds the key offline for good; see below.
 
-No second computer? At least switch Wi-Fi off while the search runs and while the
-key or password is on screen. Turn it back on only to fetch the word list up
-front and to send the coins at the end.
+No second computer? Use one computer in two roles. Its everyday system is the
+online machine, and [Tails](https://tails.net/) started from a USB stick is the
+offline one; you restart between them. Tails starts on most PCs and some older
+Intel Macs, and on
+[no Mac with an Apple chip](https://tails.net/doc/about/requirements/) (M1 or
+later). It keeps nothing when it shuts down, so the wallet holding the key is
+gone after each restart, and you unlock the key again with `sh run.sh --reveal`
+when you come back to sign
+([the steps](moving-your-coins.md#moving-your-coins-the-sweep)). Without Tails
+there is no way to keep the key off a networked system, so at least switch Wi-Fi
+off while the search runs and while the key or password is on screen.
+
+If the clean machine is there because your everyday one may not be clean, get
+the tool onto it from the source. A copy carried over from the everyday machine
+is only as clean as that machine. Download it again on the clean one, then take
+it offline before you run `sh run.sh --reveal`. Your `.key` file is fine to
+carry on a stick: it opens only with the password, and the password travels on
+paper.
 
 One residue to know about: once you've run it, the `tmp/` folder holds the
 chunks you remember in plaintext, and if you carry the folder on a USB stick that
@@ -34,41 +54,57 @@ see [Wiping it all](everyday-use.md#wiping-it-all)), and don't reuse the stick
 for anything else without wiping it first. On amnesic Tails this doesn't apply,
 because nothing is written to disk.
 
-## Broadcasting without putting the computer online
+## Signing without putting the computer online
 
-A signed transaction is **not secret**. It can only move the coins to the
-destination you already picked, and it carries no private key. So you sign it on
-the offline machine and carry just the signed transaction out. The computer never
-connects.
+The machine that holds the key never needs a network, and the machine that has
+one never needs the key. That works because of two facts.
 
-1. **Sign offline.** Sweep in Electrum on the offline machine
-   (`Wallet → Private keys → Sweep`). It builds and signs the transaction but
-   can't broadcast, which is expected. In the transaction window, show it as a
-   **QR code** (the QR button), or save it to the USB stick.
-2. **Broadcast from a phone.** Install the **[Electrum Android app](https://electrum.org/#download)**
-   on your phone (get it only from electrum.org or the official F-Droid/Play
-   listing, and check the signature; fake Electrum apps exist). In the app,
-   `Tools → Load transaction → Scan QR code`, point it at the screen, then
-   Broadcast. The phone is the only thing that goes online.
-3. **Check before you send.** The destination shown in the app must match your
-   wallet's receive address, character for character.
+An **unsigned transaction is not secret**. It names the coins to spend, where
+they go and the fee, and nothing else. A machine that knows only your old
+address can write one, because finding the coins takes the address and the
+blockchain, and no key.
 
-No Android phone? Two fallbacks, both keeping the key offline:
+A **signed transaction is not secret either**. It can only move the coins to the
+destination already written into it, and it carries no private key.
 
-- **USB file.** Save the signed transaction to the stick, open it on any online
-  computer (Electrum: `Tools → Load Transaction → From file`, then Broadcast).
+So the two files cross between the machines on a USB stick, and the key stays
+where it is:
+
+1. **Online: write it.** A watching-only wallet made from your old address
+   finds the coins and writes the transaction. Save it to the stick as a file.
+2. **Offline: check it, then sign it.** The wallet that holds the key loads the
+   file. Read the destination and the fee on this machine, because the online
+   one could have written anything. Sign, and save the signed file.
+3. **Online: send it.** The watching-only wallet loads the signed file and
+   broadcasts it.
+
+[Moving your coins](moving-your-coins.md#moving-your-coins-the-sweep) has the
+steps in Electrum, and the helper paces you through them. Electrum's own name
+for the arrangement is
+[cold storage](https://electrum.readthedocs.io/en/latest/coldstorage.html).
+
+Electrum's one-step `Wallet → Private keys → Sweep` is no use on the offline
+machine. It asks a server which coins the key holds, and offline there is no
+server to ask.
+
+Open nothing else from that stick on the offline machine, and don't reuse it
+for anything until it has been wiped.
+
+### Other ways to send the signed transaction
+
+The online wallet that wrote the transaction is the natural one to send it.
+Two fallbacks, both keeping the key offline:
+
 - **Block explorer.** Paste the signed transaction's raw hex into the
   **Broadcast Transaction** page, [mempool.space/tx/push](https://mempool.space/tx/push)
   (or Blockstream's equivalent), and click Broadcast. It isn't on the main
   dashboard; you need that page. No wallet needed.
+- **A phone.** Show the signed transaction as a QR code and scan it with a
+  wallet app that can broadcast one. A QR code is fine for a signed
+  transaction. It is the unsigned one that must travel as a file, because the
+  QR code drops the data the offline wallet needs to check the fee.
 
 Broadcasting through a public explorer shows that server your IP address
 alongside the transaction. For real privacy, broadcast from your own Bitcoin node
 instead (Bitcoin Core's `sendrawtransaction <hex>`, or Electrum pointed at your
 own node), ideally over Tor. It's overkill for most people.
-
-(iOS has no official Electrum app. Use the USB or block-explorer fallback.)
-
-A QR holds one small transaction fine. A sweep from an address with many tiny
-payments makes a larger transaction that may not fit one QR; use the USB file
-then, which has no size limit and is still not secret.

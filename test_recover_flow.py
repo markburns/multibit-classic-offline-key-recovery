@@ -10,6 +10,7 @@ actions (search, build, sweep) to record that they were reached.
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -18,6 +19,10 @@ from pathlib import Path
 
 import recover_ui
 
+
+# The private key 1 in WIF, a public test value: it passes the Base58Check test
+# the key display applies, and controls nothing anyone would keep coins on.
+FORGED_KEY = "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn"
 
 class FlowHarness(unittest.TestCase):
     def setUp(self):
@@ -33,7 +38,13 @@ class FlowHarness(unittest.TestCase):
         self.patch("network_reachable", lambda *a, **k: False)  # never hit the real net
         self.patch("clear_screen", lambda: None)
         self.patch("_screen_is_a_terminal", lambda: True)
+        self.patch("_session_recorder", lambda: None)
+        self.patch("_remote_session", lambda: False)
         self.patch("_running_as_root", lambda: False)
+        self.patch("forbid_core_dumps", lambda: None)       # leave this process's limits alone
+        self.patch("sync_service_for", lambda folder: None)     # wherever the tests run from,
+        self.patch("folder_open_to_others", lambda folder: None)  # the flow sees a private folder
+        self.patch("can_resume", lambda hashcat: True)      # hashcat 8, unless a test says older
 
     def patch(self, name, value, obj=recover_ui):
         old = getattr(obj, name)
@@ -57,6 +68,11 @@ class FlowHarness(unittest.TestCase):
 
     def screen(self):
         return "\n".join(self.said)
+
+    def prose(self):
+        """The screen as running text, so a sentence can be found whichever
+        way its lines were wrapped."""
+        return " ".join(self.screen().split())
 
 
 class HomeScreenTests(FlowHarness):
@@ -100,6 +116,7 @@ class HomeScreenTests(FlowHarness):
 
     def test_quit_offers_to_wipe_and_declining_keeps_state(self):
         self.patch("unattended", lambda *a, **k: None)
+        self.patch("current_workdir", lambda: Path.cwd())
         self.drive(["0", "n"])             # quit, then decline the wipe offer
         recover_ui.home("hc")
         screen = self.screen()
@@ -137,6 +154,36 @@ class EntryRoutingTests(FlowHarness):
         recover_ui.main()
         self.assertEqual(ran, ["home"])          # setup NOT re-run
 
+    def test_an_unsafe_working_folder_stops_with_a_plain_message(self):
+        def refuse(*a, **k):
+            raise recover_ui.UnsafeWorkdir("tmp/hash.txt is a link")
+        self.patch("enter_workdir", refuse)
+        self.patch("argv", ["recover.py"], obj=sys)
+        self.drive([])
+        with self.assertRaises(SystemExit) as stop:
+            recover_ui.main()
+        self.assertEqual(stop.exception.code, 1)
+        self.assertIn("tmp/hash.txt is a link", self.screen())
+
+    def test_crash_images_are_switched_off_before_anything_else(self):
+        order = []
+        self.patch("forbid_core_dumps", lambda: order.append("no crash images"))
+        self.patch("enter_workdir", lambda *a, **k: order.append("working folder"))
+        self.patch("find_hashcat", lambda: order.append("hashcat") or "hc")
+        self.patch("home", lambda hc: None)
+        Path("hash.txt").write_text("$multibit$1*a*b")
+        self.patch("argv", ["recover.py"], obj=sys)
+        recover_ui.main()
+        self.assertEqual(order, ["no crash images", "working folder", "hashcat"])
+
+    def test_crash_images_are_switched_off_for_the_reveal_too(self):
+        order = []
+        self.patch("forbid_core_dumps", lambda: order.append("no crash images"))
+        self.patch("reveal_standalone", lambda: order.append("reveal"))
+        self.patch("argv", ["recover.py", "--reveal"], obj=sys)
+        recover_ui.main()
+        self.assertEqual(order, ["no crash images", "reveal"])
+
     def test_no_wallet_runs_setup_then_home(self):
         ran = []
         self.patch("first_run_setup", lambda hc: ran.append("setup") or None)
@@ -165,6 +212,86 @@ class EntryRoutingTests(FlowHarness):
         recover_ui.main()
         self.assertEqual(ran, [])
         self.assertIn("No wallet set up yet", self.screen())
+
+
+class FolderChecksTests(FlowHarness):
+    def in_folder(self, synced_by=None, open_because=None, ram=False):
+        self.patch("current_workdir", lambda: Path("recovery") / "tmp")
+        self.patch("in_ram_mode", lambda: ram)
+        self.patch("sync_service_for", lambda folder: synced_by)
+        self.patch("folder_open_to_others", lambda folder: open_because)
+
+    def test_a_synced_folder_stops_unless_the_person_insists(self):
+        self.in_folder(synced_by="Dropbox")
+        self.drive([""])                     # Enter takes the default, which is no
+        with self.assertRaises(SystemExit) as stop:
+            recover_ui.refuse_a_synced_folder()
+        self.assertEqual(stop.exception.code, 1)
+        self.assertIn("synced by Dropbox", self.prose())
+        self.assertIn("the chunks you remember, hash.txt", self.prose())
+
+    def test_insisting_on_a_synced_folder_carries_on(self):
+        self.in_folder(synced_by="OneDrive")
+        self.drive(["y"])
+        recover_ui.refuse_a_synced_folder()
+        self.assertIn("synced by OneDrive", self.prose())
+
+    def test_a_folder_nothing_syncs_is_not_mentioned(self):
+        self.in_folder()
+        self.drive([])
+        recover_ui.refuse_a_synced_folder()
+        recover_ui.warn_if_folder_is_shared()
+        self.assertEqual(self.said, [])
+
+    def test_working_files_kept_in_memory_are_not_in_the_synced_folder(self):
+        self.in_folder(synced_by="Dropbox", ram=True)
+        self.drive([])
+        recover_ui.refuse_a_synced_folder()
+        self.assertEqual(self.said, [])
+
+    def test_a_batch_run_from_a_script_is_warned_but_not_asked(self):
+        self.in_folder(synced_by="Dropbox")
+        self.drive([])
+        recover_ui.refuse_a_synced_folder(ask=False)
+        self.assertIn("synced by Dropbox", self.prose())
+        self.assertNotIn("Carry on here anyway", self.prose())
+
+    def test_a_drive_that_keeps_no_permissions_is_pointed_out(self):
+        self.in_folder(open_because=recover_ui.FOLDER_IGNORES_PERMISSIONS)
+        waited = []
+        self.drive([])
+        self.patch("pause", lambda prompt="": waited.append(prompt))
+        recover_ui.warn_if_folder_is_shared()
+        self.assertIn("can't keep this working folder private", self.prose())
+        self.assertIn("does not keep file permissions", self.prose())
+        self.assertEqual(len(waited), 1)
+
+    def test_a_windows_folder_outside_the_user_folder_is_pointed_out(self):
+        self.in_folder(open_because=recover_ui.FOLDER_OUTSIDE_HOME)
+        self.drive([])
+        recover_ui.warn_if_folder_is_shared(wait=False)
+        self.assertIn("outside your user folder", self.prose())
+
+    def test_the_folder_is_checked_before_hashcat_is_looked_for(self):
+        order = []
+        self.patch("refuse_a_synced_folder", lambda ask=True: order.append(("synced?", ask)))
+        self.patch("warn_if_folder_is_shared", lambda wait=True: order.append(("shared?", wait)))
+        self.patch("find_hashcat", lambda: order.append("hashcat") or "hc")
+        self.patch("_confirm_hashcat_identity", lambda hc: None)
+        self.patch("home", lambda hc: None)
+        Path("hash.txt").write_text("$multibit$1*a*b")
+        self.patch("argv", ["recover.py"], obj=sys)
+        recover_ui.main()
+        self.assertEqual(order, [("synced?", True), ("shared?", True), "hashcat"])
+
+    def test_a_scripted_batch_gets_both_checks_without_a_prompt(self):
+        order = []
+        self.patch("refuse_a_synced_folder", lambda ask=True: order.append(("synced?", ask)))
+        self.patch("warn_if_folder_is_shared", lambda wait=True: order.append(("shared?", wait)))
+        self.patch("run_custom", lambda argv: order.append("batch"))
+        self.patch("argv", ["recover.py", "--run", "--", "-a", "3", "?d"], obj=sys)
+        recover_ui.main()
+        self.assertEqual(order, [("synced?", False), ("shared?", False), "batch"])
 
 
 class SubMenuTests(FlowHarness):
@@ -201,13 +328,13 @@ class RevealTests(FlowHarness):
     def test_reveal_prints_the_wif_from_key_and_password(self):
         Path("w.key").write_text("x")
         self.patch("clean_path", lambda s: "w.key")
-        self.patch("decrypt_best", lambda p, pw: ("Kyfakewifvaluehere extradata", b""))
+        self.patch("decrypt_best", lambda p, pw: (FORGED_KEY + " extradata", b""))
         self.patch("camera_warning", lambda what: True)
         self.patch("sign_walkthrough", lambda: None)
         self.drive(["w.key", "hunter2"])             # key, password (camera stubbed clear)
         recover_ui.reveal_standalone()
         screen = self.screen()
-        self.assertIn("Kyfakewifvaluehere", screen)
+        self.assertIn(FORGED_KEY, screen)
         self.assertIn("not saved", screen)
 
     def test_reveal_reports_a_bad_decrypt_without_crashing(self):
@@ -257,6 +384,17 @@ class ClosingNoteTests(FlowHarness):
         self.assertIn("glad", screen.lower())
         self.assertNotIn("love to hear from you", screen)
 
+    def test_the_old_key_is_not_called_finished_while_it_holds_fork_coins(self):
+        self.patch("THANKS_CONTACT", "")
+        self.drive([])
+        recover_ui.closing_note()
+        screen = self.screen()
+        self.assertNotIn("Retire the old wallet", screen)
+        self.assertIn("Keep the old key secret", screen)
+        self.assertIn("before 1 August 2017", screen)
+        self.assertIn("Bitcoin Cash", screen)
+        self.assertIn("offers to claim", screen)
+
     def test_thanks_line_shows_only_when_a_contact_is_set(self):
         self.patch("THANKS_CONTACT", "https://github.com/example/repo/discussions")
         self.drive([])
@@ -271,13 +409,28 @@ class OfflineNudgeTests(FlowHarness):
         self.patch("network_reachable", lambda *a, **k: True)
         self.drive([])
         recover_ui.warn_if_online("still online")
-        self.assertIn("still reach the internet", self.screen())
+        self.assertIn("still on a network", self.screen())
 
     def test_silent_when_offline(self):
         self.patch("network_reachable", lambda *a, **k: False)
         self.drive([])
         recover_ui.warn_if_online("still online")
-        self.assertNotIn("still reach the internet", self.screen())
+        self.assertNotIn("still on a network", self.screen())
+
+    def test_the_warning_waits_to_be_read_before_the_screen_moves_on(self):
+        self.patch("network_reachable", lambda *a, **k: True)
+        self.drive([])
+        waited = []
+        self.patch("pause", lambda prompt="": waited.append(1))
+        recover_ui.warn_if_online("still online")
+        self.assertEqual(waited, [1])
+
+    def test_nothing_to_wait_for_when_offline(self):
+        self.drive([])
+        waited = []
+        self.patch("pause", lambda prompt="": waited.append(1))
+        recover_ui.warn_if_online("still online")
+        self.assertEqual(waited, [])
 
 
 class ResumeRetryTests(FlowHarness):
@@ -318,6 +471,20 @@ class ResumeRetryTests(FlowHarness):
         self.assertNotIn("--restore-position", batches[1])
         self.assertFalse(rp.exists())                         # stale restore dropped
 
+    def test_the_fresh_run_still_keeps_its_restore_file_in_the_working_folder(self):
+        calls = []
+        Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
+        args = ["-a", "0", "rockyou.txt", "-r", "shape.rule"]
+        recover_ui.restore_path(args).write_text("x")
+        self.drive([])
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", self._fake_popen(calls), obj=recover_ui.subprocess)
+        recover_ui.run_attack("hashcat", args, "x", count=None, confirm=False)
+        fresh = [c for c in calls if "-m" in c][1]
+        self.assertEqual(fresh[fresh.index("--restore-file-path") + 1],
+                         str(recover_ui.restore_path(args)))
+
     def test_a_clean_run_is_not_retried(self):
         calls = []
         Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
@@ -329,6 +496,102 @@ class ResumeRetryTests(FlowHarness):
         recover_ui.run_attack("hashcat", args, "x", count=None, confirm=False)
         batches = [c for c in calls if "-m" in c]             # skip the -I backend probe
         self.assertEqual(len(batches), 1)                     # no restore -> one run
+
+
+class OlderHashcatTests(FlowHarness):
+    """hashcat before version 8 resumes only by running the command stored in
+    its restore file, so on those a stopped batch starts over."""
+
+    class _Popen:
+        calls = []
+        lines = ['{"progress":[1000000],"devices":[]}\n']
+
+        def __init__(self, cmd, **kw):
+            type(self).calls.append(list(cmd))
+            self.returncode = None
+            self.stdout = self._lines()
+
+        def _lines(self):
+            yield from type(self).lines
+
+        def wait(self, timeout=None):
+            self.returncode = 1
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+    class _StoppedPopen(_Popen):
+        def _lines(self):
+            yield from type(self).lines
+            raise KeyboardInterrupt
+
+    ARGS = ["-a", "0", "rockyou.txt", "-r", "shape.rule"]
+
+    def setUp(self):
+        super().setUp()
+        self._Popen.calls = []
+        Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.drive([])
+
+    def _run(self, popen=None, **kw):
+        self.patch("Popen", popen or self._Popen, obj=recover_ui.subprocess)
+        return recover_ui.run_attack("hashcat", self.ARGS, "x", count=None, confirm=False, **kw)
+
+    def batches(self):
+        return [c for c in self._Popen.calls if "-m" in c]
+
+    def test_a_stopped_batch_starts_over_and_says_nothing_of_picking_up(self):
+        self.patch("can_resume", lambda hashcat: False)
+        recover_ui.restore_path(self.ARGS).write_text("x")
+        self._run()
+        self.assertEqual(len(self.batches()), 1)
+        self.assertIn("--restore-disable", self.batches()[0])
+        for flag in ("--restore", "--restore-position", "--session", "--restore-file-path"):
+            self.assertNotIn(flag, self.batches()[0])
+        self.assertNotIn("picking up", self.screen())
+
+    def test_stopping_a_batch_says_it_will_start_over(self):
+        self.patch("can_resume", lambda hashcat: False)
+        self._run(self._StoppedPopen)
+        self.assertIn("starts again from its beginning", self.prose())
+        self.assertNotIn("picks up from here", self.prose())
+
+    def test_stopping_a_batch_on_a_newer_hashcat_says_it_picks_up(self):
+        self._run(self._StoppedPopen)
+        self.assertIn("picks up from here", self.prose())
+        self.assertNotIn("starts again from its beginning", self.prose())
+
+    def test_reading_a_batch_says_a_stop_loses_nothing_when_that_is_true(self):
+        recover_ui._say_how_to_read_a_batch(resumable=True)
+        self.assertIn("Ctrl-C stops it, nothing is lost", self.screen())
+
+    def test_reading_a_batch_says_a_stopped_one_starts_over(self):
+        recover_ui._say_how_to_read_a_batch(resumable=False)
+        self.assertNotIn("nothing is lost", self.screen())
+        self.assertIn("Ctrl-C stops it and it starts over", self.screen())
+
+    def test_how_to_read_a_batch_fits_an_80_column_terminal(self):
+        for resumable in (True, False):
+            self.said.clear()
+            recover_ui._say_how_to_read_a_batch(resumable)
+            for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+                self.assertLessEqual(len(line), 80, line)
+
+    def test_the_search_screen_says_what_a_pause_costs(self):
+        self.patch("_render_tree", lambda *a, **k: "")
+        recover_ui._draw_coverage([], "frags.txt", "rockyou.txt", resumable=False)
+        self.assertIn("Ctrl-C to pause; the batch running then starts over.", self.screen())
+
+    def test_the_search_screen_stays_short_when_a_pause_costs_nothing(self):
+        self.patch("_render_tree", lambda *a, **k: "")
+        recover_ui._draw_coverage([], "frags.txt", "rockyou.txt")
+        self.assertIn("Ctrl-C to pause.", self.screen())
+        self.assertNotIn("starts over", self.screen())
 
 
 class CrackedBatchRerunTests(FlowHarness):
@@ -385,6 +648,28 @@ class CrackedBatchRerunTests(FlowHarness):
         self.assertEqual(int(batch[batch.index("--skip") + 1]),
                          14000000 - recover_ui.WINNER_SKIP_MARGIN)   # from pos=, not tried=
 
+    def test_a_position_stored_for_other_list_contents_is_not_used(self):
+        # Same file name, same arguments, different guesses inside: the place
+        # the first batch found the password means nothing in the second.
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        args = ["-a", "3", "chunk-masks.hcmask"]
+        Path("chunk-masks.hcmask").write_text("sun?d?d\n")
+        recover_ui.save_prefs({"winner": {"args": args, "near": 90_000_000,
+                                          "signature": recover_ui._batch_signature(args)}})
+        Path("chunk-masks.hcmask").write_text("moon?d?d?d\n")
+        self._log(args, "CRACKED (password kept in memory only) tried=500 pos=200000")
+        seen = []
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("_fast_wordmask", lambda a: a)
+        self.patch("Popen", lambda cmd, **kw: seen.append(list(cmd)) or self._CrackPopen(cmd),
+                   obj=recover_ui.subprocess)
+        self.drive([])
+        recover_ui.run_attack("hashcat", args, "chunk then digits", confirm=False)
+        batch = seen[0]
+        self.assertEqual(int(batch[batch.index("--skip") + 1]),
+                         200000 - recover_ui.WINNER_SKIP_MARGIN)
+
     def test_a_no_match_batch_still_skips(self):
         Path("rockyou.txt").write_text("a\n")
         Path("hash.txt").write_text("$multibit$1*aa*bb")
@@ -416,6 +701,59 @@ class CrackedBatchRerunTests(FlowHarness):
         self.assertNotIn("FOUNDPW", detail)                # ...and still kept off disk
         runlog = Path("runlog.txt").read_text(encoding="utf-8")
         self.assertNotIn("FOUNDPW", runlog)
+
+    def test_a_cracked_line_in_any_other_layout_is_kept_off_disk_too(self):
+        Path("rockyou.txt").write_text("a\n")
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+
+        class OddSeparator(self._CrackPopen):
+            def __init__(self, cmd, **kw):
+                super().__init__(cmd, **kw)
+                self.stdout = iter(["$multibit$1*s*c,FOUNDPW\n"])
+
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("Popen", lambda cmd, **kw: OddSeparator(cmd), obj=recover_ui.subprocess)
+        self.drive([])
+        recover_ui.run_attack("hashcat", ["-a", "0", "rockyou.txt"], "x", confirm=False)
+        detail = Path(recover_ui.DETAIL_LOG).read_text(encoding="utf-8")
+        self.assertNotIn("FOUNDPW", detail)
+
+    def _detail_log_after_hashcat_prints(self, *lines):
+        Path("rockyou.txt").write_text("a\n")
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+
+        class Printing(self._CrackPopen):
+            def __init__(self, cmd, **kw):
+                super().__init__(cmd, **kw)
+                self.stdout = iter(line + "\n" for line in lines)
+
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", lambda cmd, **kw: Printing(cmd), obj=recover_ui.subprocess)
+        self.drive([])
+        recover_ui.run_attack("hashcat", ["-a", "0", "rockyou.txt"], "x", confirm=False)
+        return Path(recover_ui.DETAIL_LOG).read_text(encoding="utf-8")
+
+    def test_hashcat_8s_json_cracked_line_is_kept_off_disk(self):
+        hash_hex = "$multibit$1*s*c".encode().hex()
+        detail = self._detail_log_after_hashcat_prints(
+            '{ "hash_hex": "%s", "password_hex": "464f554e445057" }' % hash_hex)
+        self.assertNotIn("464f554e445057", detail)
+
+    def test_a_cracked_line_behind_colour_codes_is_kept_off_disk(self):
+        detail = self._detail_log_after_hashcat_prints(
+            "\x1b[32m$multibit$1*s*c:FOUNDPW\x1b[0m")
+        self.assertNotIn("FOUNDPW", detail)
+
+    def test_a_broken_status_line_that_names_the_hash_is_dropped_not_logged(self):
+        detail = self._detail_log_after_hashcat_prints(
+            '{"progress":[1,2],"target":"$multibit$1*s*c", broken')
+        self.assertNotIn("broken", detail)
+
+    def test_ordinary_hashcat_chatter_still_reaches_the_detail_log(self):
+        detail = self._detail_log_after_hashcat_prints("Dictionary cache hit:", "Started: now")
+        self.assertIn("Dictionary cache hit:", detail)
+        self.assertIn("Started: now", detail)
 
 
 class WizardStepTests(FlowHarness):
@@ -470,6 +808,35 @@ class PrepBeforeOfflineTests(FlowHarness):
         self.assertIn("tails.net", screen)
         self.assertIn("address", screen.lower())
 
+    def test_prep_lists_what_signing_offline_needs(self):
+        self.drive([])
+        recover_ui.prep_before_offline()
+        prose = self.prose()
+        self.assertIn("coldstorage.html", prose)
+        self.assertIn("stays online", prose)
+        self.assertIn("USB stick", prose)
+
+    def test_every_line_of_the_prep_screen_fits_an_80_column_terminal(self):
+        self.drive([])
+        recover_ui.prep_before_offline()
+        for line in self.screen().splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
+    def test_the_first_heads_up_names_what_signing_offline_needs(self):
+        self.drive([])
+        recover_ui.prep_heads_up()
+        prose = self.prose()
+        self.assertNotIn("sweep wallet", prose)
+        self.assertIn("second device that stays online", prose)
+        self.assertIn("USB stick", prose)
+
+    def test_one_computer_in_two_roles_is_offered_only_where_tails_can_start(self):
+        self.drive([])
+        recover_ui.prep_before_offline()
+        prose = self.prose()
+        self.assertIn("Only one computer?", prose)
+        self.assertIn("a Mac with an Apple chip cannot", prose)
+
     def test_prep_does_not_tell_you_to_stay_online(self):
         # the old wording ("don't disconnect until done") was the contradiction:
         # by the time we reach a secret, they're already offline
@@ -494,6 +861,46 @@ class ChooseSweepLocationTests(FlowHarness):
         self.drive([""])
         self.assertEqual(recover_ui.choose_sweep_location(), recover_ui.SWEEP_HERE)
 
+    def test_neither_choice_promises_that_one_machine_does_everything(self):
+        self.drive(["1"])
+        recover_ui.choose_sweep_location()
+        self.assertNotIn("do it all here", self.prose())
+        self.assertIn("second device", self.prose())
+
+    def test_the_tails_choice_says_which_computers_can_start_tails(self):
+        # Tails needs an x86-64 processor, so the Mac most people run this on
+        # today cannot be the clean machine
+        self.drive(["2"])
+        recover_ui.choose_sweep_location()
+        prose = self.prose()
+        self.assertIn("Tails starts on most PCs", prose)
+        self.assertIn("not on a Mac with an Apple chip", prose)
+
+    def test_every_line_of_the_choice_fits_an_80_column_terminal(self):
+        self.drive(["1"])
+        recover_ui.choose_sweep_location()
+        for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
+
+class ImportWalkthroughTests(FlowHarness):
+    def test_the_key_goes_into_a_wallet_on_this_machine(self):
+        self.drive([])
+        recover_ui.import_walkthrough()
+        prose = self.prose()
+        self.assertIn("on this offline machine", prose)
+        self.assertIn("imports Bitcoin addresses or private keys", prose)
+
+    def test_the_wallet_file_that_now_holds_the_key_gets_a_password(self):
+        self.drive([])
+        recover_ui.import_walkthrough()
+        self.assertIn("encrypts the wallet file", self.prose())
+
+    def test_the_key_is_taken_off_the_clipboard_after_pasting(self):
+        self.drive([])
+        recover_ui.import_walkthrough()
+        self.assertIn("off the clipboard", self.prose())
+
 
 class SignWalkthroughTests(FlowHarness):
     def test_walkthrough_gates_the_address_and_the_fee(self):
@@ -502,7 +909,55 @@ class SignWalkthroughTests(FlowHarness):
         screen = self.screen().lower()
         self.assertIn("destination matches your address", screen)
         self.assertIn("fee", screen)
-        self.assertIn("don't send it yet", screen)
+
+    def test_it_says_why_a_sweep_command_cannot_do_this_offline(self):
+        self.drive(["y", "y"])
+        recover_ui.sign_walkthrough()
+        prose = self.prose()
+        self.assertIn("only works online", prose)
+        self.assertIn("electrum.readthedocs.io/en/latest/coldstorage.html", prose)
+
+    def test_an_online_device_writes_the_transaction_from_the_address_alone(self):
+        self.drive(["y", "y"])
+        recover_ui.sign_walkthrough()
+        prose = self.prose()
+        self.assertIn("that address instead of a key", prose)
+        self.assertIn("can see the coins and cannot spend them", prose)
+
+    def test_the_unsigned_transaction_travels_as_a_file(self):
+        self.drive(["y", "y"])
+        recover_ui.sign_walkthrough()
+        self.assertIn("A QR code leaves out", self.prose())
+
+    def test_it_says_what_a_restart_costs_someone_whose_one_computer_runs_tails(self):
+        # Tails keeps nothing, so the wallet holding the key is gone by the
+        # time such a person comes back with the transaction to sign
+        self.drive(["y", "y"])
+        recover_ui.sign_walkthrough()
+        prose = self.prose()
+        self.assertIn("Tails forgets the wallet you just made when it shuts down", prose)
+        self.assertIn("run sh run.sh --reveal again", prose)
+        self.assertIn("carry on from step 4", prose)
+        self.assertLess(prose.index("Tails forgets the wallet"),
+                        prose.index("3. There, send the whole balance"))
+
+    def test_every_line_of_the_signing_steps_fits_an_80_column_terminal(self):
+        self.drive(["y", "y"])
+        recover_ui.sign_walkthrough()
+        recover_ui.broadcast_step()
+        for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
+    def test_the_checks_are_made_on_the_machine_that_signs(self):
+        self.drive(["y", "y"])
+        recover_ui.sign_walkthrough()
+        self.assertIn("What this machine shows is what you sign", self.prose())
+
+    def test_nothing_in_it_needs_the_key_back_on_screen(self):
+        self.drive(["y", "y"])
+        recover_ui.sign_walkthrough()
+        self.assertNotIn("shown above", self.prose())
+        self.assertNotIn("Sweep box", self.prose())
 
     def test_a_no_on_the_address_keeps_asking_before_moving_on(self):
         asked = []
@@ -511,66 +966,100 @@ class SignWalkthroughTests(FlowHarness):
         self.patch("yesno", lambda q, default_yes=True: asked.append(q) or next(answers) == "y")
         self.drive([])
         recover_ui.sign_walkthrough()
-        screen = self.screen().lower()
-        self.assertIn("address-swapping malware", screen)   # the warning showed
+        self.assertIn("address-swapping malware", self.prose())   # the warning showed
         # address asked 3 times (two no's + a yes), then the fee once
         self.assertEqual(asked.count(asked[0]), 3)
 
-    def _broadcast(self, answers):
-        self.drive(answers)
+    def test_the_two_checks_line_up_under_the_steps_they_belong_to(self):
+        asked = []
+        self.patch("yesno", lambda q, default_yes=True: asked.append(q) or True)
+        self.drive([])
+        recover_ui.sign_walkthrough()
+        self.assertEqual(len(asked), 2)
+        for question in asked:
+            self.assertEqual(len(question) - len(question.lstrip()), 5, question)
+
+    def test_a_no_on_the_fee_says_what_an_unverified_fee_means(self):
+        answers = iter(["y", "n", "y"])
+        self.patch("yesno", lambda q, default_yes=True: next(answers) == "y")
+        self.drive([])
+        recover_ui.sign_walkthrough()
+        self.assertIn("could not verify the fee", self.prose())
+
+    def _broadcast(self):
+        self.drive([])
         self.patch("pause", lambda prompt="": self.said.append(prompt))  # capture the step prompts
         recover_ui.broadcast_step()
-        return self.screen().lower()
+        return self.prose().lower()
 
-    def test_broadcast_default_sends_elsewhere_then_walks_send_and_wait(self):
-        s = self._broadcast([""])                     # blank -> not this machine
-        self.assertIn("phone or another computer", s)
+    def test_the_online_device_sends_it_and_each_step_is_confirmed(self):
+        s = self._broadcast()
+        self.assertIn("back to the online device", s)
         self.assertIn("sent?", s)                     # each step is its own confirmation
         self.assertIn("block explorer", s)
         self.assertIn("confirmations", s)
 
-    def test_another_device_holds_off_reconnecting_until_confirmed(self):
-        s = self._broadcast([""])
-        self.assertIn("safe to turn wifi back on here", s)
+    def test_this_machine_stays_offline_until_the_sweep_has_confirmed(self):
+        s = self._broadcast()
+        self.assertLess(s.index("confirmations"), s.index("safe to turn wifi back on here"))
 
-    def test_broadcasting_here_warns_and_skips_the_holdoff(self):
-        s = self._broadcast(["y", "y"])               # this machine, understand + proceed
-        self.assertIn("one risky moment", s)          # the up-front warning
-        self.assertNotIn("safe to turn wifi back on here", s)  # already online
+    def test_the_wallet_made_from_the_key_is_deleted_before_reconnecting(self):
+        s = self._broadcast()
+        self.assertIn("delete the wallet you made from the key", s)
+        self.assertLess(s.index("delete the wallet you made from the key"),
+                        s.index("safe to turn wifi back on here"))
 
-    def test_broadcasting_here_can_be_talked_out_of(self):
-        s = self._broadcast(["y", "n"])               # this machine, then no
-        self.assertIn("keep this machine offline", s)
+    def test_broadcasting_no_longer_offers_to_put_this_machine_online(self):
+        self.assertNotIn("broadcast from this machine", self._broadcast())
 
 
 class WinRevealTests(FlowHarness):
     def test_both_the_password_and_the_wif_show_behind_the_gate(self):
         Path("w.key").write_text("x")
         self.patch("_saved_key_path", lambda: "w.key")
-        self.patch("decrypt_best", lambda k, pw: ("Kyfakewifvalue extradata", b""))
+        self.patch("decrypt_best", lambda k, pw: (FORGED_KEY + " extradata", b""))
         self.patch("camera_warning", lambda what: True)
         self.patch("sign_walkthrough", lambda: None)
         self.drive([])
         recover_ui.win("SECRETPW123")
         screen = self.screen()
         self.assertIn("SECRETPW123", screen)            # the password they hunted for
-        self.assertIn("Kyfakewifvalue", screen)         # and the WIF to sweep with
+        self.assertIn(FORGED_KEY, screen)         # and the WIF to sweep with
+
+    def test_no_separator_is_drawn_with_nothing_under_it(self):
+        Path("w.key").write_text("x")
+        self.patch("_saved_key_path", lambda: "w.key")
+        self.patch("camera_warning", lambda what: False)
+        self.drive([])
+        drawn = []
+        self.patch("rule", lambda: drawn.append(1))
+        recover_ui.reveal_here("SECRETPW123")
+        self.assertEqual(drawn, [])
+
+    def test_asking_for_the_key_file_gets_a_separator_of_its_own(self):
+        self.patch("_saved_key_path", lambda: None)
+        self.patch("path_hint", lambda: None)
+        self.drive([""])
+        drawn = []
+        self.patch("rule", lambda: drawn.append(1))
+        recover_ui.reveal_here("SECRETPW123")
+        self.assertEqual(drawn, [1])
 
     def test_declining_the_camera_gate_shows_nothing(self):
         Path("w.key").write_text("x")
         decrypted = []
         self.patch("_saved_key_path", lambda: "w.key")
-        self.patch("decrypt_best", lambda k, pw: decrypted.append(1) or ("Kyfake", b""))
+        self.patch("decrypt_best", lambda k, pw: decrypted.append(1) or (FORGED_KEY, b""))
         self.patch("camera_warning", lambda what: False)
         self.drive([])
         recover_ui.win("SECRETPW123")
-        self.assertNotIn("Kyfake", self.screen())
+        self.assertNotIn(FORGED_KEY, self.screen())
         self.assertEqual(decrypted, [])                 # never even unlocked
 
     def test_a_reachable_network_blocks_until_the_risk_phrase(self):
         Path("w.key").write_text("x")
         self.patch("_saved_key_path", lambda: "w.key")
-        self.patch("decrypt_best", lambda k, pw: ("Kyfakewif here", b""))
+        self.patch("decrypt_best", lambda k, pw: (FORGED_KEY + " here", b""))
         self.patch("camera_warning", lambda what: True)
         self.patch("sign_walkthrough", lambda: None)
         online = [True, True, False]                     # offline only after two re-checks
@@ -578,30 +1067,198 @@ class WinRevealTests(FlowHarness):
         self.drive(["", ""])                             # Enter, Enter (the two re-checks)
         recover_ui.win("SECRETPW123")
         screen = self.screen()
-        self.assertIn("still reach the internet", screen)
-        self.assertIn("Kyfakewif", screen)               # proceeds once offline
+        self.assertIn("still on a network", screen)
+        self.assertIn(FORGED_KEY, screen)               # proceeds once offline
+
+    def test_a_found_password_that_is_not_utf8_still_reveals(self):
+        # what the search hands over for a password MultiBit stored as raw bytes:
+        # the bytes carried through text by surrogateescape
+        found = b"caf\xe9".decode("utf-8", "surrogateescape")
+        Path("w.key").write_text("x")
+        self.patch("_saved_key_path", lambda: "w.key")
+        self.patch("decrypt_best", lambda k, pw: (FORGED_KEY + " here", b"caf\xe9"))
+        self.patch("camera_warning", lambda what: True)
+        self.patch("sign_walkthrough", lambda: None)
+        self.drive([])
+        recover_ui.win(found)
+        self.assertIn(FORGED_KEY, self.screen())
+        self.assertNotIn("invisible trailing character", self.screen())
 
     def test_typing_the_risk_phrase_goes_ahead_online(self):
         Path("w.key").write_text("x")
         self.patch("_saved_key_path", lambda: "w.key")
-        self.patch("decrypt_best", lambda k, pw: ("Kyfakewif here", b""))
+        self.patch("decrypt_best", lambda k, pw: (FORGED_KEY + " here", b""))
         self.patch("camera_warning", lambda what: True)
         self.patch("sign_walkthrough", lambda: None)
         self.patch("network_reachable", lambda *a, **k: True)
         self.drive([recover_ui.MALWARE_PHRASE])
         recover_ui.win("SECRETPW123")
         self.assertIn("at your own risk", self.screen())
-        self.assertIn("Kyfakewif", self.screen())
+        self.assertIn(FORGED_KEY, self.screen())
+
+
+class SecretLeavesTheScreenTests(FlowHarness):
+    """ask() ends the program from inside whichever prompt is waiting when the
+    person presses Ctrl-C or closes the input, so the wipe can't sit only at the
+    end of the walk-through."""
+
+    def setUp(self):
+        super().setUp()
+        self.cleared = []
+        self.patch("clear_screen", lambda: self.cleared.append(self.screen()))
+
+    def _stop(self, *a, **k):
+        raise SystemExit(0)
+
+    def test_stopping_part_way_through_the_import_wipes_the_key_off_the_screen(self):
+        self.drive([])
+        self.patch("import_walkthrough", self._stop)
+        with self.assertRaises(SystemExit):
+            recover_ui._show_key_and_guide(FORGED_KEY + " 2020-01-01", "SECRETPW123")
+        self.assertEqual(len(self.cleared), 1)
+        self.assertIn(FORGED_KEY, self.cleared[0])     # it was showing when wiped
+
+    def test_ctrl_c_between_prompts_wipes_the_key_too(self):
+        self.drive([])
+
+        def interrupted():
+            raise KeyboardInterrupt
+        self.patch("import_walkthrough", interrupted)
+        with self.assertRaises(KeyboardInterrupt):
+            recover_ui._show_key_and_guide(FORGED_KEY + " 2020-01-01", "SECRETPW123")
+        self.assertEqual(len(self.cleared), 1)
+
+    def test_a_finished_sweep_wipes_the_key_once(self):
+        self.drive([])
+        self.patch("sign_walkthrough", lambda: None)
+        self.patch("broadcast_step", lambda: None)
+        recover_ui._show_key_and_guide(FORGED_KEY + " 2020-01-01", "SECRETPW123")
+        self.assertEqual(len(self.cleared), 1)
+
+    def test_the_key_is_off_the_screen_before_the_signing_steps_start(self):
+        wiped_by_then = []
+        self.drive([])
+        self.patch("sign_walkthrough", lambda: wiped_by_then.append(len(self.cleared)))
+        self.patch("broadcast_step", lambda: None)
+        recover_ui._show_key_and_guide(FORGED_KEY + " 2020-01-01", "SECRETPW123")
+        self.assertEqual(wiped_by_then, [1])
+        self.assertIn(FORGED_KEY, self.cleared[0])
+
+    def test_stopping_while_the_password_is_up_for_copying_wipes_it(self):
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
+        self.patch("pause", self._stop)
+        with self.assertRaises(SystemExit):
+            recover_ui.handoff_to_tails("SECRETPW123")
+        self.assertEqual(len(self.cleared), 1)
+        self.assertIn("SECRETPW123", self.cleared[0])
+
+
+class GoOfflineOnTheTailsPathTests(FlowHarness):
+    def _go_offline_choosing_tails(self):
+        self.patch("prep_before_offline", lambda: None)
+        self.drive(["2"])
+        recover_ui.go_offline_now()
+        return self.screen()
+
+    def test_it_does_not_claim_the_key_file_is_somewhere_else(self):
+        self.assertNotIn("isn't on this machine", self._go_offline_choosing_tails())
+
+    def test_it_says_to_move_the_key_copy_off_this_machine(self):
+        screen = self._go_offline_choosing_tails()
+        self.assertIn("hash.txt", screen)
+        self.assertIn("off this machine", screen)
+
+
+    def test_it_says_what_hash_txt_gives_away_once_the_password_is_known(self):
+        self._go_offline_choosing_tails()
+        self.assertNotIn("opens nothing here", self.prose())
+        self.assertIn("most of your first private key", self.prose())
+        self.assertIn("keep this machine offline", self.prose())
+
+    def test_it_points_out_a_live_network_before_the_search_starts(self):
+        self.patch("prep_before_offline", lambda: None)
+        self.patch("network_reachable", lambda *a, **k: True)
+        self.drive(["2"])
+        recover_ui.go_offline_now()
+        self.assertIn("still on a network", self.screen())
+
+
+class HashStepTests(FlowHarness):
+    def _screen_after_the_hash_step(self):
+        Path("w.key").write_text("stand-in")
+        self.patch("extract_hash", lambda path: "$multibit$1*aa*bb")
+        self.patch("text", lambda name: "")
+        self.patch("path_hint", lambda: None)
+        self.drive(["w.key"])
+        recover_ui.do_hash_step()
+        return self.screen()
+
+    def test_it_does_not_call_hash_txt_harmless(self):
+        screen = self._screen_after_the_hash_step()
+        self.assertNotIn("not your key", screen)
+        self.assertNotIn("just a salt", screen)
+
+    def test_it_says_hash_txt_is_to_be_kept_as_private_as_the_key_file(self):
+        self._screen_after_the_hash_step()
+        self.assertIn("most of your first private key", self.prose())
+        self.assertIn("as private as the .key file", self.prose())
 
 
 class WinHandoffToTailsTests(FlowHarness):
+    def test_the_carried_password_is_not_called_useless_on_its_own(self):
+        self._choose_tails()
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
+        recover_ui.win("CARRYME123")
+        self.assertNotIn("useless", self.screen())
+
+    def test_tails_path_says_to_keep_this_machine_offline_until_the_coins_move(self):
+        self._choose_tails()
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
+        recover_ui.win("CARRYME123")
+        self.assertIn("hash.txt plus the password gives away most of your first private key",
+                      self.prose())
+        self.assertIn("Keep this machine offline until the sweep has confirmed", self.prose())
+        self.assertNotIn("Nothing secret has touched your network", self.prose())
+
+    def test_tails_path_says_this_folder_can_still_reproduce_the_password(self):
+        self._choose_tails()
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
+        recover_ui.win("CARRYME123")
+        self.assertIn("find the password again in seconds", self.screen())
+
+    def test_the_copy_of_the_tool_run_on_the_clean_machine_should_not_come_from_this_one(self):
+        # the clean machine exists because this one may not be clean, and a
+        # copy of the tool carried across is the one thing that would bring
+        # this machine's state with it
+        self._choose_tails()
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
+        recover_ui.win("CARRYME123")
+        prose = self.prose()
+        self.assertIn("Downloading it again there is safest", prose)
+        self.assertIn("only as clean as this machine", prose)
+        self.assertLess(prose.index("Downloading it again there"), prose.index("take Tails offline"))
+        self.assertLess(prose.index("take Tails offline"), prose.index("sh run.sh --reveal"))
+
+    def test_every_line_of_the_handoff_fits_an_80_column_terminal(self):
+        self._choose_tails()
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
+        recover_ui.win("CARRYME123")
+        for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
     def _choose_tails(self):
         recover_ui.save_prefs({"sweep_where": recover_ui.SWEEP_TAILS})
 
     def test_tails_path_shows_the_password_to_carry_and_never_unlocks_here(self):
         self._choose_tails()
         unlocked = []
-        self.patch("decrypt_best", lambda k, pw: unlocked.append(1) or ("Kyfake", b""))
+        self.patch("decrypt_best", lambda k, pw: unlocked.append(1) or (FORGED_KEY, b""))
         self.patch("camera_warning", lambda what: True)
         self.drive([])
         recover_ui.win("CARRYME123")
@@ -620,6 +1277,15 @@ class WinHandoffToTailsTests(FlowHarness):
 
 
 class CameraGateTests(FlowHarness):
+    def test_the_gate_asks_about_clipboard_history_and_sync(self):
+        self.drive(["y"] * len(recover_ui.CAMERA_CHECKS))
+        recover_ui.camera_warning("your KEY")
+        self.assertIn("clipboard history", self.screen().lower())
+
+    def test_each_question_and_its_answer_fit_on_one_80_column_row(self):
+        for question in recover_ui.CAMERA_CHECKS:
+            self.assertLessEqual(len(f"  {question} [y/N] y"), 80, question)
+
     def test_all_clear_shows_only_after_every_check_is_yes(self):
         self.drive(["y"] * len(recover_ui.CAMERA_CHECKS))
         self.assertTrue(recover_ui.camera_warning("your KEY"))
@@ -640,6 +1306,61 @@ class CameraGateTests(FlowHarness):
         self.assertIn("isn't going to a terminal", self.screen())
         self.assertNotIn(recover_ui.CAMERA_CHECKS[0], self.screen())
 
+    def test_a_recorder_that_announces_itself_is_asked_about_before_anything_else(self):
+        self.patch("_session_recorder", lambda: "asciinema")
+        self.drive([""])                                 # Enter takes the default: no
+        self.assertFalse(recover_ui.camera_warning("your KEY"))
+        self.assertIn("asciinema", self.screen())
+        self.assertNotIn(recover_ui.CAMERA_CHECKS[0], self.screen())
+
+    def test_a_recording_meant_as_a_demo_can_still_go_ahead(self):
+        self.patch("_session_recorder", lambda: "asciinema")
+        self.drive(["y"] * (1 + len(recover_ui.CAMERA_CHECKS)))
+        self.assertTrue(recover_ui.camera_warning("your KEY"))
+
+    def test_a_remote_session_is_asked_about_before_anything_else(self):
+        self.patch("_remote_session", lambda: True)
+        self.drive([""])
+        self.assertFalse(recover_ui.camera_warning("your KEY"))
+        self.assertIn("SSH", self.screen())
+        self.assertNotIn(recover_ui.CAMERA_CHECKS[0], self.screen())
+
+    def test_a_remote_session_can_go_ahead_once_confirmed(self):
+        self.patch("_remote_session", lambda: True)
+        self.drive(["y"] * (1 + len(recover_ui.CAMERA_CHECKS)))
+        self.assertTrue(recover_ui.camera_warning("your KEY"))
+
+
+class SessionDetectionTests(unittest.TestCase):
+    def _environment(self, **values):
+        old = dict(os.environ)
+        for name in ("ASCIINEMA_REC", "SCRIPT", "SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"):
+            os.environ.pop(name, None)
+        os.environ.update(values)
+
+        def restore():
+            os.environ.clear()
+            os.environ.update(old)
+        self.addCleanup(restore)
+
+    def test_an_ordinary_local_terminal_is_neither_recorded_nor_remote(self):
+        self._environment()
+        self.assertIsNone(recover_ui._session_recorder())
+        self.assertFalse(recover_ui._remote_session())
+
+    def test_asciinema_is_recognised(self):
+        self._environment(ASCIINEMA_REC="1")
+        self.assertEqual(recover_ui._session_recorder(), "asciinema")
+
+    def test_the_script_command_is_recognised(self):
+        self._environment(SCRIPT="typescript")
+        self.assertEqual(recover_ui._session_recorder(), "script")
+
+    def test_an_ssh_session_is_recognised_by_any_of_its_variables(self):
+        for name in ("SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"):
+            self._environment(**{name: "192.0.2.7 50000 192.0.2.8 22"})
+            self.assertTrue(recover_ui._remote_session(), name)
+
 
 class AskSecretTests(unittest.TestCase):
     def test_it_reads_through_getpass_so_typing_is_not_echoed(self):
@@ -649,6 +1370,25 @@ class AskSecretTests(unittest.TestCase):
         self.addCleanup(setattr, recover_ui.getpass, "getpass", old)
         self.assertEqual(recover_ui.ask_secret("  The password: "), "s3cret")
         self.assertEqual(seen, ["  The password: "])
+
+    def test_it_stops_rather_than_let_the_password_echo(self):
+        import warnings
+
+        def echoing_getpass(prompt=""):
+            warnings.warn("Can not control echo on the terminal.",
+                          recover_ui.getpass.GetPassWarning)
+            return "typed in plain view"
+
+        old = recover_ui.getpass.getpass
+        recover_ui.getpass.getpass = echoing_getpass
+        self.addCleanup(setattr, recover_ui.getpass, "getpass", old)
+        said = []
+        old_say = recover_ui.say
+        recover_ui.say = lambda msg="": said.append(msg)
+        self.addCleanup(setattr, recover_ui, "say", old_say)
+        with self.assertRaises(SystemExit):
+            recover_ui.ask_secret("  The password: ")
+        self.assertIn("can't hide", "\n".join(said))
 
 
 class CustomRunGuardTests(FlowHarness):
@@ -675,6 +1415,13 @@ class CustomRunGuardTests(FlowHarness):
         self.drive([])
         recover_ui.run_custom(["--run", "--", "-a", "6", "frags.txt", "?d?d"])
         self.assertEqual(self.ran, [["-a", "6", "frags.txt", "?d?d"]])
+
+    def test_an_option_this_tool_does_not_know_is_refused_and_the_docs_are_named(self):
+        self.drive([])
+        recover_ui.run_custom(["--run", "--", "-a", "3", "?d?d", "--json"])
+        self.assertEqual(self.ran, [])
+        self.assertIn("--json", self.screen())
+        self.assertIn("hashcat-by-hand.md", self.screen())
 
 
 class RootWarningTests(FlowHarness):
@@ -709,6 +1456,14 @@ class HashcatIdentityTests(FlowHarness):
         self.assertEqual(recover_ui.load_prefs()["hashcat"],
                          {"path": str(self.hc), "sha256": fingerprint})
 
+    def test_first_sight_waits_to_be_read_before_the_screen_moves_on(self):
+        self.drive([])
+        waited = []
+        self.patch("pause", lambda prompt="": waited.append(self.screen()))
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertEqual(len(waited), 1)
+        self.assertIn(recover_ui.sha256_of(str(self.hc)), waited[0])
+
     def test_an_unchanged_hashcat_is_silent_next_time(self):
         self.drive([])
         recover_ui._confirm_hashcat_identity(str(self.hc))
@@ -730,6 +1485,298 @@ class HashcatIdentityTests(FlowHarness):
         recover_ui._confirm_hashcat_identity(str(self.hc))
         self.assertEqual(recover_ui.load_prefs()["hashcat"]["sha256"],
                          recover_ui.sha256_of(str(self.hc)))
+
+    def test_an_older_hashcat_is_introduced_with_what_it_cannot_do(self):
+        self.patch("can_resume", lambda hashcat: False)
+        self.drive([])
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertIn("starts again from its beginning", self.prose())
+
+    def test_a_hashcat_that_resumes_needs_no_such_note(self):
+        self.drive([])
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertNotIn("starts again from its beginning", self.prose())
+
+    def test_an_older_hashcat_is_introduced_with_the_security_fixes_it_lacks(self):
+        # hashcat's notes for 8.0 list fixes that "close security issues in
+        # v7.1.2 and earlier", one of them in reading a line of an input file
+        self.patch("can_resume", lambda hashcat: False)
+        self.drive([])
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        prose = self.prose()
+        self.assertIn("Version 8 also fixed security bugs in how hashcat reads files", prose)
+        self.assertIn("only word lists from a source you trust", prose)
+        self.assertIn("docs/trust.md", prose)
+        for line in recover_ui.NO_RESUME_NOTE + recover_ui.OLDER_HASHCAT_NOTE:
+            self.assertLessEqual(len(line), 80, line)
+
+    def test_a_current_hashcat_gets_no_warning_about_older_versions(self):
+        self.drive([])
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertNotIn("security bugs", self.prose())
+
+    def test_the_security_note_is_for_first_sight_and_not_for_every_stopped_batch(self):
+        said = []
+        recover_ui._say_no_resume_note(out=said.append)
+        self.assertNotIn("security", " ".join(said))
+
+    def test_hashcat_is_not_run_until_its_fingerprint_has_been_read(self):
+        self.drive([])
+        order = []
+        self.patch("pause", lambda prompt="": order.append("read"))
+        self.patch("can_resume", lambda hashcat: order.append("ran hashcat") or False)
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertEqual(order, ["read", "ran hashcat"])
+
+    def test_the_note_about_an_older_hashcat_is_not_repeated_every_start(self):
+        self.patch("can_resume", lambda hashcat: False)
+        self.drive([])
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.said.clear()
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertEqual(self.said, [])
+
+
+class OlderHashcatOnWindowsTests(FlowHarness):
+    """Before version 8, hashcat on Windows looks for its own files in the
+    folder it is started from, the library for each hash type among them. Here
+    that is the working folder: either they are missing and hashcat cannot
+    work, or they are there and are not hashcat's."""
+
+    def test_on_windows_a_hashcat_older_than_8_is_not_run(self):
+        self.patch("_hashcat_is_a_windows_program", lambda: True)
+        self.patch("can_resume", lambda hashcat: False)
+        self.drive([])
+        with self.assertRaises(SystemExit):
+            recover_ui.refuse_a_hashcat_that_reads_its_files_from_here("hc")
+        self.assertIn("older than version 8", self.prose())
+        self.assertIn("https://hashcat.net/hashcat/", self.prose())
+
+    def test_on_windows_hashcat_8_is_run_with_nothing_said(self):
+        self.patch("_hashcat_is_a_windows_program", lambda: True)
+        self.drive([])
+        recover_ui.refuse_a_hashcat_that_reads_its_files_from_here("hc")
+        self.assertEqual(self.said, [])
+
+    def test_elsewhere_an_older_hashcat_is_run_with_nothing_said(self):
+        self.patch("_hashcat_is_a_windows_program", lambda: False)
+        self.patch("can_resume", lambda hashcat: False)
+        self.drive([])
+        recover_ui.refuse_a_hashcat_that_reads_its_files_from_here("hc")
+        self.assertEqual(self.said, [])
+
+    def _order_of_checks(self):
+        order = []
+        self.patch("find_hashcat", lambda: "hc")
+        self.patch("_confirm_hashcat_identity", lambda hc: order.append("fingerprint read"))
+        self.patch("refuse_a_hashcat_that_reads_its_files_from_here",
+                   lambda hc: order.append("version asked"))
+        Path("hash.txt").write_text("$multibit$1*a*b")
+        self.drive([])
+        return order
+
+    def test_the_main_flow_asks_only_after_the_fingerprint_has_been_read(self):
+        # asking runs hashcat, which must not happen before the person has
+        # seen which file that is
+        order = self._order_of_checks()
+        self.patch("home", lambda hc: None)
+        self.patch("argv", ["recover.py"], obj=sys)
+        recover_ui.main()
+        self.assertEqual(order, ["fingerprint read", "version asked"])
+
+    def test_a_scripted_batch_asks_only_after_the_fingerprint_has_been_read(self):
+        order = self._order_of_checks()
+        self.patch("run_attack", lambda *a, **k: order.append("batch run"))
+        recover_ui.run_custom(["--run", "--", "-a", "3", "?d?d"])
+        self.assertEqual(order, ["fingerprint read", "version asked", "batch run"])
+
+
+class FirstRunBatchTests(FlowHarness):
+    def setUp(self):
+        super().setUp()
+        Path("frags.txt").write_text("hunter\nHunter\nHUNTER\n")
+        Path("words.txt").write_text("dragon\n")
+        self.batches = recover_ui._first_run_batches("frags.txt", "words.txt")
+
+    def batch(self, words):
+        return next(batch for batch in self.batches if words in batch[2])
+
+    def test_up_to_four_digits_tries_one_two_three_and_four(self):
+        args, _needs_chunks, _title, count, example = self.batch("up to 4 digits")
+        recover_ui._fast_wordmask(args)
+        masks = Path(recover_ui.MASK_FILE).read_text().split()
+        for length in ("hunter?d", "hunter?d?d", "hunter?d?d?d", "hunter?d?d?d?d"):
+            self.assertIn(length, masks)
+        self.assertEqual(count, 3 * 11110)
+        self.assertIn("hunter2013, Hunter07", example)
+
+    def test_one_or_two_symbols_tries_one_and_two(self):
+        args, _needs_chunks, _title, count, example = self.batch("one or two symbols")
+        recover_ui._fast_wordmask(args)
+        masks = Path(recover_ui.MASK_FILE).read_text().split()
+        self.assertIn("hunter?s", masks)
+        self.assertIn("hunter?s?s", masks)
+        self.assertEqual(count, 3 * (33 + 33 * 33))
+
+    def test_a_chunk_too_long_for_a_rule_is_not_counted_where_a_rule_would_carry_it(self):
+        Path("frags.txt").write_text("hunter\n" + "x" * 32 + "\n")
+        batches = recover_ui._first_run_batches("frags.txt", "words.txt")
+        counts = {title: count for _args, _needs, title, count, _example in batches}
+        self.assertEqual(counts["a chunk you remember, then a word from the list."], 1 * 1)
+        self.assertEqual(counts["one chunk you remember, then another chunk."], 1 * 2)
+        self.assertEqual(counts["a chunk you remember, then one or two symbols."], 2 * (33 + 33 * 33))
+
+    def test_every_first_run_batch_is_one_the_argument_check_lets_through(self):
+        for args, *_ in self.batches:
+            self.assertEqual(recover_ui.unsafe_hashcat_args(args), [], args)
+
+
+class LongChunkTests(FlowHarness):
+    def setUp(self):
+        super().setUp()
+        self.drive([])
+
+    def test_a_chunk_no_rule_can_carry_is_pointed_out_when_it_is_given(self):
+        recover_ui._rebuild_frags(["hunter", "correcthorsebatterystaple1234567"], [""])
+        self.assertIn("longer than 31 characters", self.prose())
+        self.assertIn("two chunks", self.prose())
+
+    def test_chunks_a_rule_can_carry_bring_no_such_note(self):
+        recover_ui._rebuild_frags(["hunter", "correcthorsebatterystaple123456"], [""])
+        self.assertNotIn("longer than", self.prose())
+
+    def test_the_rule_file_holds_only_the_chunks_a_rule_can_carry(self):
+        Path("frags.txt").write_text("hunter\n" + "x" * 32 + "\n" + "y" * 31 + "\n")
+        self.assertEqual(recover_ui.write_prepend_rules("frags.txt"), 2)
+        rules = Path(recover_ui.FRAG_RULE_FILE).read_text().split()
+        self.assertEqual([len(rule) // 2 for rule in rules], [6, 31])
+
+
+class UnattendedSearchTests(FlowHarness):
+    def setUp(self):
+        super().setUp()
+        Path("frags-bases.txt").write_text("ab\n")
+        Path("frags.txt").write_text("ab\n")
+        Path("words.txt").write_text("x\ny\nz\n")
+        self.drawn = []
+        self.patch("_draw_coverage", lambda snapshot, *a, **k: self.drawn.append(
+            [entry["status"] for entry in snapshot]))
+        self.patch("_calibrate", lambda hashcat, frags, wordlist, rates: rates)
+        self.drive([])
+
+    def test_a_shape_hashcat_stopped_on_is_not_drawn_as_searched(self):
+        runs = []
+        self.patch("_run_built", lambda *a, **k: runs.append(a) or recover_ui.DID_NOT_FINISH)
+        self.assertIsNone(recover_ui.unattended("hc", "frags.txt", "words.txt"))
+        self.assertEqual(len(runs), 1)
+        self.assertNotIn("done", self.drawn[-1])
+        self.assertIn("hashcat stopped", self.prose())
+
+    def test_a_shape_that_found_nothing_is_drawn_as_searched(self):
+        self.patch("_run_built", lambda *a, **k: None)
+        recover_ui.unattended("hc", "frags.txt", "words.txt", max_shapes=1)
+        self.assertIn("done", self.drawn[-1])
+
+    def test_with_chunks_and_no_word_list_it_runs_what_it_can(self):
+        ran = []
+        self.patch("_run_built", lambda hashcat, built, *a, **k: ran.append(built))
+        self.patch("_search_paused", lambda *a, **k: ("quit", None))
+        self.assertIsNone(recover_ui.unattended("hc", "frags.txt", None, max_shapes=3))
+        self.assertTrue(ran)
+
+    def test_with_no_word_list_no_shape_that_reads_one_is_queued_or_ticked(self):
+        self.patch("_run_built", lambda *a, **k: None)
+        self.patch("_search_paused", lambda *a, **k: ("quit", None))
+        shown = []
+        self.patch("_draw_coverage", lambda snapshot, *a, **k: shown.extend(
+            entry["node"] for entry in snapshot))
+        recover_ui.unattended("hc", "frags.txt", None, max_shapes=3)
+        self.assertEqual([node for node in shown if ("list",) in node[0]], [])
+
+
+    def test_it_stops_when_a_long_shot_started_from_the_pause_was_stopped_by_hashcat(self):
+        runs = []
+
+        def interrupted_once(*a, **k):
+            runs.append(a)
+            if len(runs) == 1:
+                raise KeyboardInterrupt
+
+        self.patch("_run_built", interrupted_once)
+        self.patch("_search_paused", lambda *a, **k: ("stopped", None))
+        self.assertIsNone(recover_ui.unattended("hc", "frags.txt", "words.txt", max_shapes=3))
+        self.assertEqual(len(runs), 1)
+
+
+class StoppedBatchWordingTests(FlowHarness):
+    """Nothing said after a batch hashcat gave up on may read as 'searched'."""
+
+    def _build_one_shape(self, result):
+        parts = [("lit", "abc")]
+        self.patch("_ask_part", lambda *a, **k: parts.pop() if parts else None)
+        self.patch("_compile_built", lambda *a, **k: {"kind": "one", "args": [], "size": 1})
+        self.patch("_describe_built", lambda *a, **k: "a shape")
+        self.patch("_say_estimate", lambda *a, **k: None)
+        self.patch("_run_built", lambda *a, **k: result)
+        self.drive(["y", "n"])
+        return recover_ui.build_attempt("hc", "frags.txt", "words.txt")
+
+    def test_a_built_shape_hashcat_stopped_on_is_not_called_a_miss(self):
+        self.assertIsNone(self._build_one_shape(recover_ui.DID_NOT_FINISH))
+        self.assertIn("That shape was not searched.", self.prose())
+        self.assertNotIn("No match.", self.prose())
+
+    def test_a_built_shape_that_found_nothing_is_called_a_miss(self):
+        self.assertIsNone(self._build_one_shape(None))
+        self.assertIn("No match.", self.prose())
+        self.assertNotIn("not searched", self.prose())
+
+    def _non_latin_pass(self, results):
+        Path(recover_ui.FRAG_BASES_FILE).write_text("caf\u00e9\n", encoding="utf-8")
+        Path(recover_ui.FRAG_ENDINGS_FILE).write_text('[""]', encoding="utf-8")
+        results = list(results)
+        self.patch("run_attack", lambda *a, **k: results.pop(0))
+        self.drive([])
+        return recover_ui.multibit_nonlatin_fix("hc", None)
+
+    def test_a_non_latin_pass_hashcat_stopped_in_is_not_called_a_miss(self):
+        stopped = recover_ui.DID_NOT_FINISH
+        self.assertIsNone(self._non_latin_pass([None, stopped, stopped]))
+        self.assertIn("hashcat stopped 2 of those batches", self.prose())
+        self.assertNotIn("No match from the non-Latin pass", self.prose())
+
+    def test_a_non_latin_pass_that_found_nothing_is_called_a_miss(self):
+        self.assertIsNone(self._non_latin_pass([None, None, None]))
+        self.assertIn("No match from the non-Latin pass", self.prose())
+        self.assertNotIn("hashcat stopped", self.prose())
+
+    def _common_shapes(self, result_of_the_first, result_of_the_rest):
+        Path("frags.txt").write_text("hunter\n")
+        Path("words.txt").write_text("x\n")
+        results = [result_of_the_first]
+        self.patch("run_attack",
+                   lambda *a, **k: results.pop() if results else result_of_the_rest)
+        self.drive([])
+        return recover_ui._run_the_common_shapes("hc", "frags.txt", "words.txt")
+
+    def test_a_first_run_where_hashcat_stopped_every_batch_is_not_summed_up_as_misses(self):
+        stopped = recover_ui.DID_NOT_FINISH
+        self.assertIsNone(self._common_shapes(stopped, stopped))
+        self.assertIn("before they finished, so they were not searched", self.prose())
+        self.assertNotIn("Nothing matched yet", self.prose())
+
+    def test_one_stopped_batch_among_misses_is_counted_and_the_advice_still_given(self):
+        self.assertIsNone(self._common_shapes(recover_ui.DID_NOT_FINISH, None))
+        self.assertIn("hashcat stopped one of those batches", self.prose())
+        self.assertIn("Nothing matched yet", self.prose())
+
+    def test_a_first_run_of_misses_says_nothing_of_hashcat_stopping(self):
+        self.assertIsNone(self._common_shapes(None, None))
+        self.assertIn("Nothing matched yet", self.prose())
+        self.assertNotIn("hashcat stopped", self.prose())
+
+    def test_the_first_password_found_ends_the_common_shapes(self):
+        self.assertEqual(self._common_shapes(None, "MYSECRET"), "MYSECRET")
 
 
 class SearchPauseTests(FlowHarness):
@@ -781,6 +1828,39 @@ class SearchPauseTests(FlowHarness):
         self.patch("_run_built", lambda *a, **k: None)
         self.assertEqual(self._pause(["1"], frontier=fr), ("resume", None))
 
+    def test_a_parked_shape_hashcat_stopped_on_is_not_marked_as_searched(self):
+        node = ((("chunks",), ("list",)), 0)
+        fr = self.FakeFrontier(parked=[("k", node, 3600)])
+        marked = []
+        fr.ran = marked.append
+        self.patch("_node_plan", lambda n, f, w: {"kind": "two", "args": ["-a", "0", "x"], "size": 1})
+        self.patch("_describe_built", lambda shape: "a shape")
+        self.patch("_run_built", lambda *a, **k: recover_ui.DID_NOT_FINISH)
+        self.assertEqual(self._pause(["1"], frontier=fr), ("stopped", None))
+        self.assertEqual(marked, [])
+        self.assertIn("hashcat stopped", self.prose())
+        self.assertIn("not counted as searched", self.prose())
+
+    def test_a_parked_shape_is_listed_with_how_long_it_would_take_said_once(self):
+        node = ((("chunks",), ("list",)), 0)
+        self._pause(["q"], frontier=self.FakeFrontier(parked=[("k", node, 70 * 60)]))
+        self.assertIn("about 70 minutes", self.prose())
+        self.assertNotIn("~about", self.prose())
+
+    def test_a_pause_on_an_older_hashcat_says_the_batch_starts_over(self):
+        self.patch("can_resume", lambda hashcat: False)
+        self._pause([""])
+        self.assertIn("starts again from its beginning", self.prose())
+
+    def test_a_pause_on_a_newer_hashcat_says_nothing_of_starting_over(self):
+        self._pause([""])
+        self.assertNotIn("starts again from its beginning", self.prose())
+
+    def test_running_out_of_quick_shapes_stopped_nothing(self):
+        self.patch("can_resume", lambda hashcat: False)
+        self._pause([""], out_of_quick=True)
+        self.assertNotIn("starts again from its beginning", self.prose())
+
 
 class WinnerReshowTests(FlowHarness):
     class _CrackPopen:
@@ -815,6 +1895,65 @@ class WinnerReshowTests(FlowHarness):
         self.assertEqual(winner["near"], 7)     # the restore point, not progress[0]
         self.assertNotIn("MYSECRET", json.dumps(recover_ui.load_prefs()))
 
+    def test_a_crack_records_what_the_lists_it_read_held(self):
+        Path("rockyou.txt").write_text("a\nb\n")
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        self.drive([])
+        self._run_cracking_batch()
+        winner = recover_ui.load_prefs()["winner"]
+        self.assertEqual(winner["signature"],
+                         recover_ui._batch_signature(["-a", "0", "rockyou.txt"]))
+
+    def _winner_reading(self, name, contents, near=1_000_000):
+        Path(name).write_text(contents)
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        args = ["-a", "3", name]
+        recover_ui.save_prefs({"winner": {"args": args, "near": near,
+                                          "signature": recover_ui._batch_signature(args)}})
+        return args
+
+    def _reshow_spying(self):
+        launched = []
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+
+        class Spy(self._CrackPopen):
+            def __init__(self, cmd, **kw):
+                launched.append(list(cmd))
+                super().__init__(cmd, **kw)
+        self.patch("Popen", Spy, obj=recover_ui.subprocess)
+        self.drive([])
+        return recover_ui._reshow_password("hashcat"), [c for c in launched if "-m" in c]
+
+    def test_reshow_jumps_back_when_the_lists_are_as_they_were(self):
+        self._winner_reading("chunk-masks.hcmask", "sun?d?d\n")
+        pw, batches = self._reshow_spying()
+        self.assertEqual(pw, "MYSECRET")
+        self.assertIn("--skip", batches[0])
+
+    def test_reshow_stops_when_a_later_batch_has_rewritten_a_list_it_read(self):
+        self._winner_reading("chunk-masks.hcmask", "sun?d?d\n")
+        Path("chunk-masks.hcmask").write_text("moon?d?d?d\n")
+        pw, batches = self._reshow_spying()
+        self.assertIsNone(pw)
+        self.assertEqual(batches, [])
+        self.assertIn("can't jump back", self.prose())
+        self.assertIn("Search again", self.prose())
+
+    def test_reshow_stops_when_a_list_it_read_is_gone(self):
+        self._winner_reading("shape-baked.txt", "sunshine1\n")
+        Path("shape-baked.txt").unlink()
+        pw, batches = self._reshow_spying()
+        self.assertIsNone(pw)
+        self.assertEqual(batches, [])
+
+    def test_reshow_stops_when_the_wallet_in_the_folder_is_another_one(self):
+        self._winner_reading("chunk-masks.hcmask", "sun?d?d\n")
+        Path("hash.txt").write_text("$multibit$1*cc*dd")
+        pw, batches = self._reshow_spying()
+        self.assertIsNone(pw)
+        self.assertEqual(batches, [])
+
     def test_reshow_reruns_the_winning_batch_with_a_skip(self):
         recover_ui.save_prefs({"winner": {"args": ["-a", "0", "rockyou.txt"],
                                           "near": 1_000_000_000}})
@@ -834,6 +1973,100 @@ class WinnerReshowTests(FlowHarness):
         self.assertIn("--skip", batch)
         skip = int(batch[batch.index("--skip") + 1])
         self.assertEqual(skip, 1_000_000_000 - recover_ui.WINNER_SKIP_MARGIN)
+
+    def test_the_replay_writes_no_restore_file_into_hashcats_own_folder(self):
+        recover_ui.save_prefs({"winner": {"args": ["-a", "0", "rockyou.txt"], "near": 5}})
+        seen = []
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+
+        class Spy(self._CrackPopen):
+            def __init__(self, cmd, **kw):
+                seen.append(list(cmd))
+                super().__init__(cmd, **kw)
+        self.patch("Popen", Spy, obj=recover_ui.subprocess)
+        self.drive([])
+        recover_ui._reshow_password("hashcat")
+        self.assertIn("--restore-disable", [c for c in seen if "-m" in c][0])
+
+    def test_reshow_refuses_a_stored_record_that_is_not_the_shape_this_tool_writes(self):
+        for stored in ("-a 0 rockyou.txt",
+                       ["-a", "0", "rockyou.txt"],
+                       {"args": ["-a", "0", "rockyou.txt"], "near": "soon"},
+                       {"args": ["-a", "0", "rockyou.txt"], "near": -4},
+                       {"args": ["-a", "0", "rockyou.txt"], "near": 5, "signature": 7},
+                       {"args": ["-a", "0", "rockyou.txt"]}):
+            recover_ui.save_prefs({"winner": stored})
+            launched = []
+            self.patch("Popen", lambda cmd, **kw: launched.append(list(cmd)),
+                       obj=recover_ui.subprocess)
+            self.drive([])
+            self.assertIsNone(recover_ui._reshow_password("hashcat"), stored)
+            self.assertEqual(launched, [], stored)
+
+    def _replayed_batch(self, stored_args):
+        recover_ui.save_prefs({"winner": {"args": stored_args, "near": 1_000_000_000}})
+        seen = []
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+
+        class Spy(self._CrackPopen):
+            def __init__(self, cmd, **kw):
+                seen.append(list(cmd))
+                super().__init__(cmd, **kw)
+        self.patch("Popen", Spy, obj=recover_ui.subprocess)
+        self.drive([])
+        self.assertEqual(recover_ui._reshow_password("hashcat"), "MYSECRET")
+        return [command for command in seen if "-m" in command][0]
+
+    def test_an_older_hashcat_replays_a_mask_file_from_its_start(self):
+        # before version 8 hashcat refuses --skip beside a mask file or --increment
+        self.patch("can_resume", lambda hashcat: False)
+        Path("chunk-masks.hcmask").write_text("hunter?a?a?a?a\nHunter?a?a?a?a\n")
+        self.assertNotIn("--skip", self._replayed_batch(["-a", "3", "chunk-masks.hcmask"]))
+        self.assertNotIn("--skip", self._replayed_batch(["--increment", "-a", "3", "?a?a?a?a?a"]))
+
+    def test_an_older_hashcat_still_jumps_into_a_batch_of_one_mask_or_one_list(self):
+        self.patch("can_resume", lambda hashcat: False)
+        self.assertIn("--skip", self._replayed_batch(["-a", "3", "?a?a?a?a?a?a"]))
+        self.assertIn("--skip", self._replayed_batch(["-a", "0", "rockyou.txt"]))
+
+    def test_hashcat_8_jumps_into_a_mask_file(self):
+        Path("chunk-masks.hcmask").write_text("hunter?a?a?a?a\nHunter?a?a?a?a\n")
+        self.assertIn("--skip", self._replayed_batch(["-a", "3", "chunk-masks.hcmask"]))
+
+    def _reshow_with_stored_args(self, stored_args):
+        recover_ui.save_prefs({"winner": {"args": stored_args, "near": 10}})
+        launched = []
+        self.patch("Popen", lambda cmd, **kw: launched.append(list(cmd)),
+                   obj=recover_ui.subprocess)
+        self.drive([])
+        return recover_ui._reshow_password("hashcat"), launched
+
+    def test_reshow_refuses_a_stored_batch_that_would_write_the_password_out(self):
+        pw, launched = self._reshow_with_stored_args(
+            ["-a", "3", "?d?d", "-o", "/somewhere/else.txt"])
+        self.assertIsNone(pw)
+        self.assertEqual(launched, [])
+        self.assertIn("recover-prefs.json", self.screen())
+
+    def test_reshow_refuses_a_stored_batch_that_switches_hashcat_to_a_bridge(self):
+        pw, launched = self._reshow_with_stored_args(
+            ["-m", "73000", "--bridge-parameter1", "plugin.py", "-a", "3", "?d"])
+        self.assertIsNone(pw)
+        self.assertEqual(launched, [])
+
+    def test_reshow_refuses_a_stored_batch_that_has_hashcat_load_a_library(self):
+        pw, launched = self._reshow_with_stored_args(["-a", "8", "./planted-feed.so"])
+        self.assertIsNone(pw)
+        self.assertEqual(launched, [])
+        self.assertIn("recover-prefs.json", self.screen())
+
+    def test_reshow_refuses_stored_arguments_that_are_not_a_list_of_text(self):
+        for stored in ("-a 3 ?d", [["-a"], "3"], None, [1, 2]):
+            pw, launched = self._reshow_with_stored_args(stored)
+            self.assertIsNone(pw, stored)
+            self.assertEqual(launched, [], stored)
 
 
 if __name__ == "__main__":

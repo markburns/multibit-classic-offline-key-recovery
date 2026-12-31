@@ -5,6 +5,8 @@ import os
 import shutil
 import socket
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -279,6 +281,39 @@ class FastWordmaskTests(unittest.TestCase):
         self.assertEqual(Path(recover.MASK_FILE).read_text().split(),
                          ["cat?a?a?a", "dog?a?a?a"])
 
+    def test_a_mask_that_grows_is_written_out_one_length_to_a_line(self):
+        self._dir()
+        Path("frags.txt").write_text("cat\ndog\n")
+        out = recover._fast_wordmask(["--increment", "-a", "6", "frags.txt", "?d?d?d"])
+        self.assertEqual(out, ["-a", "3", recover.MASK_FILE])
+        self.assertEqual(Path(recover.MASK_FILE).read_text().split(),
+                         ["cat?d", "cat?d?d", "cat?d?d?d", "dog?d", "dog?d?d", "dog?d?d?d"])
+
+    def test_a_growing_mask_with_limits_of_its_own_is_left_to_hashcat(self):
+        self._dir()
+        Path("frags.txt").write_text("cat\n")
+        args = ["--increment", "--increment-min", "2", "-a", "6", "frags.txt", "?d?d?d"]
+        self.assertEqual(recover._fast_wordmask(args), args)
+
+    def test_a_growing_mask_counts_every_length(self):
+        self.assertEqual(recover.growing_mask_keyspace("?d?d?d?d"), 10 + 100 + 1000 + 10000)
+        self.assertEqual(recover.growing_mask_keyspace("?s?s"), 33 + 33 * 33)
+        self.assertEqual(recover.growing_mask_keyspace("x??"), 1 + 1)
+
+    def test_a_comma_or_backslash_in_the_mask_is_escaped_for_the_file(self):
+        # on the command line both are plain characters; in a mask file a comma
+        # ends a character-set column and a backslash escapes what follows
+        self._dir()
+        Path("frags.txt").write_text("tiger\n")
+        recover._fast_wordmask(["-a", "6", "frags.txt", ",?d\\?d"])
+        self.assertEqual(Path(recover.MASK_FILE).read_text().split(), ["tiger\\,?d\\\\?d"])
+
+    def test_a_comma_or_backslash_in_a_character_set_is_escaped_for_the_file(self):
+        self._dir()
+        Path("frags.txt").write_text("tiger\n")
+        recover._fast_wordmask(["-1", "!,\\", "-a", "6", "frags.txt", "?1"])
+        self.assertEqual(Path(recover.MASK_FILE).read_text().split(), ["!\\,\\\\,tiger?1"])
+
     def test_custom_charset_moves_into_the_mask_file(self):
         # hashcat rejects --custom-charsetX with a mask FILE, so the charset has
         # to be inlined as a leading column, not left on the command line.
@@ -479,10 +514,68 @@ class ResumeFlagsTests(unittest.TestCase):
 
     def test_position_flag_appears_only_once_a_restore_file_exists(self):
         a = ["-a", "3", "?d?d?d"]
-        self.assertNotIn("--restore-position", recover.resume_flags(a))
-        self.assertIn("--session", recover.resume_flags(a))
+        self.assertNotIn("--restore-position", recover.resume_flags(a, True))
+        self.assertIn("--session", recover.resume_flags(a, True))
         recover.restore_path(a).write_text("x")       # as if a run was interrupted
-        self.assertIn("--restore-position", recover.resume_flags(a))
+        self.assertIn("--restore-position", recover.resume_flags(a, True))
+
+    def test_a_hashcat_that_cannot_resume_is_told_to_keep_no_restore_file(self):
+        a = ["-a", "3", "?d?d?d"]
+        self.assertEqual(recover.resume_flags(a, False), ["--restore-disable"])
+        recover.restore_path(a).write_text("x")       # left by a newer hashcat, say
+        self.assertEqual(recover.resume_flags(a, False), ["--restore-disable"])
+
+    def test_the_stored_command_is_never_run(self):
+        a = ["-a", "3", "?d?d?d"]
+        recover.restore_path(a).write_text("x")
+        for resumable in (True, False):
+            self.assertNotIn("--restore", recover.resume_flags(a, resumable))
+
+
+class CanResumeTests(unittest.TestCase):
+    OLD_HELP = (
+        "     --session                  | Str  | Define specific session name\n"
+        "     --restore                  |      | Restore session from --session\n"
+        "     --restore-disable          |      | Do not write restore file\n"
+        "     --restore-file-path        | File | Specific path to restore file\n")
+    NEW_HELP = OLD_HELP + (
+        "     --restore-position         |      | Take only the position from the restore file\n")
+
+    def setUp(self):
+        recover._CAN_RESUME = None
+        self.addCleanup(setattr, recover, "_CAN_RESUME", None)
+        self.asked = []
+
+    def hashcat_help_is(self, text):
+        class Done:
+            stdout = text
+
+        old = recover.subprocess.run
+        recover.subprocess.run = lambda cmd, **kw: self.asked.append(list(cmd)) or Done()
+        self.addCleanup(setattr, recover.subprocess, "run", old)
+
+    def test_a_hashcat_that_offers_restore_position_can_resume(self):
+        self.hashcat_help_is(self.NEW_HELP)
+        self.assertTrue(recover.can_resume("hashcat"))
+
+    def test_an_older_hashcat_cannot(self):
+        self.hashcat_help_is(self.OLD_HELP)
+        self.assertFalse(recover.can_resume("hashcat"))
+
+    def test_a_hashcat_that_will_not_start_cannot(self):
+        def refuse(cmd, **kw):
+            raise OSError("no such program")
+
+        old = recover.subprocess.run
+        recover.subprocess.run = refuse
+        self.addCleanup(setattr, recover.subprocess, "run", old)
+        self.assertFalse(recover.can_resume("hashcat"))
+
+    def test_hashcat_is_asked_once(self):
+        self.hashcat_help_is(self.NEW_HELP)
+        recover.can_resume("hashcat")
+        recover.can_resume("hashcat")
+        self.assertEqual(self.asked, [["hashcat", "--help"]])
 
 
 class Sha256Tests(unittest.TestCase):
@@ -544,6 +637,78 @@ class CumulativeTriedTests(unittest.TestCase):
     def test_ignores_old_lines_without_a_count(self):
         log = "[t] RUN -a 0 rockyou.txt\n    no match\n"
         self.assertEqual(recover.cumulative_tried(log), 0)
+
+
+class DashLeadingMaskTests(unittest.TestCase):
+    """hashcat reads any command-line word that starts with a dash as options.
+    A mask built from the chunk '-office' and two digits would be taken as
+    '-o ffice?d?d': save what you find to a file of that name."""
+
+    def _plans(self, segments, n_words=300):
+        plans, reason = recover.compile_shape(segments, WF, n_words)
+        self.assertIsNone(reason, reason)
+        return plans
+
+    def _words_after_the_attack_mode(self, args):
+        return args[args.index("-a") + 2:]
+
+    def test_a_leading_dash_is_spelled_as_a_one_character_charset(self):
+        (plan,) = self._plans([("lit", "-office"), ("set", "d", 2, 2)])
+        self.assertEqual(plan["args"], ["-1", "-", "-a", "3", "?1office?d?d"])
+        self.assertEqual(plan["count"], 100)
+
+    def test_the_dash_takes_the_next_charset_when_letters_hold_the_first(self):
+        (plan,) = self._plans([("lit", "--out"), ("set", "L", 1, 1)])
+        self.assertEqual(plan["args"], ["-1", "?l?u", "-2", "-", "-a", "3", "?2-out?1"])
+
+    def test_a_word_then_a_dash_then_digits(self):
+        (plan,) = self._plans([("word",), ("lit", "-"), ("set", "d", 2, 2)])
+        self.assertEqual(plan["args"], ["-1", "-", "-a", "6", WF, "?1?d?d"])
+        self.assertEqual(plan["count"], 300 * 100)
+
+    def test_dashed_text_then_a_word(self):
+        (plan,) = self._plans([("lit", "-x"), ("word",)])
+        self.assertEqual(plan["args"], ["-1", "-", "-a", "7", "?1x", WF])
+
+    def test_a_dash_anywhere_but_the_front_is_left_alone(self):
+        (plan,) = self._plans([("lit", "of-fice"), ("set", "d", 1, 1)])
+        self.assertEqual(plan["args"], ["-a", "3", "of-fice?d"])
+
+    def test_a_word_with_parts_on_both_sides_keeps_its_mask_off_the_option_parser(self):
+        (plan,) = self._plans([("lit", "-"), ("set", "d", 3, 3), ("word",),
+                               ("lit", "x")], n_words=5)
+        self.assertIn("bake", plan)
+        self.assertFalse(plan["othermask"].startswith("-"), plan["othermask"])
+        self.assertEqual(plan["charset"], ["-1", "-"])
+
+    def test_no_shape_hands_hashcat_a_dash_leading_word_to_misread(self):
+        shapes = ([("lit", "-o"), ("set", "d", 1, 2)],
+                  [("lit", "-z"), ("set", "L", 1, 1)],
+                  [("word",), ("lit", "-end")],
+                  [("lit", "--json"), ("word",)],
+                  [("lit", "-")])
+        for segments in shapes:
+            for plan in self._plans(segments):
+                words = self._words_after_the_attack_mode(plan["args"])
+                self.assertEqual([w for w in words if w.startswith("-")], [], plan["args"])
+                self.assertEqual(recover.unsafe_hashcat_args(plan["args"]), [], plan["args"])
+
+    def test_a_typed_mask_part_gets_the_same_treatment(self):
+        args, size, _ = recover.compile_attempt(recover.mask_part("-ab?d"), recover.NO_PART)
+        self.assertEqual(args, ["-1", "-", "-a", "3", "?1ab?d"])
+        self.assertEqual(size, 10)
+
+    def test_the_word_to_mask_rewrite_carries_the_dash_charset_into_the_file(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        Path("frags.txt").write_text("alpha\nbravo\n")
+        args = recover._fast_wordmask(["-1", "-", "-a", "6", "frags.txt", "?1?d"])
+        self.assertEqual(args, ["-a", "3", recover.MASK_FILE])
+        self.assertEqual(Path(recover.MASK_FILE).read_text().splitlines(),
+                         ["-,alpha?1?d", "-,bravo?1?d"])
 
 
 class CompileAttemptTests(unittest.TestCase):
@@ -676,6 +841,41 @@ class ExplainRunTests(unittest.TestCase):
         self.assertIn("2 digits", english)
         self.assertIn("every word in rockyou.txt", english)
         self.assertLess(english.index("2 digits"), english.index("every word"))
+
+    def test_the_stray_space_batch_reads_as_what_it_tried(self):
+        english, example = recover.explain_run(
+            "-1 20090d0a --hex-charset --increment -a 6 frags.txt#abc ?1?1 ##wallet")
+        self.assertEqual(
+            english, "every word in frags.txt, then up to 2 spaces, tabs or line breaks")
+        self.assertEqual(example, "")
+
+    def test_a_growing_mask_of_one_kind_says_up_to(self):
+        english, example = recover.explain_run("--increment -a 6 frags.txt ?d?d?d?d")
+        self.assertEqual(english, "every word in frags.txt, then up to 4 digits")
+        self.assertEqual(example, "<word>0000")
+
+    def test_the_same_mask_not_growing_names_its_one_length(self):
+        english, _eg = recover.explain_run("-a 6 frags.txt ?d?d?d?d")
+        self.assertEqual(english, "every word in frags.txt, then 4 digits")
+
+    def test_a_growing_mask_of_several_kinds_says_its_shorter_starts_are_tried(self):
+        english, _eg = recover.explain_run("-i -a 3 ?d?d?s")
+        self.assertEqual(english, "2 digits, then 1 symbol, or any shorter start of that")
+
+    def test_a_mask_of_one_position_reads_the_same_growing_or_not(self):
+        self.assertEqual(recover.explain_run("--increment -a 3 ?d"),
+                         recover.explain_run("-a 3 ?d"))
+        self.assertEqual(recover.explain_run("--increment -a 3 x"),
+                         recover.explain_run("-a 3 x"))
+
+    def test_a_character_set_given_with_the_batch_is_not_read_as_its_mask(self):
+        english, example = recover.explain_run("-1 ?l?u -a 3 ?1?1?d")
+        self.assertEqual(english, "2 characters, then 1 digit")
+        self.assertEqual(example, "xx0")
+
+    def test_the_stray_space_set_is_only_known_when_given_as_hex(self):
+        english, _eg = recover.explain_run("-1 20090d0a -a 6 frags.txt ?1?1")
+        self.assertEqual(english, "every word in frags.txt, then 2 characters")
 
 
 class AffixRulesTests(unittest.TestCase):
@@ -1074,6 +1274,22 @@ class ChunkPoolTests(unittest.TestCase):
         self.assertGreater(len(capped), 100)
         self.assertLess(len(capped), 5000)
 
+    def test_the_pool_stops_being_built_as_soon_as_it_passes_its_cap(self):
+        # one more ring around two letters is tens of millions of strings
+        real, asked = recover._edits1, []
+
+        def counted(word):
+            asked.append(word)
+            if len(asked) > 5000:
+                raise AssertionError("still expanding long after the cap was passed")
+            return real(word)
+
+        recover._edits1 = counted
+        self.addCleanup(setattr, recover, "_edits1", real)
+        pool = recover.chunk_pool(["ab"], 3, cap=100_000)
+        self.assertGreaterEqual(len(pool), 100_000)
+        self.assertLess(len(pool), 101_000)
+
 
 class ShapeNeighboursTests(unittest.TestCase):
     CHUNK = ("chunks",)
@@ -1134,6 +1350,25 @@ class NetworkProbeTests(unittest.TestCase):
     def setUp(self):
         self._orig = recover.socket.create_connection
         self.addCleanup(setattr, recover.socket, "create_connection", self._orig)
+        self._route = recover._route_off_this_machine
+        self.addCleanup(setattr, recover, "_route_off_this_machine", self._route)
+        recover._route_off_this_machine = lambda: False
+
+    def test_a_route_off_this_machine_counts_as_online_though_nothing_answers(self):
+        # Tails lets nothing out except through Tor, and some networks block the
+        # probe addresses: the handshakes all fail on a machine that is online.
+        def boom(*a, **k):
+            raise OSError("blocked")
+        recover.socket.create_connection = boom
+        recover._route_off_this_machine = lambda: True
+        self.assertTrue(recover.network_reachable())
+
+    def test_with_a_route_no_handshake_is_even_attempted(self):
+        tried = []
+        recover.socket.create_connection = lambda *a, **k: tried.append(a)
+        recover._route_off_this_machine = lambda: True
+        self.assertTrue(recover.network_reachable())
+        self.assertEqual(tried, [])
 
     def test_reachable_when_the_connection_opens(self):
         import contextlib
@@ -1182,6 +1417,74 @@ class NetworkProbeTests(unittest.TestCase):
         recover.socket.create_connection = boom
         self.assertFalse(recover.network_reachable())
         self.assertEqual(seen, list(recover.PROBE_HOSTS))  # exhausted all of them
+
+
+class RouteCheckTests(unittest.TestCase):
+    def _with_sockets(self, connect):
+        made = []
+
+        class FakeSocket:
+            def __init__(self, family, kind):
+                self.family, self.kind, self.calls = family, kind, []
+                made.append(self)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def connect(self, address):
+                self.calls.append("connect")
+                connect(self.family, address)
+
+            def __getattr__(self, name):
+                def method(*a, **k):
+                    self.calls.append(name)
+                return method
+
+        old = recover.socket.socket
+        recover.socket.socket = FakeSocket
+        self.addCleanup(setattr, recover.socket, "socket", old)
+        return made
+
+    def _unreachable(self, family, address):
+        raise OSError(51, "Network is unreachable")
+
+    def test_no_route_in_either_address_family_is_no_route(self):
+        made = self._with_sockets(self._unreachable)
+        self.assertFalse(recover._route_off_this_machine())
+        self.assertEqual({s.family for s in made}, {socket.AF_INET, socket.AF_INET6})
+
+    def test_a_route_in_one_address_family_is_enough(self):
+        def only_v6(family, address):
+            if family == socket.AF_INET:
+                raise OSError(51, "Network is unreachable")
+        self._with_sockets(only_v6)
+        self.assertTrue(recover._route_off_this_machine())
+
+    def test_it_asks_the_routing_table_and_sends_nothing(self):
+        made = self._with_sockets(lambda family, address: None)
+        self.assertTrue(recover._route_off_this_machine())
+        for sock in made:
+            self.assertEqual(sock.kind, socket.SOCK_DGRAM)   # no handshake goes out
+            self.assertEqual(sock.calls, ["connect"])
+
+    def test_it_asks_about_addresses_nothing_can_answer_from(self):
+        asked = []
+        self._with_sockets(lambda family, address: asked.append(address[0])
+                           or self._unreachable(family, address))
+        recover._route_off_this_machine()
+        self.assertEqual(asked, ["192.0.2.1", "2001:db8::1"])   # reserved for documentation
+
+    def test_a_system_without_one_address_family_is_not_an_error(self):
+        old = recover.socket.socket
+
+        def no_sockets(family, kind):
+            raise OSError(97, "Address family not supported by protocol")
+        recover.socket.socket = no_sockets
+        self.addCleanup(setattr, recover.socket, "socket", old)
+        self.assertFalse(recover._route_off_this_machine())
 
 
 class WorkdirTests(unittest.TestCase):
@@ -1479,6 +1782,126 @@ class UnsafeHashcatArgsTests(unittest.TestCase):
             recover.unsafe_hashcat_args(["-a", "0", "w.txt", "-o", "f.txt", "--brain-client"]),
             ["-o", "--brain-client"])
 
+    def test_any_argument_less_short_flag_can_not_hide_the_outfile_or_the_brain(self):
+        for args in (["-a", "3", "?d?d", "-io", "found.txt"],
+                     ["-a", "3", "?d?d", "-Bo", "found.txt"],
+                     ["-a", "3", "?d?d", "-Ho", "found.txt"],
+                     ["-a", "3", "?d?d", "-SiOo", "found.txt"],
+                     ["-a", "3", "?d?d", "-iz"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_changing_how_the_cracked_line_prints_is_refused(self):
+        for args in (["-a", "3", "?d?d", "-p", ","],
+                     ["-a", "3", "?d?d", "-p,"],
+                     ["-a", "3", "?d?d", "-ip", ","],
+                     ["-a", "3", "?d?d", "--separator", ","],
+                     ["-a", "3", "?d?d", "--sep=,"],
+                     ["-a", "3", "?d?d", "--outfile-format", "2"],
+                     ["-a", "3", "?d?d", "--outfile-format=2"],
+                     ["-a", "3", "?d?d", "--stdout"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_rewriting_hash_txt_is_refused(self):
+        for args in (["-a", "3", "?d?d", "--remove"],
+                     ["-a", "3", "?d?d", "--remove-timer", "5"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_an_attack_mode_the_tool_never_builds_is_refused(self):
+        # hashcat 8's mode 8 loads the library its first word names
+        for args in (["-a", "8", "./feed.so"], ["-a8", "./feed.so"], ["-Oa8", "./feed.so"],
+                     ["--attack-mode=8", "./feed.so"], ["--attack-mode", "8", "./feed.so"],
+                     ["-O", "-a", "4", "rules"], ["-a", "5", "w.txt"], ["-a", "9", "w.txt"],
+                     ["-a", "3", "?d?d", "-a", "8"], ["-a", "03", "?d"], ["?d?d", "-a"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_the_attack_modes_the_tool_builds_pass_however_they_are_spelled(self):
+        for args in (["-a", "0", "w.txt"], ["-a1", "a.txt", "b.txt"], ["--attack-mode=3", "?d?d"],
+                     ["--attack-mode", "6", "w.txt", "?d"], ["-Oa7", "?d", "w.txt"], ["w.txt"]):
+            self.assertEqual(recover.unsafe_hashcat_args(args), [], args)
+
+    def test_switching_the_hash_mode_or_loading_a_bridge_is_refused(self):
+        for args in (["-a", "3", "?d?d", "-m", "73000"],
+                     ["-a", "3", "?d?d", "-m73000"],
+                     ["-a", "3", "?d?d", "-Om", "73000"],
+                     ["-a", "3", "?d?d", "--hash-type", "73000"],
+                     ["-a", "3", "?d?d", "--hash-type=73000"],
+                     ["-a", "3", "?d?d", "--bridge-parameter1", "plugin.py"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_look_alike_safe_options_still_pass(self):
+        for args in (["-a", "0", "w.txt", "--restore-disable"],
+                     ["-a", "0", "w.txt", "--status", "--status-timer", "5"],
+                     ["-a", "0", "w.txt", "--hex-charset", "--skip", "10"],
+                     ["-a", "0", "w.txt", "--skip=10", "--limit=20"],
+                     ["-M", "-S", "-i", "-a", "3", "?d?d"]):
+            self.assertEqual(recover.unsafe_hashcat_args(args), [], args)
+
+    def test_a_value_glued_to_its_short_flag_is_not_read_as_more_flags(self):
+        for args in (["-a3", "?d?d"],
+                     ["-w3", "-a", "3", "?d?d"],
+                     ["-a", "3", "-1?l?d", "?1?1"],
+                     ["-a", "0", "w.txt", "-rout.rule"],
+                     ["-Oa3", "?d?d"]):
+            self.assertEqual(recover.unsafe_hashcat_args(args), [], args)
+
+    def test_every_batch_this_tool_builds_itself_passes(self):
+        batches = [
+            ["-a", "6", "frags.txt", "?d?d?d?d"],
+            ["-1", recover.WS_CHARSET_HEX, "--hex-charset", "--increment",
+             "-a", "6", "frags.txt", "?1?1"],
+            ["-a", "0", "rockyou.txt", "-r", recover.FRAG_RULE_FILE],
+            ["-a", "0", "rockyou.txt", "-r", str(recover.RULES)],
+            ["-a", "0", "rockyou.txt", "-r", recover.AFFIX_RULE_FILE],
+            ["-a", "3", recover.MASK_FILE],
+            ["-a", "0", recover.MULTIBIT_WORDLIST],
+            ["-a", "1", "left.txt", "right.txt"],
+        ]
+        for shape in ([("word",), ("set", "L", 1, 2)],
+                      [("set", "d", 2, 2), ("word",)],
+                      [("lit", "ab"), ("set", "L", 3, 3)]):
+            plans, reason = recover.compile_shape(shape, "frags.txt", 3)
+            self.assertIsNone(reason)
+            batches += [plan["args"] for plan in plans]
+        for args in batches:
+            self.assertEqual(recover.unsafe_hashcat_args(args), [], args)
+
+    def test_output_formats_that_would_hide_the_crack_are_refused(self):
+        for args in (["-a", "3", "?d?d", "--json"],
+                     ["-a", "3", "?d?d", "--outfile-json"],
+                     ["-a", "3", "?d?d", "--encrypt-with-pubkey", "public.pem"],
+                     ["-a", "3", "?d?d", "--encrypt-with-pubkey=public.pem"],
+                     ["-a", "3", "?d?d", "--color-cracked"],
+                     ["-a", "3", "?d?d", "--machine-readable"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_an_option_this_tool_does_not_know_is_refused(self):
+        for args in (["-a", "3", "?d?d", "--an-option-from-a-later-hashcat"],
+                     ["-a", "3", "?d?d", "-Q"],
+                     ["-a", "3", "?d?d", "-iQ"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_a_shortened_option_name_is_refused_even_for_a_safe_option(self):
+        self.assertEqual(recover.unsafe_hashcat_args(["-a", "3", "?d?d", "--incr"]), ["--incr"])
+        self.assertEqual(recover.unsafe_hashcat_args(["-a", "3", "?d?d", "--increment"]), [])
+
+    def test_ending_the_options_early_is_refused(self):
+        self.assertEqual(recover.unsafe_hashcat_args(["-a", "0", "w.txt", "--"]), ["--"])
+
+    def test_moving_hashcats_own_files_is_refused(self):
+        for args in (["-a", "0", "w.txt", "--session", "mine"],
+                     ["-a", "0", "w.txt", "--restore-file-path", "/elsewhere/x.restore"],
+                     ["-a", "0", "w.txt", "--restore"],
+                     ["-a", "0", "w.txt", "--profile-dir", "/elsewhere"],
+                     ["-a", "0", "w.txt", "--cache-path", "/elsewhere"],
+                     ["-a", "0", "w.txt", "--induction-dir", "/elsewhere"],
+                     ["-a", "0", "w.txt", "--outfile-check-dir", "/elsewhere"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_modes_that_do_not_search_are_refused(self):
+        for args in (["--show"], ["--left"], ["--keyspace"], ["--speed-only"],
+                     ["-b"], ["-I"], ["--identify"], ["--lookup", "word"]):
+            self.assertTrue(recover.unsafe_hashcat_args(["-a", "3", "?d?d"] + args), args)
+
 
 class BuildCmdSafetyFlagTests(unittest.TestCase):
     def test_every_batch_disables_the_potfile_and_the_logfile(self):
@@ -1487,6 +1910,23 @@ class BuildCmdSafetyFlagTests(unittest.TestCase):
         cmd = recover.build_cmd("hashcat", ["-a", "0", "w.txt"])
         self.assertIn("--potfile-disable", cmd)
         self.assertIn("--logfile-disable", cmd)
+
+
+class SpeedProbeTests(unittest.TestCase):
+    def test_the_probe_carries_the_same_write_nothing_flags_as_a_real_batch(self):
+        seen = []
+
+        class Done:
+            stdout = "Speed.#01........:   718.6 kH/s (0.08ms)"
+
+        recover._BACKEND_FLAGS = []
+        self.addCleanup(setattr, recover, "_BACKEND_FLAGS", None)
+        old = recover.subprocess.run
+        recover.subprocess.run = lambda cmd, **kw: seen.append(list(cmd)) or Done()
+        self.addCleanup(setattr, recover.subprocess, "run", old)
+        self.assertEqual(recover.probe_speed("hashcat", ["-a", "3", "?d?d"]), 718600.0)
+        for flag in ("--potfile-disable", "--logfile-disable", "--restore-disable"):
+            self.assertIn(flag, seen[0])
 
 
 class LooksLikeWifTests(unittest.TestCase):
@@ -1545,6 +1985,32 @@ class ConfirmedWifTests(unittest.TestCase):
 
     def test_confirmed_wif_rejects_garbage(self):
         self.assertFalse(recover.confirmed_wif("\ufffd\x07q\x00nonsense"))
+
+    SHAPED_BUT_INVALID = "L4mXp2qR7sT9vWcZ3bN6dF8gH1jK5nQ4rS7tU2wX9yZ3aB6cD8eF"
+
+    def test_the_keys_of_an_export_come_back_in_file_order(self):
+        export = (f"{self.REAL_COMPRESSED} 2014-03-01T10:00:00Z\n"
+                  f"{self.REAL_UNCOMPRESSED} 2014-03-02T10:00:00Z\n")
+        self.assertEqual(recover.wif_keys(export),
+                         ([self.REAL_COMPRESSED, self.REAL_UNCOMPRESSED], 0))
+
+    def test_a_line_that_is_not_a_valid_key_is_counted_and_never_returned(self):
+        export = (f"{self.REAL_COMPRESSED} 2014-03-01T10:00:00Z\n"
+                  f"{self.SHAPED_BUT_INVALID} 2014-03-02T10:00:00Z\n"
+                  "something else entirely\n")
+        self.assertEqual(recover.wif_keys(export), ([self.REAL_COMPRESSED], 2))
+
+    def test_the_comment_header_multibit_writes_is_not_counted(self):
+        export = ("# KEEP YOUR PRIVATE KEYS SAFE !\n"
+                  "#\n"
+                  "\n"
+                  f"{self.REAL_COMPRESSED} 2014-03-01T10:00:00Z\n"
+                  "# End of private keys\n")
+        self.assertEqual(recover.wif_keys(export), ([self.REAL_COMPRESSED], 0))
+
+    def test_no_text_holds_no_keys(self):
+        self.assertEqual(recover.wif_keys(None), ([], 0))
+        self.assertEqual(recover.wif_keys(""), ([], 0))
 
 
 class SecureDeleteTests(unittest.TestCase):
@@ -1743,6 +2209,126 @@ class PrivateWorkdirTests(unittest.TestCase):
         Path("hash.txt").write_text("x")
         self.assertEqual(self.mode("hash.txt"), 0o600)
 
+    def test_a_working_folder_holding_a_symlink_is_refused_before_anything_is_written(self):
+        victim = self.d / "victim.txt"
+        victim.write_text("precious")
+        planted = self.d / "tmp"
+        planted.mkdir()
+        (planted / "hash.txt").symlink_to(victim)
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover.enter_workdir()
+        self.assertEqual(victim.read_text(), "precious")
+        self.assertNotEqual(Path.cwd().resolve(), planted.resolve())
+
+    def test_a_symlink_deeper_in_the_working_folder_is_refused_too(self):
+        planted = self.d / "tmp" / ".recover-runs"
+        planted.mkdir(parents=True)
+        (planted / "x.restore").symlink_to(self.d / "victim.txt")
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover.enter_workdir()
+
+
+class FolderOpenToOthersTests(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_a_folder_only_its_owner_can_open_is_private(self):
+        mine = self.d / "tmp"
+        mine.mkdir(mode=0o700)
+        self.assertIsNone(recover.folder_open_to_others(mine, windows=False))
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_a_folder_whose_mode_did_not_take_is_reported(self):
+        # A FAT or exFAT stick shows every folder as open to all and ignores chmod.
+        loose = self.d / "tmp"
+        loose.mkdir()
+        os.chmod(loose, 0o755)
+        self.assertEqual(recover.folder_open_to_others(loose, windows=False),
+                         recover.FOLDER_IGNORES_PERMISSIONS)
+
+    def test_on_windows_a_folder_under_your_user_folder_is_private(self):
+        home = self.d / "Users" / "ada"
+        inside = home / "recovery" / "tmp"
+        inside.mkdir(parents=True)
+        self.assertIsNone(recover.folder_open_to_others(inside, windows=True, home=home))
+
+    def test_on_windows_a_folder_elsewhere_takes_the_drives_permissions(self):
+        home = self.d / "Users" / "ada"
+        home.mkdir(parents=True)
+        outside = self.d / "tools" / "tmp"
+        outside.mkdir(parents=True)
+        self.assertEqual(recover.folder_open_to_others(outside, windows=True, home=home),
+                         recover.FOLDER_OUTSIDE_HOME)
+
+    def test_on_windows_a_folder_merely_named_like_the_user_folder_is_outside_it(self):
+        home = self.d / "Users" / "ada"
+        home.mkdir(parents=True)
+        lookalike = self.d / "Users" / "ada-shared" / "tmp"
+        lookalike.mkdir(parents=True)
+        self.assertIsNotNone(recover.folder_open_to_others(lookalike, windows=True, home=home))
+
+
+class SyncedFolderTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+
+    def service(self, *parts, mac=False):
+        folder = self.home.joinpath(*parts)
+        folder.mkdir(parents=True, exist_ok=True)
+        return recover.sync_service_for(folder, home=self.home, mac=mac)
+
+    def test_a_plain_folder_in_your_home_is_not_synced(self):
+        self.assertIsNone(self.service("recovery", "tmp"))
+
+    def test_the_big_services_are_known_by_their_folder_names(self):
+        for parts, name in [
+            (("Dropbox", "recovery", "tmp"), "Dropbox"),
+            (("Dropbox (Personal)", "tmp"), "Dropbox"),
+            (("OneDrive", "Desktop", "recovery", "tmp"), "OneDrive"),
+            (("OneDrive - Example Ltd", "tmp"), "OneDrive"),
+            (("Google Drive", "tmp"), "Google Drive"),
+            (("Library", "CloudStorage", "GoogleDrive-someone@example.com", "My Drive", "tmp"),
+             "Google Drive"),
+            (("Library", "CloudStorage", "Dropbox", "tmp"), "Dropbox"),
+            (("Library", "Mobile Documents", "com~apple~CloudDocs", "recovery", "tmp"),
+             "iCloud Drive"),
+            (("iCloudDrive", "recovery", "tmp"), "iCloud Drive"),
+            (("Nextcloud", "tmp"), "Nextcloud"),
+            (("pCloud Drive", "tmp"), "pCloud"),
+            (("Box Sync", "tmp"), "Box"),
+            (("Proton Drive", "tmp"), "Proton Drive"),
+        ]:
+            self.assertEqual(self.service(*parts), name, parts)
+
+    def test_a_name_that_only_contains_a_service_name_is_left_alone(self):
+        for parts in [("toolbox", "tmp"), ("megaphone", "tmp"), ("dropboxes-of-old", "tmp"),
+                      ("my-onedrive-notes", "tmp")]:
+            self.assertIsNone(self.service(*parts), parts)
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_icloud_syncing_the_desktop_is_seen_by_the_link_it_leaves(self):
+        cloud = self.home / "Library" / "Mobile Documents" / "com~apple~CloudDocs"
+        cloud.mkdir(parents=True)
+        (self.home / "Desktop").mkdir()
+        (cloud / "Desktop").symlink_to(self.home / "Desktop", target_is_directory=True)
+        self.assertEqual(self.service("Desktop", "recovery", "tmp", mac=True),
+                         "iCloud Drive (it syncs your Desktop)")
+
+    def test_a_desktop_that_icloud_does_not_sync_is_left_alone(self):
+        self.assertIsNone(self.service("Desktop", "recovery", "tmp", mac=True))
+        self.assertIsNone(self.service("Documents", "recovery", "tmp", mac=True))
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_the_real_location_counts_not_the_path_it_was_reached_by(self):
+        real = self.home / "Dropbox" / "recovery"
+        real.mkdir(parents=True)
+        (self.home / "shortcut").symlink_to(real, target_is_directory=True)
+        self.assertEqual(recover.sync_service_for(self.home / "shortcut", home=self.home, mac=False),
+                         "Dropbox")
+
 
 class WsTrailingsTests(unittest.TestCase):
     def test_counts_and_membership(self):
@@ -1823,11 +2409,89 @@ class DecryptStrippedRoundTripTests(unittest.TestCase):
         self.assertTrue(recover.confirmed_wif(wif))
         self.assertEqual(used, raw)
 
+    def test_the_notation_an_unprintable_byte_is_shown_in_reads_back_as_that_byte(self):
+        # The search machine showed the password as caf\xe9, so that is what
+        # is on the paper and what gets typed on the clean machine.
+        key = self._make_key(b"caf\xe9", self.WIF.encode())
+        wif, used = recover.decrypt_best(key, "caf\\xe9")
+        self.assertTrue(recover.confirmed_wif(wif))
+        self.assertEqual(used, b"caf\xe9")
+
+    def test_the_notation_reads_back_whichever_case_it_was_copied_in(self):
+        key = self._make_key(b"pw\x07\xe9", self.WIF.encode())
+        wif, used = recover.decrypt_best(key, "pw\\x07\\xE9")
+        self.assertTrue(recover.confirmed_wif(wif))
+        self.assertEqual(used, b"pw\x07\xe9")
+
+    def test_a_password_that_really_holds_backslash_x_is_taken_as_typed(self):
+        key = self._make_key(b"a\\x41b", self.WIF.encode())
+        wif, used = recover.decrypt_best(key, "a\\x41b")
+        self.assertTrue(recover.confirmed_wif(wif))
+        self.assertEqual(used, b"a\\x41b")
+
+    def test_the_notation_still_gets_a_trailing_space_tried(self):
+        key = self._make_key(b"caf\xe9 ", self.WIF.encode())
+        wif, used = recover.decrypt_best(key, "caf\\xe9")
+        self.assertTrue(recover.confirmed_wif(wif))
+        self.assertEqual(used, b"caf\xe9 ")
+
+    def test_bytes_from_shown_leaves_ordinary_text_alone(self):
+        self.assertEqual(recover.bytes_from_shown("hunter2"), b"hunter2")
+        self.assertEqual(recover.bytes_from_shown("back\\slash"), b"back\\slash")
+        self.assertEqual(recover.bytes_from_shown("not\\xZZhex"), b"not\\xZZhex")
+        self.assertEqual(recover.bytes_from_shown("caf\u00e9"), "caf\u00e9".encode("utf-8"))
+
     def test_a_wrong_password_yields_no_key_not_garbage(self):
         key = self._make_key(b"the-real-one", self.WIF.encode())
         wif, used = recover.decrypt_best(key, "a-wrong-guess")
         self.assertIsNone(wif)
         self.assertIsNone(used)
+
+
+class CoreDumpLimitTests(unittest.TestCase):
+    def _with_limits(self, fake):
+        old = recover.resource
+        recover.resource = fake
+        self.addCleanup(setattr, recover, "resource", old)
+
+    def test_the_limit_on_crash_images_is_set_to_nothing(self):
+        asked = []
+
+        class Limits:
+            RLIMIT_CORE = "core"
+            setrlimit = staticmethod(lambda which, limits: asked.append((which, limits)))
+
+        self._with_limits(Limits)
+        self.assertTrue(recover.forbid_core_dumps())
+        self.assertEqual(asked, [("core", (0, 0))])
+
+    def test_a_system_without_resource_limits_is_left_alone(self):
+        self._with_limits(None)            # Windows: the module does not exist
+        self.assertFalse(recover.forbid_core_dumps())
+
+    def test_a_refused_limit_does_not_stop_the_tool(self):
+        class Limits:
+            RLIMIT_CORE = "core"
+
+            @staticmethod
+            def setrlimit(which, limits):
+                raise ValueError("not allowed to raise or set that limit")
+
+        self._with_limits(Limits)
+        self.assertFalse(recover.forbid_core_dumps())
+
+    @unittest.skipIf(recover.resource is None, "no resource limits on this system")
+    def test_the_limit_reaches_a_program_the_tool_starts(self):
+        # hashcat is where a crash is likeliest, and it gets the limit only by
+        # inheriting it. The check runs in a child so this process keeps its own.
+        probe = ("import resource, subprocess, sys, recover_core;"
+                 "recover_core.forbid_core_dumps();"
+                 "print(subprocess.run([sys.executable, '-c',"
+                 " 'import resource; print(resource.getrlimit(resource.RLIMIT_CORE))'],"
+                 " capture_output=True, text=True).stdout.strip())")
+        out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True,
+                             cwd=str(Path(recover.__file__).resolve().parent))
+        self.assertEqual(out.stdout.strip(), "(0, 0)", out.stderr)
 
 
 if __name__ == "__main__":

@@ -5,8 +5,11 @@ run, not a unit test; what's worth pinning here is the message loader and the
 colour helpers.
 """
 
+import builtins
+import contextlib
 import io
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -362,11 +365,36 @@ class RenderTreeTests(unittest.TestCase):
         bare = recover_ui._render_tree(snap, "frags.txt", "words.txt", examples=0)
         self.assertNotIn("hunter", bare)                     # examples can be turned off
 
+    def test_examples_start_in_one_column_under_their_heading(self):
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("hunter\n")
+        Path("frags.txt").write_text("hunter\n")
+        Path("words.txt").write_text("dragon\nsummer\n")
+        seed = ((("chunks",), ("list",)), 0)
+        with_a_typo = ((("chunks",), ("list",)), 1)
+        deeper = ((("chunks",), ("list",), ("set", "d", 4, 4)), 1)
+        snap = [
+            {"node": seed, "ring": 0, "parent": None, "seconds": 2, "status": "done"},
+            {"node": with_a_typo, "ring": 1, "parent": seed, "seconds": 40, "status": "done"},
+            {"node": deeper, "ring": 2, "parent": with_a_typo, "seconds": 90, "status": "pending"},
+        ]
+        heading, *rows = recover_ui._render_tree(snap, "frags.txt", "words.txt").split("\n")
+        self.assertEqual(len(rows), len(snap))
+        starts = [row.index(recover_ui._examples(e["node"], "frags.txt", "words.txt", 2)[0])
+                  for row, e in zip(rows, snap)]
+        self.assertEqual(starts, [heading.index("EXAMPLES")] * len(snap))
+
     def test_size_in_words_and_short_eta(self):
         self.assertEqual(recover_ui._size_words(41000), "41 thousand")
         self.assertEqual(recover_ui._size_words(2_100_000), "2.1 million")
         self.assertEqual(recover_ui._short_eta(5), "5s")
         self.assertEqual(recover_ui._short_eta(180), "3m")
+
+    def test_a_short_eta_counts_whole_units_of_the_one_it_names(self):
+        for seconds, shown in ((0.4, "<1s"), (59, "59s"), (60, "1m"), (3599, "59m"),
+                               (3600, "1h"), (4285, "1h"), (7200, "2h"), (86399, "23h"),
+                               (86400, "1d"), (59 * 86400, "59d"), (60 * 86400, "2mo")):
+            self.assertEqual(recover_ui._short_eta(seconds), shown, seconds)
 
 
 class CalibrationTests(unittest.TestCase):
@@ -485,6 +513,10 @@ class MultibitHitTests(unittest.TestCase):
         hit = recover_ui._multibit_hit(cands, self._found("caf\u00e92013"), 4)
         self.assertEqual(hit, "caf\u00e92013")
 
+    def test_a_suffix_shorter_than_the_mask_is_reattached_too(self):
+        hit = recover_ui._multibit_hit(["th\u00e9", "caf\u00e9"], self._found("caf\u00e9!"), 2)
+        self.assertEqual(hit, "caf\u00e9!")
+
     def test_unreconstructable_falls_back_to_hashcats_text(self):
         hit = recover_ui._multibit_hit(["caf\u00e9"], "something-else", None)
         self.assertEqual(hit, "something-else")
@@ -559,6 +591,50 @@ class RamQuestionTests(unittest.TestCase):
         self.assertEqual(asked, [True])
 
 
+class ProgressLineFitTests(unittest.TestCase):
+    LONG = ("  working   3.7%   |   9.4M / 258.2M guesses   |   99.2M passwords/sec"
+            "   |   ~2s left")
+
+    class Terminal:
+        def __init__(self):
+            self.written = []
+
+        def isatty(self):
+            return True
+
+        def write(self, text):
+            self.written.append(text)
+
+        def flush(self):
+            pass
+
+    def test_a_line_that_fits_is_left_alone(self):
+        self.assertEqual(recover_ui._fit_progress(self.LONG, 132), self.LONG)
+
+    def test_on_80_columns_it_is_squeezed_and_still_says_how_long_is_left(self):
+        fitted = recover_ui._fit_progress(self.LONG, 80)
+        self.assertLess(len(fitted), 80)
+        self.assertIn("99.2M passwords/sec", fitted)
+        self.assertIn("~2s left", fitted)
+
+    def test_too_narrow_for_all_of_it_the_line_is_cut_rather_than_wrapped(self):
+        self.assertEqual(len(recover_ui._fit_progress(self.LONG, 40)), 39)
+
+    def test_what_reaches_the_terminal_never_runs_onto_a_second_row(self):
+        # a line that wraps is not cleared by the next update, which rewrites
+        # only the row the cursor is on, so each update would leave one behind
+        terminal = self.Terminal()
+        old_out, old_width = sys.stdout, recover_ui._terminal_width
+        sys.stdout, recover_ui._terminal_width = terminal, lambda: 80
+        try:
+            recover_ui._show_progress(self.LONG)
+        finally:
+            sys.stdout, recover_ui._terminal_width = old_out, old_width
+        shown = "".join(terminal.written).replace("\r\033[K", "")
+        self.assertLess(len(shown), 80)
+        self.assertIn("~2s left", shown)
+
+
 class WipeFlowTests(unittest.TestCase):
     def setUp(self):
         self.said = []
@@ -595,6 +671,15 @@ class WipeFlowTests(unittest.TestCase):
         self.assertEqual(got, [target])
         self.assertIn("Wiped 3 working file(s).", "\n".join(self.said))
 
+    def test_the_note_about_ssds_fits_an_80_column_terminal(self):
+        recover_ui.current_workdir = lambda: Path("/some/launch/tmp")
+        recover_ui.wipe_workdir = lambda wd: 3
+        recover_ui._do_wipe()
+        plain = [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in self.said]
+        self.assertIn("wear-levelling", " ".join(plain))
+        for line in plain:
+            self.assertLessEqual(len(line), 80, line)
+
     def test_do_wipe_reports_a_guard_refusal(self):
         recover_ui.current_workdir = lambda: Path("/not/the/workdir")
         recover_ui.wipe_workdir = lambda wd: -1
@@ -609,6 +694,17 @@ class SafeSecretTests(unittest.TestCase):
         self.assertEqual(shown, "Sunshine2013!")
         self.assertFalse(had_control)
 
+    def test_a_space_at_either_end_is_written_so_it_shows_and_can_be_typed_back(self):
+        # after the indent a leading space cannot be seen, and what is typed
+        # back on the clean machine has its ends trimmed
+        self.assertEqual(recover_ui._safe_secret(" hunter2"), ("\\x20hunter2", True))
+        self.assertEqual(recover_ui._safe_secret("hunter2  \t"),
+                         ("hunter2\\x20\\x20\\x09", True))
+        self.assertEqual(recover_ui._safe_secret("   "), ("\\x20\\x20\\x20", True))
+
+    def test_a_space_in_the_middle_is_left_as_it_is(self):
+        self.assertEqual(recover_ui._safe_secret("correct horse"), ("correct horse", False))
+
     def test_a_tab_is_kept_as_a_real_character(self):
         shown, had_control = recover_ui._safe_secret("word\tmore")
         self.assertEqual(shown, "word\tmore")
@@ -621,6 +717,16 @@ class SafeSecretTests(unittest.TestCase):
         self.assertNotIn("\x07", shown)
         self.assertIn("\\x1b", shown)
         self.assertIn("\\x07", shown)
+
+    def test_what_is_shown_reads_back_as_the_exact_bytes(self):
+        for raw in (b"caf\xe9", b"pw\x1b[31m\x07", b"zero\xe2\x80\x8bwidth", b"\x00\xff", b"plain"):
+            shown, _ = recover_ui._safe_secret(raw.decode("utf-8", "surrogateescape"))
+            self.assertEqual(recover_core.bytes_from_shown(shown), raw, shown)
+
+    def test_the_note_on_unprintable_bytes_says_how_to_carry_them(self):
+        printed = self._capture(lambda: recover_ui._print_password("caf\udce9"))
+        self.assertIn("caf\\xe9", printed)
+        self.assertIn("exactly as shown", printed)
 
     def _capture(self, fn):
         out = io.StringIO()
@@ -643,6 +749,30 @@ class SafeSecretTests(unittest.TestCase):
         printed = self._capture(
             lambda: recover_ui._print_wif("L1\x1b[2Jkey 2020-01-01"))
         self.assertNotIn("\x1b", printed)
+
+    REAL_KEY = "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn"
+    SHAPED_BUT_INVALID = "L4mXp2qR7sT9vWcZ3bN6dF8gH1jK5nQ4rS7tU2wX9yZ3aB6cD8eF"
+
+    def test_only_a_line_that_passes_the_key_check_is_shown_as_a_key(self):
+        printed = self._capture(lambda: recover_ui._print_wif(
+            f"{self.REAL_KEY} 2014-03-01T10:00:00Z\n"
+            f"{self.SHAPED_BUT_INVALID} 2014-03-02T10:00:00Z\n"))
+        self.assertIn(self.REAL_KEY, printed)
+        self.assertNotIn(self.SHAPED_BUT_INVALID, printed)
+        self.assertIn("1 other line in the file is not a valid key", printed)
+
+    def test_an_export_of_nothing_but_keys_gets_no_remark(self):
+        printed = self._capture(lambda: recover_ui._print_wif(f"{self.REAL_KEY} 2014-03-01\n"))
+        self.assertNotIn("not a valid key", printed)
+
+    def test_the_comment_header_is_not_printed_as_if_it_were_keys(self):
+        printed = self._capture(lambda: recover_ui._print_wif(
+            "# KEEP YOUR PRIVATE KEYS SAFE !\n"
+            f"{self.REAL_KEY} 2014-03-01T10:00:00Z\n"
+            "# End of private keys\n"))
+        key_lines = [line.strip() for line in printed.splitlines() if line.startswith("    ")]
+        self.assertEqual(key_lines, [self.REAL_KEY])
+        self.assertNotIn("not a valid key", printed)
 
 
 class FindHashcatGuardTests(unittest.TestCase):
@@ -683,6 +813,98 @@ class PrintableSampleTests(unittest.TestCase):
         self.assertNotIn("\x1b", recover_ui._printable("a\x1bb"))
 
 
+class ScreenSafeTests(unittest.TestCase):
+    """Text from the working folder (the run log, chunk files, saved paths) and
+    from word lists is printed back to the person. The folder may have arrived
+    with the wallet, so nothing in it gets to drive the terminal."""
+
+    def _printed(self, call, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            call(*args)
+        return out.getvalue()
+
+    def test_ordinary_text_passes_untouched(self):
+        for text in ("  number, or Enter to search: ", "café ▸ 日本語 ⚠ ✓", "a\tb\nc", ""):
+            self.assertEqual(recover_ui._screen_safe(text), text)
+
+    def test_the_tools_own_colours_pass(self):
+        for painted in ("\033[1m" "bold" "\033[0m",
+                        "\033[1;31m" "bold red" "\033[0m",
+                        "\033[2m" "dim" "\033[0m",
+                        "\033[36m" "cyan" "\033[0m"):
+            self.assertEqual(recover_ui._screen_safe(painted), painted)
+
+    def test_an_escape_that_writes_the_clipboard_is_defused(self):
+        shown = recover_ui._screen_safe("chunk\033]52;c;YmMxcWV2aWw=\a")
+        self.assertNotIn("\033", shown)
+        self.assertNotIn("\a", shown)
+        self.assertIn("chunk", shown)
+
+    def test_sequences_that_move_the_cursor_or_clear_the_screen_are_defused(self):
+        for hostile in ("\033[2J", "\033[H", "\033[1A\033[2K", "\033[8m",
+                        "\033[41m", "\033[?1049h", "\033P+q\033\\", "\x9b2J"):
+            self.assertNotIn("\033", recover_ui._screen_safe("x" + hostile + "y"), hostile)
+            self.assertNotIn("\x9b", recover_ui._screen_safe("x" + hostile + "y"), hostile)
+
+    def test_characters_that_rewrite_what_was_already_shown_are_defused(self):
+        shown = recover_ui._screen_safe("send to bc1qmine\rsend to bc1qevil\x08\x08")
+        self.assertNotIn("\r", shown)
+        self.assertNotIn("\x08", shown)
+
+    def test_a_text_direction_override_is_defused(self):
+        self.assertNotIn("\u202e", recover_ui._screen_safe("abc\u202edef"))
+
+    def test_something_that_is_not_text_is_shown_as_text(self):
+        self.assertEqual(recover_ui._screen_safe(Path("a") / "b"), str(Path("a") / "b"))
+
+    def test_say_prints_through_the_filter(self):
+        self.assertEqual(self._printed(recover_ui.say, "run \033[2Jlog"), "run \ufffd[2Jlog\n")
+
+    def test_a_banner_prints_through_the_filter(self):
+        self.assertNotIn("\033]", self._printed(recover_ui.banner, "title\033]52;c;eA==\a"))
+
+    def test_a_progress_line_prints_through_the_filter(self):
+        self.assertNotIn("\033]", self._printed(recover_ui._show_progress, "5%\033]52;c;eA==\a"))
+
+    def test_a_question_is_asked_through_the_filter(self):
+        asked = []
+        old = builtins.input
+        builtins.input = lambda prompt="": asked.append(prompt) or "y"
+        self.addCleanup(setattr, builtins, "input", old)
+        recover_ui.ask("  Use \033[2Jthis.txt? ")
+        self.assertEqual(asked, ["  Use \ufffd[2Jthis.txt? "])
+
+    def test_a_hidden_question_is_asked_through_the_filter(self):
+        asked = []
+        old = recover_ui.getpass.getpass
+        recover_ui.getpass.getpass = lambda prompt="": asked.append(prompt) or "pw"
+        self.addCleanup(setattr, recover_ui.getpass, "getpass", old)
+        recover_ui.ask_secret("  Password for \033[2Jw.key: ")
+        self.assertEqual(asked, ["  Password for \ufffd[2Jw.key: "])
+
+
+class ClearScreenTests(unittest.TestCase):
+    class Terminal(io.StringIO):
+        def isatty(self):
+            return True
+
+    @unittest.skipIf(os.name == "nt", "Windows clears with cls")
+    def test_the_history_is_emptied_after_the_screen_is_cleared(self):
+        terminal = self.Terminal()
+        with contextlib.redirect_stdout(terminal):
+            recover_ui.clear_screen()
+        written = terminal.getvalue()
+        self.assertIn("\033[2J", written)
+        self.assertLess(written.index("\033[2J"), written.index("\033[3J"))
+
+    def test_output_that_is_not_a_terminal_gets_nothing(self):
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            recover_ui.clear_screen()
+        self.assertEqual(captured.getvalue(), "")
+
+
 class WordlistMemoryTests(unittest.TestCase):
     def setUp(self):
         self._cwd = os.getcwd()
@@ -704,6 +926,31 @@ class WordlistMemoryTests(unittest.TestCase):
     def test_forgets_a_custom_list_that_is_gone(self):
         recover_ui._remember_wordlist(str(self.d / "deleted.txt"))
         self.assertIsNone(recover_ui._current_wordlist())
+
+    def test_a_remembered_list_that_is_not_a_full_path_is_ignored(self):
+        Path("--outfile=leak.txt").write_text("words")
+        recover_ui._remember_wordlist("--outfile=leak.txt")
+        self.assertIsNone(recover_ui._current_wordlist())
+
+class LaunchHintTests(unittest.TestCase):
+    def test_the_hint_names_the_launcher_for_this_system(self):
+        self.assertEqual(recover_ui._launch(windows=False), "sh run.sh")
+        self.assertEqual(recover_ui._launch(windows=True), "run.bat")
+
+    def test_arguments_follow_the_launcher(self):
+        self.assertEqual(recover_ui._launch("--run -- -a 3 ?d", windows=False),
+                         "sh run.sh --run -- -a 3 ?d")
+
+    def test_the_attack_kit_points_at_each_systems_own_launcher(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        here = os.getcwd()
+        os.chdir(folder)
+        self.addCleanup(os.chdir, here)
+        recover_ui.write_attack_kit()
+        self.assertIn("sh run.sh --run -- ", Path("my-attacks.sh").read_text(encoding="utf-8"))
+        self.assertIn("run.bat --run -- ", Path("my-attacks.bat").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

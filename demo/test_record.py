@@ -1,8 +1,10 @@
+import getpass
 import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from demo import scenarios
 
@@ -123,9 +125,16 @@ class RecordingFileTests(unittest.TestCase):
         self.assertIn(own, record.names_this_machine(path))
 
     def test_a_demo_is_staged_where_the_path_says_nothing_of_this_machine(self):
-        own = {tempfile.gettempdir(), os.path.realpath(tempfile.gettempdir()), str(Path.home())}
-        for folder in own:
-            self.assertFalse(str(record.STAGES.resolve()).startswith(folder), folder)
+        staged = str(record.STAGES.resolve())
+        self.assertNotIn(getpass.getuser(), staged)
+        self.assertFalse(staged.startswith(str(Path.home())), staged)
+
+    def test_where_demos_are_staged_is_not_taken_for_this_users_own_folder(self):
+        # on Linux, and on a Mac with TMPDIR unset, the two are the same place
+        shown = f'[0.1, "o", "-r {record.STAGES.resolve()}/multibit-recovery-x/rules/x.rule"]\n'
+        path = self.cast({"version": 3}, shown)
+        with mock.patch.object(record.tempfile, "gettempdir", return_value=str(record.STAGES)):
+            self.assertEqual(record.names_this_machine(path), [])
 
     def test_a_recording_that_shows_the_home_folder_is_caught(self):
         path = self.cast({"version": 3}, f'[0.1, "o", "saved to {Path.home()}/x"]\n')

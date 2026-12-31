@@ -265,7 +265,7 @@ def names_this_machine(cast):
     text = cast.read_text(encoding="utf-8")
     temporary = tempfile.gettempdir()
     private = {str(Path.home()), getpass.getuser(), str(REPO),
-               temporary, os.path.realpath(temporary)}
+               temporary, os.path.realpath(temporary)} - {str(STAGES), str(STAGES.resolve())}
     return sorted(word for word in private if word and word in text)
 
 

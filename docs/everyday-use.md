@@ -139,6 +139,12 @@ the first batch of each kind. It has not been measured on other hardware. The
 commands in `my-attacks.sh` name the two folders as well, so a run by hand
 from that file keeps its files there too.
 
+Turning this on does not reach back. What hashcat kept on runs made before
+that, or on a run with an older hashcat, stays in its own folders. The tool
+keeps a note of such runs in the working folder, and says at each start and
+after a wipe that those files are still there. The list further down says what
+they are and how to clear them.
+
 One file still lands in hashcat's own cache folder: `module_options.so.cache`,
 beside an empty `kernels` folder. The tool has to ask hashcat whether it takes
 the two options, and hashcat writes that file while answering. It is a table

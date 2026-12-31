@@ -758,6 +758,22 @@ class WhatAChunkBatchTriedTests(FlowHarness):
         self.assertEqual(entry[2], "ran")
         self.assertIn("each of your chunks, then up to 4 digits", self._history())
 
+    def test_a_batch_run_with_hashcats_files_in_its_own_folders_is_put_on_record(self):
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=False)
+        self.assertTrue(recover_ui.load_prefs().get("hashcat_kept_files_outside"))
+
+    def test_a_batch_run_with_hashcats_files_in_the_working_folder_is_not(self):
+        self.patch("hashcat_files_are_here", lambda: True)
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=False)
+        self.assertNotIn("hashcat_kept_files_outside", recover_ui.load_prefs())
+
+    def test_a_batch_left_unrun_puts_nothing_on_record(self):
+        self.drive(["n"])
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=True)
+        self.assertNotIn("hashcat_kept_files_outside", recover_ui.load_prefs())
+
     def test_chunks_then_typed_text_that_reads_like_a_batch_starting_are_searched_once(self):
         typed = ["-a", "6", "frags.txt", "x RUN y"]
         self._hashcat_says(self.LAST_MASK_ONLY)
@@ -2096,6 +2112,44 @@ class HashcatFilesInTheWorkingFolderTests(FlowHarness):
         self.patch("in_ram_mode", lambda: True)
         self.settle()
         self.assertNotIn("hashcat_files_here", recover_ui.load_prefs())
+
+    def test_turned_on_in_a_folder_that_has_run_batches_it_says_what_stays_outside(self):
+        recover_ui.log("[2026-12-31 10:00] RUN -a 0 w.txt ##wallet")
+        self.started_with(self.FLAG)
+        self.settle()
+        self.assertTrue(recover_ui.load_prefs().get("hashcat_kept_files_outside"))
+        self.assertIn("What it kept on earlier runs is still in its own folders", self.prose())
+        self.assertIn("docs/everyday-use.md", self.prose())
+
+    def test_a_folder_that_has_only_timed_hashcat_counts_as_having_run_it(self):
+        recover_ui.save_prefs({"rates": {"mask": 5_000_000}})
+        self.started_with(self.FLAG)
+        self.settle()
+        self.assertTrue(recover_ui.load_prefs().get("hashcat_kept_files_outside"))
+
+    def test_what_stays_outside_is_said_at_each_start_after_that(self):
+        recover_ui.log("[2026-12-31 10:00] RUN -a 0 w.txt ##wallet")
+        self.started_with(self.FLAG)
+        self.settle()
+        self.said.clear()
+        self.started_with()
+        self.settle()
+        self.assertIn("What it kept on earlier runs is still in its own folders", self.prose())
+
+    def test_timing_hashcat_with_its_files_in_its_own_folders_is_put_on_record(self):
+        # the probe has hashcat read the real lists, and hashcat records each one
+        Path("frags.txt").write_text("sun\n")
+        self.patch("probe_speed", lambda hashcat, args: 5_000_000)
+        recover_ui._calibrate("hc", "frags.txt", None, {})
+        on_record = recover_ui.load_prefs()
+        self.assertTrue(on_record.get("hashcat_kept_files_outside"))
+        self.assertTrue(on_record.get("rates"))
+
+    def test_turned_on_in_a_fresh_folder_nothing_is_outside_to_mention(self):
+        self.started_with(self.FLAG)
+        self.settle()
+        self.assertNotIn("hashcat_kept_files_outside", recover_ui.load_prefs())
+        self.assertNotIn("its own folders", self.prose())
 
     def test_the_flag_is_one_of_the_tools_own_and_is_not_handed_to_hashcat(self):
         self.assertEqual(

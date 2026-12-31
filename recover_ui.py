@@ -351,6 +351,28 @@ HASHCAT_FILES_ELSEWHERE_NOTE = (
 )
 
 
+HASHCAT_KEPT_FILES_OUTSIDE = "hashcat_kept_files_outside"
+
+
+def _put_on_record_where_hashcat_keeps_its_files():
+    """hashcat is about to read this folder's lists. When it keeps its own
+    files in its own folders, say so in the prefs: a later start may have it
+    keep them here, and a wipe then has to know the earlier ones are outside."""
+    if hashcat_files_are_here():
+        return
+    prefs = load_prefs()
+    if not prefs.get(HASHCAT_KEPT_FILES_OUTSIDE):
+        prefs[HASHCAT_KEPT_FILES_OUTSIDE] = True
+        save_prefs(prefs)
+
+
+def _has_run_hashcat(prefs):
+    """True for a working folder that has run a batch or timed hashcat. Before
+    that was put on record, it shows in the run log and the measured rates."""
+    return bool(prefs.get(HASHCAT_KEPT_FILES_OUTSIDE) or prefs.get("rates")
+                or any(map(batch_started_on, run_log_lines(_runlog_text()))))
+
+
 def settle_where_hashcat_keeps_its_files(hashcat):
     """Have hashcat keep its cache and its sessions in the working folder when
     the working files are in memory, or when the person asked for it, on this
@@ -377,9 +399,14 @@ def settle_where_hashcat_keeps_its_files(hashcat):
         _stop_over_an_unsafe_folder(unsafe)
     if asked and not prefs.get("hashcat_files_here"):
         prefs["hashcat_files_here"] = True
+        if _has_run_hashcat(prefs):
+            prefs[HASHCAT_KEPT_FILES_OUTSIDE] = True
         save_prefs(prefs)
     say(paint("  hashcat's own cache and session files are kept in my working folder", DIM))
     say(paint("  too, and are wiped with it.", DIM))
+    if prefs.get(HASHCAT_KEPT_FILES_OUTSIDE):
+        say(paint("  What it kept on earlier runs is still in its own folders:", DIM))
+        say(paint("  docs/everyday-use.md, under \"Wiping it all\", says where.", DIM))
 
 
 def _stop_over_an_unsafe_folder(unsafe):
@@ -845,6 +872,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     if confirm and not yesno("  Run it?", default_yes=not seen):
         say(paint("  skipped", DIM))
         return None
+    _put_on_record_where_hashcat_keeps_its_files()
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     log(f"[{stamp}] RUN {_batch_signature(args)}")
     if asked != list(args):
@@ -1522,6 +1550,7 @@ def _do_wipe():
     if workdir is None:
         say(paint("  Nothing was written to disk this run - nothing to wipe.", DIM))
         return
+    kept_outside_before = load_prefs().get(HASHCAT_KEPT_FILES_OUTSIDE)
     os.chdir(LAUNCH_DIR)
     n = wipe_workdir(workdir)
     if n < 0:
@@ -1535,8 +1564,12 @@ def _do_wipe():
         say(paint("  full-disk encryption.", DIM))
     if not hashcat_files_are_here():
         say(paint("  Anything hashcat kept is in its own folders, outside that one: its", DIM))
-        say(paint("  sessions, and a record of each word list it read. docs/everyday-use.md,", DIM))
-        say(paint("  under \"Wiping it all\", says where they are and how to clear them.", DIM))
+    elif kept_outside_before:
+        say(paint("  What hashcat kept on earlier runs is still in its own folders: its", DIM))
+    else:
+        return
+    say(paint("  sessions, and a record of each word list it read. docs/everyday-use.md,", DIM))
+    say(paint("  under \"Wiping it all\", says where they are and how to clear them.", DIM))
 
 
 def _offer_wipe(default_yes, reason):
@@ -2621,6 +2654,7 @@ def _calibrate(hashcat, frags, wordlist, rates):
     todo = {c: a for c, a in _seed_probe_args(frags, wordlist).items() if c not in rates}
     if not todo:
         return rates
+    _put_on_record_where_hashcat_keeps_its_files()
     say(paint("  Measuring your graphics card (a few seconds each)...", DIM))
     prefs = load_prefs()
     for cls, args in todo.items():

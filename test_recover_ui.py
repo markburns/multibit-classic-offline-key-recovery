@@ -732,13 +732,14 @@ class WipeFlowTests(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())   # _do_wipe chdirs to LAUNCH_DIR
         self._save = {n: getattr(recover_ui, n)
                       for n in ("current_workdir", "wipe_workdir", "say", "yesno",
-                                "rule", "in_ram_mode", "hashcat_files_are_here")}
+                                "rule", "in_ram_mode", "hashcat_files_are_here", "load_prefs")}
         for n, v in self._save.items():
             self.addCleanup(setattr, recover_ui, n, v)
         recover_ui.say = lambda msg="": self.said.append(msg)
         recover_ui.rule = lambda: None
         recover_ui.in_ram_mode = lambda: False
         recover_ui.hashcat_files_are_here = lambda: False
+        recover_ui.load_prefs = lambda: {}
 
     def test_offer_does_not_prompt_or_wipe_when_nothing_was_written(self):
         # the --reveal flow: no working folder exists, so it must not ask and
@@ -786,6 +787,25 @@ class WipeFlowTests(unittest.TestCase):
     def test_with_hashcats_files_in_the_working_folder_there_is_nothing_left_to_say(self):
         recover_ui.hashcat_files_are_here = lambda: True
         self.assertNotIn("its own folders", self._wiped())
+
+    def test_after_a_wipe_it_says_what_earlier_runs_left_in_hashcats_own_folders(self):
+        # the folder ran batches before hashcat was told to keep its files in it
+        recover_ui.hashcat_files_are_here = lambda: True
+        recover_ui.load_prefs = lambda: {"hashcat_kept_files_outside": True}
+        said = self._wiped()
+        self.assertIn("is still in its own folders", said)
+        self.assertIn("docs/everyday-use.md", said)
+        for line in self.said:
+            self.assertLessEqual(len(re.sub(r"\x1b\[[0-9;]*m", "", line)), 80, line)
+
+    def test_what_earlier_runs_left_is_read_before_the_folder_that_says_so_is_gone(self):
+        recover_ui.hashcat_files_are_here = lambda: True
+        record = [{"hashcat_kept_files_outside": True}]
+        recover_ui.load_prefs = lambda: record[0]
+        recover_ui.current_workdir = lambda: Path("/some/launch/tmp")
+        recover_ui.wipe_workdir = lambda wd: record.__setitem__(0, {}) or 3
+        recover_ui._do_wipe()
+        self.assertIn("is still in its own folders", " ".join(" ".join(self.said).split()))
 
     def test_do_wipe_reports_a_guard_refusal(self):
         recover_ui.current_workdir = lambda: Path("/not/the/workdir")

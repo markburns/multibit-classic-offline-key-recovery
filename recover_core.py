@@ -1200,8 +1200,15 @@ def affix_stats(path, side="suffix", top_n=12, limit=2_000_000):
 
 def cumulative_tried(log_text):
     """How many candidates every completed run has searched, totalled from the
-    `tried=<n>` markers in runlog.txt. Old lines without one count as zero."""
-    return sum(int(n) for n in re.findall(r"tried=(\d+)", log_text))
+    `tried=<n>` marker on each outcome line of runlog.txt. Old lines without
+    one count as zero. The other lines name a batch by its words, and text
+    typed into a shape may read like a marker."""
+    total = 0
+    for line in log_text.splitlines():
+        outcome = line.strip().lower()
+        if outcome.startswith(("no match", "cracked")):
+            total += _parse_field(outcome, "tried=") or 0
+    return total
 
 
 # ----------------------------------------------------------------------------
@@ -2197,29 +2204,45 @@ def _sets_known_by_sight(toks):
             if flag in _CHARSET_FLAG and value == WS_CHARSET_HEX}
 
 
+def _is_a_set(position):
+    """True for a mask position such as ?d. A doubled question mark is a
+    question mark that stands for itself."""
+    return len(position) == 2 and position != "??"
+
+
+def _runs_of_a_kind(mask):
+    """A mask as its runs, left to right: (set letter, how many in a row), or
+    (None, the typed text) for characters that stand for themselves."""
+    runs = []
+    for position in _mask_positions(mask):
+        kind = position[1] if _is_a_set(position) else None
+        if runs and runs[-1][0] == kind:
+            runs[-1][1] += 1 if kind else position[-1]
+        else:
+            runs.append([kind, 1 if kind else position[-1]])
+    return runs
+
+
 def _describe_mask(mask, growing, known_sets):
     """A hashcat mask like '?d?d?s' -> ('2 digits, then 1 symbol', '00!').
     growing is --increment, which tries every shorter start of the mask too."""
-    desc, example, i = [], [], 0
-    while i < len(mask):
-        if mask[i] == "?" and i + 1 < len(mask):
-            cls = mask[i + 1]
-            n, i = 1, i + 2
-            while mask[i:i + 2] == "?" + cls:
-                n, i = n + 1, i + 2
-            plural, single, sample = known_sets.get(cls) or _class_words(cls)
-            desc.append(f"{n} {plural}" if n != 1 else f"1 {single}")
-            example.append(sample * n)
+    desc, example = [], []
+    runs = _runs_of_a_kind(mask)
+    for kind, run in runs:
+        if kind is None:
+            desc.append(f"the character '{run}'" if len(run) == 1 else f"the text '{run}'")
+            example.append(run)
         else:
-            desc.append(f"the character '{mask[i]}'")
-            example.append(mask[i])
-            i += 1
+            plural, single, sample = known_sets.get(kind) or _class_words(kind)
+            desc.append(f"{run} {plural}" if run != 1 else f"1 {single}")
+            example.append(sample * run)
     english = ", then ".join(desc)
-    one_run_longer_than_one = len(desc) == 1 and len(mask) > 2
-    if growing and one_run_longer_than_one:
-        english = "up to " + english
-    elif growing and len(desc) > 1:
-        english += ", or any shorter start of that"
+    one_kind_of_set = len(runs) == 1 and runs[0][0] is not None
+    if growing and len(_mask_positions(mask)) > 1:
+        if one_kind_of_set:
+            english = "up to " + english
+        else:
+            english += ", or any shorter start of that"
     return english, "".join(example)
 
 
@@ -2236,8 +2259,22 @@ def _rule_phrase(rule_file):
     return f", with the rules in {Path(rule_file).name}"
 
 
+CHUNK_LIST = "frags.txt"
+
+
+def _is_the_chunk_list(path):
+    return Path(path).name == CHUNK_LIST
+
+
 def _wordlist_phrase(path):
+    if _is_the_chunk_list(path):
+        return "each of your chunks"
     return f"every word in {Path(path).name}"
+
+
+def _stand_in_for(path):
+    """What an example guess shows in place of a line of this list."""
+    return "<chunk>" if _is_the_chunk_list(path) else "<word>"
 
 
 def _mask_or_file(token, growing, known_sets):
@@ -2272,10 +2309,12 @@ def explain_run(signature):
         return _mask_or_file(positional[0], growing, known_sets)
     if mode == "6" and len(positional) >= 2:
         desc, eg = _describe_mask(positional[1], growing, known_sets)
-        return f"{_wordlist_phrase(positional[0])}, then {desc}", eg and "<word>" + eg
+        return (f"{_wordlist_phrase(positional[0])}, then {desc}",
+                eg and _stand_in_for(positional[0]) + eg)
     if mode == "7" and len(positional) >= 2:
         desc, eg = _describe_mask(positional[0], growing, known_sets)
-        return f"{desc}, then {_wordlist_phrase(positional[1])}", eg and eg + "<word>"
+        return (f"{desc}, then {_wordlist_phrase(positional[1])}",
+                eg and eg + _stand_in_for(positional[1]))
     if mode == "1" and len(positional) >= 2:
         return (f"{_wordlist_phrase(positional[0])} joined to "
                 f"{_wordlist_phrase(positional[1])}", "")

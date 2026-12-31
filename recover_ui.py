@@ -686,6 +686,20 @@ class _NotFinished:
 
 DID_NOT_FINISH = _NotFinished()
 
+# Begins the run-log line that keeps a batch as it was asked for, when it ran
+# as something else: chunks and a mask run as a file of masks, and the file's
+# name says nothing about what was tried.
+_ASKED = "asked "
+
+
+def _guesses_tried(searched, offset, count, every_mask_ran):
+    """How many guesses a batch tried, for the run log. hashcat's own count is
+    for the mask it ended on, so a batch of several masks that ran to its end
+    is recorded at its known size."""
+    if every_mask_ran and count:
+        return count
+    return (offset + searched) or (count or 0)
+
 
 def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                interruptible=False, skip=None, quiet=False, on_progress=None):
@@ -713,6 +727,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     """
     show = (lambda *a, **k: None) if quiet else say
     emit_progress = on_progress or _show_progress
+    asked = list(args)
     args = _fast_wordmask(args)      # turn a slow small-base -a 6 into a fast -a 3
     Path(RUNS_DIR).mkdir(exist_ok=True)
     if not quiet:
@@ -770,6 +785,8 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         return None
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     log(f"[{stamp}] RUN {_batch_signature(args)}")
+    if asked != list(args):
+        log(f"    {_ASKED}{_signature(asked)}")
 
     def _consume(run_cmd):
         """Run hashcat once, stream its output, and return
@@ -871,7 +888,8 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     if measured:         # learn this machine's real rate for the batch's class
         save_prefs(remember_rate(load_prefs(), args, measured))
 
-    tried = (offset + searched) or (count or 0)
+    every_mask_ran = rc == 1 and skip is None and _runs_several_masks(given)
+    tried = _guesses_tried(searched, offset, count, every_mask_ran)
     if password:
         show(paint("  🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌", BOLD, GREEN))
         if skip is None:          # remember which batch won, and the base-keyspace
@@ -2675,7 +2693,8 @@ def _show_suggestions(wordlist):
 
 def _parse_runlog(body):
     """Pair each RUN line with the outcome line that follows it. Returns a list
-    of (time_text, signature, outcome_text), oldest first."""
+    of (time_text, signature, outcome_text), oldest first. Where the log also
+    says what was asked for, that is the signature given."""
     entries, current = [], None
     for ln in body.splitlines():
         marker = ln.find("] RUN ")
@@ -2684,6 +2703,8 @@ def _parse_runlog(body):
             when = stamp.split(" ", 1)[1] if " " in stamp else stamp
             current = [when, ln[marker + len("] RUN "):].strip(), "ran"]
             entries.append(current)
+        elif current is not None and ln.strip().startswith(_ASKED):
+            current[1] = ln.strip()[len(_ASKED):]
         elif current is not None and ln.strip():
             current[2] = ln.strip()
     return entries

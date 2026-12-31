@@ -689,6 +689,108 @@ class TypedTextReachesHashcatInAFileTests(FlowHarness):
         self.assertFalse(recover_ui._runs_several_masks(["-a", "3", "?d?d"]))
 
 
+class WhatAChunkBatchTriedTests(FlowHarness):
+    """A batch of chunks runs as a file of masks, which says little about what
+    was tried. The run log keeps the batch as it was asked for as well, and
+    counts every mask of the file, where hashcat reports only the last."""
+
+    DIGITS = ["--increment", "-a", "6", "frags.txt", "?d?d?d?d"]
+    LAST_MASK_ONLY = '{"progress":[10000,10000],"devices":[]}\n'
+
+    def setUp(self):
+        super().setUp()
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        Path("frags.txt").write_text("sun\nmoon\n")
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.drive([])
+
+    def _hashcat_says(self, *lines, code=1):
+        class Popen:
+            def __init__(self, cmd, **kw):
+                self.returncode = None
+                self.stdout = iter(lines)
+
+            def wait(self, timeout=None):
+                self.returncode = code
+
+            def terminate(self):
+                pass
+
+            def kill(self):
+                pass
+        self.patch("Popen", Popen, obj=recover_ui.subprocess)
+
+    def _log(self):
+        return Path("runlog.txt").read_text(encoding="utf-8")
+
+    def _history(self):
+        self.said.clear()
+        recover_ui._show_history()
+        return self.prose()
+
+    def test_the_log_keeps_the_batch_as_it_was_asked_for(self):
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=False)
+        asked = [line for line in self._log().splitlines() if line.strip().startswith("asked ")]
+        self.assertEqual(len(asked), 1)
+        self.assertIn("--increment -a 6 frags.txt#", asked[0])
+        self.assertTrue(asked[0].endswith(" ?d?d?d?d"))
+
+    def test_the_batch_is_still_known_by_the_masks_it_ran(self):
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=False)
+        self.assertIn(f"RUN -a 3 {recover_ui.MASK_FILE}#", self._log())
+        self.assertTrue(recover_ui._batch_completed(["-a", "3", recover_ui.MASK_FILE]))
+
+    def test_the_history_says_what_a_chunk_batch_tried(self):
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=False)
+        history = self._history()
+        self.assertIn("each of your chunks, then up to 4 digits", history)
+        self.assertNotIn("every possible short ending", history)
+        self.assertIn("no match", history)
+
+    def test_a_batch_with_no_outcome_yet_is_not_shown_as_its_own_outcome(self):
+        recover_ui.log("[2026-12-31 10:00] RUN -a 3 chunk-masks.hcmask#abc ##wallet")
+        recover_ui.log("    asked --increment -a 6 frags.txt#abc ?d?d?d?d")
+        (entry,) = recover_ui._parse_runlog(self._log())
+        self.assertEqual(entry[2], "ran")
+        self.assertIn("each of your chunks, then up to 4 digits", self._history())
+
+    def test_an_entry_from_before_this_was_kept_reads_as_it_did(self):
+        recover_ui.log("[2026-12-31 10:00] RUN -a 3 chunk-masks.hcmask#abc ##wallet")
+        recover_ui.log("    no match tried=10000")
+        self.assertIn("each of your chunks, then every possible short ending", self._history())
+
+    def test_a_batch_that_runs_as_asked_gets_no_second_line(self):
+        Path("rockyou.txt").write_text("a\n")
+        self._hashcat_says('{"progress":[1,1],"devices":[]}\n')
+        recover_ui.run_attack("hashcat", ["-a", "0", "rockyou.txt"], "x", confirm=False)
+        self.assertNotIn("asked", self._log())
+
+    def test_a_finished_file_of_masks_counts_every_mask(self):
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=False)
+        self.assertIn("no match tried=22220", self._log())
+        self.assertEqual(recover_ui.cumulative_tried(self._log()), 22220)
+
+    def test_a_batch_of_one_mask_keeps_the_count_hashcat_gave(self):
+        self._hashcat_says('{"progress":[990,990],"devices":[]}\n')
+        recover_ui.run_attack("hashcat", ["-a", "3", "?d?d?d"], "x", count=1000, confirm=False)
+        self.assertIn("no match tried=990", self._log())
+
+    def test_a_file_of_masks_with_no_size_given_keeps_the_count_hashcat_gave(self):
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", confirm=False)
+        self.assertIn("no match tried=10000", self._log())
+
+    def test_a_jump_into_a_file_of_masks_counts_from_where_it_jumped(self):
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=False, skip=5)
+        self.assertIn("no match tried=10005", self._log())
+
+
 class CrackedBatchRerunTests(FlowHarness):
     class _CrackPopen:
         def __init__(self, cmd, **kw):

@@ -638,6 +638,16 @@ class CumulativeTriedTests(unittest.TestCase):
         log = "[t] RUN -a 0 rockyou.txt\n    no match\n"
         self.assertEqual(recover.cumulative_tried(log), 0)
 
+    def test_counts_the_guesses_up_to_a_find(self):
+        log = "[t] RUN -a 0 rockyou.txt\n    CRACKED (kept in memory) tried=1200 pos=40\n"
+        self.assertEqual(recover.cumulative_tried(log), 1200)
+
+    def test_a_batch_that_reads_like_a_count_is_not_one(self):
+        log = ("[t] RUN -a 3 tried=5?d ##wallet\n"
+               "    asked -a 6 frags.txt#abc tried=7?d\n"
+               "    no match tried=10\n")
+        self.assertEqual(recover.cumulative_tried(log), 10)
+
 
 class DashLeadingMaskTests(unittest.TestCase):
     """hashcat reads any command-line word that starts with a dash as options.
@@ -972,17 +982,17 @@ class ExplainRunTests(unittest.TestCase):
         english, example = recover.explain_run(
             "-1 20090d0a --hex-charset --increment -a 6 frags.txt#abc ?1?1 ##wallet")
         self.assertEqual(
-            english, "every word in frags.txt, then up to 2 spaces, tabs or line breaks")
+            english, "each of your chunks, then up to 2 spaces, tabs or line breaks")
         self.assertEqual(example, "")
 
     def test_a_growing_mask_of_one_kind_says_up_to(self):
         english, example = recover.explain_run("--increment -a 6 frags.txt ?d?d?d?d")
-        self.assertEqual(english, "every word in frags.txt, then up to 4 digits")
-        self.assertEqual(example, "<word>0000")
+        self.assertEqual(english, "each of your chunks, then up to 4 digits")
+        self.assertEqual(example, "<chunk>0000")
 
     def test_the_same_mask_not_growing_names_its_one_length(self):
         english, _eg = recover.explain_run("-a 6 frags.txt ?d?d?d?d")
-        self.assertEqual(english, "every word in frags.txt, then 4 digits")
+        self.assertEqual(english, "each of your chunks, then 4 digits")
 
     def test_a_growing_mask_of_several_kinds_says_its_shorter_starts_are_tried(self):
         english, _eg = recover.explain_run("-i -a 3 ?d?d?s")
@@ -1001,7 +1011,40 @@ class ExplainRunTests(unittest.TestCase):
 
     def test_the_stray_space_set_is_only_known_when_given_as_hex(self):
         english, _eg = recover.explain_run("-1 20090d0a -a 6 frags.txt ?1?1")
-        self.assertEqual(english, "every word in frags.txt, then 2 characters")
+        self.assertEqual(english, "each of your chunks, then 2 characters")
+
+    def test_typed_text_in_a_mask_reads_as_one_piece(self):
+        english, example = recover.explain_run("-a 3 zorblat?d?d")
+        self.assertEqual(english, "the text 'zorblat', then 2 digits")
+        self.assertEqual(example, "zorblat00")
+
+    def test_one_typed_character_is_called_a_character(self):
+        english, example = recover.explain_run("-a 7 ?d- rockyou.txt")
+        self.assertEqual(english, "1 digit, then the character '-', then every word in rockyou.txt")
+        self.assertEqual(example, "0-<word>")
+
+    def test_a_typed_question_mark_reads_as_itself(self):
+        english, example = recover.explain_run("-a 3 why???d")
+        self.assertEqual(english, "the text 'why?', then 1 digit")
+        self.assertEqual(example, "why?0")
+
+    def test_growing_typed_text_says_its_shorter_starts_are_tried(self):
+        english, _eg = recover.explain_run("--increment -a 3 abc")
+        self.assertEqual(english, "the text 'abc', or any shorter start of that")
+
+    def test_chunks_before_and_after_a_mask_are_called_chunks(self):
+        english, example = recover.explain_run("-a 7 ?d?d frags.txt#abc")
+        self.assertEqual(english, "2 digits, then each of your chunks")
+        self.assertEqual(example, "00<chunk>")
+
+    def test_chunks_on_their_own_are_called_chunks(self):
+        english, _eg = recover.explain_run("-a 0 frags.txt#abc")
+        self.assertEqual(english, "each of your chunks")
+
+    def test_a_list_of_another_name_is_still_named(self):
+        english, example = recover.explain_run("-a 6 /lists/rockyou.txt#abc ?d")
+        self.assertEqual(english, "every word in rockyou.txt, then 1 digit")
+        self.assertEqual(example, "<word>0")
 
 
 class AffixRulesTests(unittest.TestCase):

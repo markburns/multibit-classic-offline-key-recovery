@@ -105,6 +105,29 @@ def ram_workdir(base):
     return base / f"multibit-recover{suffix}"
 
 
+# The bit Windows sets in the reparse tag of an entry that stands for another
+# path ("name surrogate"): a symlink, a directory junction, a mounted volume.
+_STANDS_FOR_ANOTHER_PATH = 0x20000000
+
+
+def _is_a_link(path):
+    """True for a symlink, and for a Windows directory junction or anything
+    else there that stands for another path. A junction takes no privilege to
+    make, os.path.islink and Path.is_symlink take it for a plain folder, and
+    os.walk goes into it. A folder a sync service has marked carries a tag of
+    another kind and is no link: its files are in it."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    if not hasattr(info, "st_reparse_tag"):
+        return False
+    marked = info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    return bool(marked and info.st_reparse_tag & _STANDS_FOR_ANOTHER_PATH)
+
+
 def _own_private_dir(d):
     """Create `d` (and parents) owned only by us, mode 0700, or raise
     UnsafeWorkdir if something already there isn't safely ours. A plain
@@ -119,7 +142,7 @@ def _own_private_dir(d):
         info = d.lstat()
     except OSError as e:
         raise UnsafeWorkdir(str(d)) from e
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+    if _is_a_link(d) or not stat.S_ISDIR(info.st_mode):
         raise UnsafeWorkdir(f"{d} is not a directory we can trust")
     if hasattr(os, "getuid") and info.st_uid != os.getuid():
         raise UnsafeWorkdir(f"{d} is owned by another user")
@@ -132,14 +155,15 @@ def _own_private_dir(d):
 
 
 def _refuse_links_inside(d):
-    """Raise UnsafeWorkdir if anything under `d` is a symlink. The tool never
-    creates one, and it writes to fixed names in here (hash.txt, the logs, the
-    downloaded list), so a link waiting under one of those names in a folder
-    that came with the wallet would send that write to a file somewhere else."""
+    """Raise UnsafeWorkdir if anything under `d` is a link (_is_a_link). The
+    tool never creates one, and it writes to fixed names in here (hash.txt, the
+    logs, the downloaded list), so a link waiting under one of those names in a
+    folder that came with the wallet would send that write to a file somewhere
+    else. A folder that is a link is refused before os.walk goes into it."""
     for root, dirs, files in os.walk(d):
         for name in dirs + files:
             path = os.path.join(root, name)
-            if os.path.islink(path):
+            if _is_a_link(path):
                 raise UnsafeWorkdir(
                     f"{path} is a link to somewhere else, which I never create")
 
@@ -299,7 +323,7 @@ def secure_delete(path):
     """Overwrite a file with random bytes, then remove it. Best effort: the
     overwrite is skipped on any error, and on an SSD or USB stick it is not a
     guarantee (wear-levelling can leave the old bytes in a spare block). A
-    symlink is only unlinked: overwriting through it would destroy a file that
+    link is only removed: overwriting through it would destroy a file that
     lives outside the working folder. Returns True if the file is gone
     afterwards."""
     path = Path(path)
@@ -312,7 +336,7 @@ def secure_delete(path):
     try:
         path.unlink()
     except OSError:
-        return not (path.exists() or path.is_symlink())
+        return not (path.exists() or _is_a_link(path))
     return True
 
 
@@ -349,25 +373,37 @@ def wipe_workdir(workdir):
     return _shred_tree(workdir)
 
 
+def _entries(folder):
+    try:
+        return [Path(folder) / name for name in os.listdir(folder)]
+    except OSError:
+        return []
+
+
 def _shred_tree(top):
     """Shred every file under the folder `top` and remove its folders, `top`
-    included. A link inside it is removed and never followed. Returns how many
-    files went."""
+    included. A link is removed and never followed, whether it is inside
+    `top` or is `top`. Returns how many files and links went.
+
+    The folders are walked here and not by os.walk, which goes into a Windows
+    junction as if it were a folder of the tree."""
+    if _is_a_link(top):
+        return int(secure_delete(top))
     removed = 0
-    for root, dirs, files in os.walk(top, topdown=False):
-        for name in files:
-            if secure_delete(Path(root) / name):
+    emptied, to_empty = [], [Path(top)]
+    while to_empty:
+        folder = to_empty.pop()
+        emptied.append(folder)
+        for path in _entries(folder):
+            if not _is_a_link(path) and path.is_dir():
+                to_empty.append(path)
+            elif secure_delete(path):
                 removed += 1
-        for name in dirs:
-            sub = Path(root) / name
-            try:
-                sub.unlink() if sub.is_symlink() else sub.rmdir()
-            except OSError:
-                pass
-    try:
-        top.rmdir()
-    except OSError:
-        pass
+    for folder in reversed(emptied):
+        try:
+            folder.rmdir()
+        except OSError:
+            pass
     return removed
 
 
@@ -392,7 +428,7 @@ def keep_hashcat_files_here():
     tool starts. Raises UnsafeWorkdir if a name cannot be cleared."""
     global _HASHCAT_FILES_HERE
     for folder in (Path(HASHCAT_CACHE), Path(HASHCAT_PROFILE)):
-        if folder.is_symlink() or not folder.is_dir():
+        if _is_a_link(folder) or not folder.is_dir():
             secure_delete(folder)
         else:
             _shred_tree(folder)

@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -2699,6 +2700,95 @@ class PrivateWorkdirTests(unittest.TestCase):
             recover.enter_workdir()
 
 
+class WhatCountsAsALinkTests(unittest.TestCase):
+    """A link is told by what lstat reports of it, since os.path.islink is
+    False for a Windows junction. Windows marks an entry that stands for
+    another path with one bit of its reparse tag."""
+
+    JUNCTION, ONEDRIVE_FOLDER = 0xA0000003, 0x9000001A
+
+    def _lstat_reports(self, mode=stat.S_IFDIR | 0o700, **windows_fields):
+        self.addCleanup(setattr, recover.os, "lstat", os.lstat)
+        recover.os.lstat = lambda path: types.SimpleNamespace(st_mode=mode, **windows_fields)
+
+    def _a_marked_folder(self, tag):
+        self._lstat_reports(
+            st_file_attributes=stat.FILE_ATTRIBUTE_DIRECTORY | stat.FILE_ATTRIBUTE_REPARSE_POINT,
+            st_reparse_tag=tag)
+
+    def test_a_junction_is_a_link(self):
+        self._a_marked_folder(self.JUNCTION)
+        self.assertTrue(recover._is_a_link("x"))
+
+    def test_a_folder_a_sync_service_has_marked_is_not(self):
+        self._a_marked_folder(self.ONEDRIVE_FOLDER)
+        self.assertFalse(recover._is_a_link("x"))
+
+    def test_a_plain_folder_is_not_on_windows(self):
+        self._lstat_reports(st_file_attributes=stat.FILE_ATTRIBUTE_DIRECTORY, st_reparse_tag=0)
+        self.assertFalse(recover._is_a_link("x"))
+
+    def test_a_plain_folder_is_not_elsewhere(self):
+        self._lstat_reports()
+        self.assertFalse(recover._is_a_link("x"))
+
+    def test_a_symlink_is(self):
+        self._lstat_reports(mode=stat.S_IFLNK | 0o777)
+        self.assertTrue(recover._is_a_link("x"))
+
+    def test_a_name_with_nothing_under_it_is_not(self):
+        self.assertFalse(recover._is_a_link(os.path.join(tempfile.gettempdir(), "no-such-entry")))
+
+
+class AFolderThatIsALinkTests(unittest.TestCase):
+    """Whatever counts as a link is never gone into. A real folder stands in
+    for the junction here, so that this runs on every system."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        for name in ("_is_a_link", "_HASHCAT_FILES_HERE"):
+            self.addCleanup(setattr, recover, name, getattr(recover, name))
+        self.work = self.d / "work"
+        self.work.mkdir()
+        (self.work / "hash.txt").write_text("x")
+
+    def _stands_for_another_folder(self, folder):
+        folder.mkdir()
+        (folder / "keep.txt").write_text("keep me")
+        recover._is_a_link = lambda path: Path(path).name == folder.name
+        return folder / "keep.txt"
+
+    def test_the_shredder_does_not_go_into_one(self):
+        theirs = self._stands_for_another_folder(self.work / "lists")
+        self.assertEqual(recover._shred_tree(self.work), 1)
+        self.assertEqual(theirs.read_text(), "keep me")
+        self.assertFalse((self.work / "hash.txt").exists())
+
+    def test_the_shredder_does_not_empty_one_it_is_handed(self):
+        theirs = self._stands_for_another_folder(self.d / "handed")
+        recover._shred_tree(self.d / "handed")
+        self.assertEqual(theirs.read_text(), "keep me")
+
+    def test_a_working_folder_that_holds_one_is_refused(self):
+        self._stands_for_another_folder(self.work / "lists")
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover._refuse_links_inside(self.work)
+
+    def test_a_working_folder_that_is_one_is_refused(self):
+        self._stands_for_another_folder(self.d / "tmp")
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover._own_private_dir(self.d / "tmp")
+
+    def test_one_under_the_name_of_hashcats_cache_is_not_emptied(self):
+        os.chdir(self.work)
+        theirs = self._stands_for_another_folder(self.work / recover.HASHCAT_CACHE)
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover.keep_hashcat_files_here()
+        self.assertEqual(theirs.read_text(), "keep me")
+
+
 @unittest.skipUnless(os.name == "nt", "a directory junction is a Windows thing")
 class JunctionTests(unittest.TestCase):
     """On Windows a folder can be a junction: a link to another folder that
@@ -2724,6 +2814,11 @@ class JunctionTests(unittest.TestCase):
     def _theirs_is_as_it_was(self):
         self.assertEqual([entry.name for entry in self.theirs.iterdir()], ["keep.txt"])
         self.assertEqual((self.theirs / "keep.txt").read_text(), "keep me")
+
+    def test_a_junction_reads_as_a_link_and_the_folder_it_leads_to_does_not(self):
+        self._junction_to_theirs(self.d / "link")
+        self.assertTrue(recover._is_a_link(self.d / "link"))
+        self.assertFalse(recover._is_a_link(self.theirs))
 
     def test_a_wipe_removes_a_junction_and_leaves_the_folder_it_leads_to(self):
         work = self.d / "tmp"

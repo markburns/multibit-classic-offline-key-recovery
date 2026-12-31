@@ -290,8 +290,14 @@ class HashcatIntegrationTests(unittest.TestCase):
         self._silence_ui()
         found = ui.run_attack(HASHCAT, ["-a", "3", "masks.hcmask"], "x", count=None, confirm=False)
         self.assertEqual(found, "bravo7")
+        # masks this small are one position each, so the win is stored at 0 and
+        # a replay would ask for no jump; a win in the second mask of a larger
+        # file is stored further in, which is what this stands in for
+        prefs = ui.load_prefs()
+        prefs["winner"]["near"] = 1
+        ui.save_prefs(prefs)
         self.addCleanup(setattr, ui, "WINNER_SKIP_MARGIN", ui.WINNER_SKIP_MARGIN)
-        ui.WINNER_SKIP_MARGIN = 0       # so that the replay asks for a jump at all
+        ui.WINNER_SKIP_MARGIN = 0
         self.assertEqual(ui._reshow_password(HASHCAT), "bravo7")
 
     def test_multi_mask_progress_only_climbs(self):

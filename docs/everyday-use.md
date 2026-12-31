@@ -126,9 +126,11 @@ disk, so there it has nothing to wipe and doesn't ask.
 
 A file can have a second name in another folder (a hard link). The two names
 are one file, so overwriting it in `tmp/` would destroy it under the other name
-as well. The wipe removes such a file from `tmp/` and leaves its contents
-alone, and the tool will not start in a working folder that holds one: put a
-copy there in its place.
+as well. The wipe removes such a file from `tmp/`, leaves its contents alone,
+and says how many files it treated that way. On a Windows disk opened from
+Linux that can be every file Windows wrote: the usual Linux driver counts a
+file's short DOS name as a second name. Those files are deleted and not
+overwritten.
 
 If something will not go, the wipe says how many things it left and where. A
 file that another program has open on Windows is one case, and a folder the

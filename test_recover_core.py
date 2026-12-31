@@ -2623,6 +2623,17 @@ class SecureDeleteTests(unittest.TestCase):
         self.assertFalse(link.is_symlink())
         self.assertEqual(target.read_text(), "the person's own list")
 
+    def test_a_file_with_one_long_name_is_overwritten_before_it_goes(self):
+        """Windows gives a long name a short DOS name beside it. That is no
+        second name to leave a file whole for."""
+        p = Path("recover-prefs-with-a-long-name.json")
+        p.write_text("my remembered chunk")
+        overwritten = []
+        self.addCleanup(setattr, recover, "_overwrite_with_random", recover._overwrite_with_random)
+        recover._overwrite_with_random = lambda path, size: overwritten.append(size)
+        self.assertTrue(recover.secure_delete(p))
+        self.assertEqual(overwritten, [len("my remembered chunk")])
+
     def test_a_large_file_is_overwritten_in_bounded_pieces(self):
         p = Path("big.bin")
         p.write_bytes(b"x" * (3 * recover.SHRED_BLOCK + 17))
@@ -2945,17 +2956,28 @@ class AFileWithASecondNameTests(unittest.TestCase):
         self.assertEqual(os.listdir(recover.HASHCAT_CACHE), [])
         self.assertEqual(self.elsewhere.read_text(), "the only copy")
 
-    def test_a_working_folder_that_holds_one_is_refused_and_told_what_to_do(self):
-        here = self._also_named("wallet.key")
-        with self.assertRaises(recover.UnsafeWorkdir) as refused:
-            recover._refuse_links_inside(self.work)
-        self.assertIn(str(here), str(refused.exception))
-        self.assertIn("copy", str(refused.exception))
-
-    def test_a_working_folder_of_files_with_one_name_each_is_accepted(self):
-        (self.work / "hash.txt").write_text("x")
-        (self.work / "runs").mkdir()
+    def test_a_working_folder_that_holds_one_is_still_used(self):
+        """A count of two names is too little to refuse a folder over:
+        ntfs-3g, which Linux opens a Windows disk with, counts a file's short
+        DOS name as one, so a file Windows wrote under a long name has two."""
+        self._also_named("wallet.key")
         recover._refuse_links_inside(self.work)
+
+    def test_a_wipe_can_be_told_how_many_files_it_will_only_remove(self):
+        self._also_named("rockyou.txt")
+        self._also_named(os.path.join("lists", "deeper", "more.txt"))
+        (self.work / "hash.txt").write_text("x")
+        self.assertEqual(recover.files_a_wipe_only_removes(self.work), 2)
+
+    def test_no_file_is_only_removed_where_each_has_one_name(self):
+        (self.work / "hash.txt").write_text("x")
+        self.assertEqual(recover.files_a_wipe_only_removes(self.work), 0)
+
+    def test_a_folder_a_wipe_refuses_is_not_searched_for_them(self):
+        self.addCleanup(setattr, recover, "LAUNCH_DIR", recover.LAUNCH_DIR)
+        recover.LAUNCH_DIR = self.work
+        self._also_named("rockyou.txt")
+        self.assertEqual(recover.files_a_wipe_only_removes(self.work), 0)
 
 
 class WhatAWipeLeftTests(unittest.TestCase):

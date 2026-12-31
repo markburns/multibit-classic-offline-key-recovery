@@ -732,7 +732,8 @@ class WipeFlowTests(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())   # _do_wipe chdirs to LAUNCH_DIR
         self._save = {n: getattr(recover_ui, n)
                       for n in ("current_workdir", "wipe_workdir", "say", "yesno",
-                                "rule", "in_ram_mode", "hashcat_files_are_here", "load_prefs")}
+                                "rule", "in_ram_mode", "hashcat_files_are_here", "load_prefs",
+                                "files_a_wipe_only_removes")}
         for n, v in self._save.items():
             self.addCleanup(setattr, recover_ui, n, v)
         recover_ui.say = lambda msg="": self.said.append(msg)
@@ -778,6 +779,21 @@ class WipeFlowTests(unittest.TestCase):
         work, prose = self._wipe_that_leaves()
         self.assertIn("Wiped 3 working file(s).", prose)
         self.assertNotIn("would not go", prose)
+
+    def _wipe_of_five_files(self, only_removed):
+        recover_ui.current_workdir = lambda: Path("/some/launch/tmp")
+        recover_ui.files_a_wipe_only_removes = lambda workdir: only_removed
+        recover_ui.wipe_workdir = lambda workdir: 5
+        recover_ui._do_wipe()
+        return " ".join(" ".join(self.said).split())
+
+    def test_a_wipe_says_how_many_files_it_removed_without_overwriting(self):
+        prose = self._wipe_of_five_files(only_removed=2)
+        self.assertIn("2 of them had a second name", prose)
+        self.assertIn("only removed", prose)
+
+    def test_a_wipe_that_overwrote_every_file_says_nothing_of_second_names(self):
+        self.assertNotIn("second name", self._wipe_of_five_files(only_removed=0))
 
     def test_do_wipe_targets_the_working_folder_not_the_cwd(self):
         target = Path("/some/launch/tmp")

@@ -1618,12 +1618,14 @@ def _do_wipe():
         return
     kept_outside_before = load_prefs().get(HASHCAT_KEPT_FILES_OUTSIDE)
     os.chdir(LAUNCH_DIR)
+    only_removed = files_a_wipe_only_removes(workdir)
     n = wipe_workdir(workdir)
     if n < 0:
         say(paint(f"  Left everything in place: {workdir} isn't the working folder, "
                   "so I won't shred it.", YELLOW))
         return
     say(paint(f"  Wiped {n} working file(s).", GREEN))
+    _say_what_was_only_removed(only_removed)
     _say_what_would_not_go(workdir)
     if not in_ram_mode():
         say(paint("  On an SSD or USB stick, overwriting can't fully guarantee the old", DIM))
@@ -1637,6 +1639,14 @@ def _do_wipe():
         return
     say(paint("  sessions, and a record of each word list it read. docs/everyday-use.md,", DIM))
     say(paint("  under \"Wiping it all\", says where they are and how to clear them.", DIM))
+
+
+def _say_what_was_only_removed(only_removed):
+    if not only_removed:
+        return
+    say(paint(f"  ⚠  {only_removed} of them had a second name (a hard link).", BOLD, YELLOW))
+    say("  Overwriting such a file destroys it under the other name too, so each was")
+    say("  only removed from this folder.")
 
 
 def _say_what_would_not_go(workdir):

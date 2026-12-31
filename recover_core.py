@@ -134,9 +134,14 @@ def _named_twice(info):
 
 def _has_a_second_name(path):
     """True for a file that can also be reached under another name (a hard
-    link). The two names are one file, so whatever is written to it here, or
-    overwritten in a wipe, changes under the other name too. No link test
-    sees one: each name is an ordinary file."""
+    link). The two names are one file, so overwriting it here destroys it
+    under the other name too. No link test sees one: each name is an ordinary
+    file.
+
+    A working folder that holds one is not refused over it. ntfs-3g, which
+    Linux opens a Windows disk with, counts a file's short DOS name as a
+    second name unless it is told not to, so there a file Windows wrote
+    under a long name has two."""
     try:
         return _named_twice(os.lstat(path))
     except OSError:
@@ -170,10 +175,9 @@ def _own_private_dir(d):
 
 
 def _refuse_links_inside(d):
-    """Raise UnsafeWorkdir if anything under `d` is a link (_is_a_link) or a
-    file with a second name somewhere else (_has_a_second_name). The tool
-    never creates either, and it writes to fixed names in here (hash.txt, the
-    logs, the downloaded list), so one waiting under one of those names in a
+    """Raise UnsafeWorkdir if anything under `d` is a link (_is_a_link). The
+    tool never creates one, and it writes to fixed names in here (hash.txt, the
+    logs, the downloaded list), so a link waiting under one of those names in a
     folder that came with the wallet would send that write to a file somewhere
     else. A folder that is a link is refused before os.walk goes into it."""
     for root, dirs, files in os.walk(d):
@@ -182,10 +186,6 @@ def _refuse_links_inside(d):
             if _is_a_link(path):
                 raise UnsafeWorkdir(
                     f"{path} is a link to somewhere else, which I never create")
-            if _has_a_second_name(path):
-                raise UnsafeWorkdir(
-                    f"{path} has a second name somewhere else (a hard link), which "
-                    "I never create. Put a copy of the file here in its place")
 
 
 def _is_inside(folder, parent):
@@ -393,32 +393,43 @@ def wipe_workdir(workdir):
     return _shred_tree(workdir)
 
 
-def _entries(folder):
-    try:
-        return [Path(folder) / name for name in os.listdir(folder)]
-    except OSError:
-        return []
+def _folders_under(top):
+    """Each folder under `top`, itself first, with the paths in it that are
+    not folders to go into: its files, and its links, which are never gone
+    into whatever they lead to. A folder that cannot be listed comes with
+    None, and a `top` that is a link gives nothing.
+
+    os.walk is not used: it goes into a Windows junction as if it were a
+    folder of the tree."""
+    to_visit = [] if _is_a_link(top) else [Path(top)]
+    while to_visit:
+        folder = to_visit.pop()
+        try:
+            paths = [folder / name for name in os.listdir(folder)]
+        except FileNotFoundError:
+            continue
+        except OSError:
+            yield folder, None
+            continue
+        files = []
+        for path in paths:
+            if not _is_a_link(path) and path.is_dir():
+                to_visit.append(path)
+            else:
+                files.append(path)
+        yield folder, files
 
 
 def _shred_tree(top):
     """Shred every file under the folder `top` and remove its folders, `top`
     included. A link is removed and never followed, whether it is inside
-    `top` or is `top`. Returns how many files and links went.
-
-    The folders are walked here and not by os.walk, which goes into a Windows
-    junction as if it were a folder of the tree."""
+    `top` or is `top`. Returns how many files and links went."""
     if _is_a_link(top):
         return int(secure_delete(top))
-    removed = 0
-    emptied, to_empty = [], [Path(top)]
-    while to_empty:
-        folder = to_empty.pop()
+    removed, emptied = 0, []
+    for folder, files in _folders_under(top):
         emptied.append(folder)
-        for path in _entries(folder):
-            if not _is_a_link(path) and path.is_dir():
-                to_empty.append(path)
-            elif secure_delete(path):
-                removed += 1
+        removed += sum(1 for path in files or () if secure_delete(path))
     for folder in reversed(emptied):
         try:
             folder.rmdir()
@@ -427,29 +438,23 @@ def _shred_tree(top):
     return removed
 
 
+def files_a_wipe_only_removes(workdir):
+    """How many files a wipe of `workdir` will remove without overwriting,
+    each for having a second name (_has_a_second_name). A folder the wipe
+    refuses is not searched."""
+    if unsafe_wipe_target(workdir):
+        return 0
+    return sum(1 for _, files in _folders_under(workdir)
+               for path in files or () if _has_a_second_name(path))
+
+
 def left_behind(folder):
     """How many things a wipe of `folder` did not remove: each file still
     under it, each link (which is not gone into), and each folder that cannot
     be listed, which counts once for whatever it holds."""
     if _is_a_link(folder):
         return 1
-    left = 0
-    to_look_in = [Path(folder)]
-    while to_look_in:
-        here = to_look_in.pop()
-        try:
-            names = os.listdir(here)
-        except FileNotFoundError:
-            continue
-        except OSError:
-            left += 1
-            continue
-        for path in (here / name for name in names):
-            if not _is_a_link(path) and path.is_dir():
-                to_look_in.append(path)
-            else:
-                left += 1
-    return left
+    return sum(1 if files is None else len(files) for _, files in _folders_under(folder))
 
 
 # hashcat keeps files of its own: the kernels it compiled, an entry for each
@@ -597,7 +602,7 @@ __all__ = [
     "HERE", "MODE", "RULES", "WORK_DIR", "LAUNCH_DIR", "enter_workdir", "resolve_input",
     "ram_workdir_base", "ram_workdir", "in_ram_mode", "current_workdir", "secure_delete", "SHRED_BLOCK",
     "UnsafeWorkdir",
-    "unsafe_wipe_target", "wipe_workdir", "left_behind",
+    "unsafe_wipe_target", "wipe_workdir", "files_a_wipe_only_removes", "left_behind",
     "network_reachable", "PROBE_HOSTS", "ROUTE_PROBES", "forbid_core_dumps",
     "folder_open_to_others", "FOLDER_IGNORES_PERMISSIONS", "FOLDER_OUTSIDE_HOME",
     "sync_service_for", "SYNC_FOLDER_NAMES",

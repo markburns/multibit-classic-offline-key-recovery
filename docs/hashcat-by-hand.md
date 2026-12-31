@@ -17,8 +17,12 @@ Two ways to run these:
   already run. Your arguments are still recorded in `runlog.txt` and
   `hashcat-details.log`, so a chunk typed into a mask ends up in both. They
   are also on the helper's own command line for as long as it runs, where
-  other accounts on the same computer can read them. The helper hands a typed
-  mask to hashcat in a file, so it is not on hashcat's command line as well.
+  other accounts on the same computer can read them. Where the batch is only
+  `-a 3` and a mask, `-a 6` with a list and a mask, or `-a 7` with a mask and a
+  list (custom sets `-1` to `-4` may come first), the helper hands the mask to
+  hashcat in a file, so it is not on hashcat's command line as well. With any
+  other option in the batch (`-O`, `-w 3`, `--increment`) the mask is on
+  hashcat's command line too.
 - **Straight hashcat, full control**: type the whole command yourself. hashcat
   then keeps a `hashcat.restore` file in its own `sessions` folder, holding the
   whole command line, chunks included. Add `--restore-disable` to stop that, or

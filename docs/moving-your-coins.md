@@ -21,10 +21,11 @@ leaves the folder unless you answer yes. Keeping the folder keeps a way back
 to the password, for you and for anyone else who gets hold of it.
 
 Copy it exactly as shown. A space at the start or the end of a password would
-not show on screen, so the helper writes each one as `\x20`, and it writes a
-byte that cannot be typed the same way, as `\x` and two more characters. Write
-those four characters down as they are. Typed back that way, the helper reads
-each as the one byte it stands for.
+not show on screen, so the helper writes each one as `\x20`. A character that
+shows as nothing, and a byte that cannot be typed, are written the same way:
+`\x` and two more characters for each byte. Write those four characters down
+as they are. Typed back that way, the helper reads each as the one byte it
+stands for.
 
 ## Moving your coins (the sweep)
 

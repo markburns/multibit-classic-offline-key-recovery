@@ -371,6 +371,12 @@ class RenderTreeTests(unittest.TestCase):
         self.assertEqual(recover_ui._short_eta(5), "5s")
         self.assertEqual(recover_ui._short_eta(180), "3m")
 
+    def test_a_short_eta_counts_whole_units_of_the_one_it_names(self):
+        for seconds, shown in ((0.4, "<1s"), (59, "59s"), (60, "1m"), (3599, "59m"),
+                               (3600, "1h"), (4285, "1h"), (7200, "2h"), (86399, "23h"),
+                               (86400, "1d"), (59 * 86400, "59d"), (60 * 86400, "2mo")):
+            self.assertEqual(recover_ui._short_eta(seconds), shown, seconds)
+
 
 class CalibrationTests(unittest.TestCase):
     def _in_tmp(self):

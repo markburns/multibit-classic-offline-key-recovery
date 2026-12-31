@@ -2048,9 +2048,10 @@ def _short_eta(seconds):
     s = int(seconds)
     if s < 1:
         return "<1s"
-    for cut, unit in ((60, "s"), (3600, "m"), (86400, "h"), (60 * 86400, "d")):
-        if s < cut:
-            return f"{s // (cut // 60) if unit != 's' else s}{unit}"
+    for below, unit, length in ((60, "s", 1), (3600, "m", 60), (86400, "h", 3600),
+                                (60 * 86400, "d", 86400)):
+        if s < below:
+            return f"{s // length}{unit}"
     return f"{s // 2_592_000}mo"
 
 

@@ -291,9 +291,10 @@ type. The script runs the real tool from a copy of the checkout, so a demo can
 be recorded again whenever the wording changes, and a test fails if a script
 waits for a prompt the tool no longer prints. The sample session in
 [How it works](how-it-works.md) is the first recording as text, rewritten each
-time. Reading the new recordings turned up one bug that was not about
-security: the search table showed every figure in hours two and a half times
-too large, fixed in `42f060c`.
+time. Reading the new recordings turned up two bugs that were not about
+security. The search table showed every figure in hours two and a half times
+too large, fixed in `42f060c`, and a row with a long pattern put its examples
+a column out of line, fixed in `256903d`.
 
 **45, the sweep.** The walkthrough no longer uses a wallet's Sweep command. The
 key goes into a wallet on the offline machine and is wiped from the screen at
@@ -421,7 +422,9 @@ The unit suite ran in CI on Linux, macOS and Windows with Python 3.12, and on
 Windows with 3.9. Windows skips the tests that need POSIX permissions,
 symlinks, a real hashcat, the shell launcher or the recorder's terminal, and is
 the only place the tests of `run.bat` run. Locally the suite ran on Python 3.9
-and 3.15: 682 tests at commit `2f95ba6`.
+and 3.15: 685 tests at commit `256903d`. At the same commit it ran once more
+with hashcat 8.1.0 in reach, which adds the real-hashcat tests on an Apple-chip
+Mac's GPU.
 
 On hashcat 8.1.0 and an Apple-chip Mac, `--cache-path` and `--profile-dir` were
 pointed at folders inside a scratch working folder for one mask batch and one
@@ -438,7 +441,8 @@ the measurement behind finding 46, which is still open.
   lists what one sitting there would settle, with the offline check first.
 - The tool has not been driven by hand on Windows or Linux. Its tests pass
   there.
-- The real-hashcat tests in CI ran on the CPU only.
+- The real-hashcat tests in CI ran on the CPU only. The one GPU they have run
+  on is an Apple chip's.
 - The recorder in `demo/` is not part of the tool. It was written in this pass
   and not reviewed as closely.
 

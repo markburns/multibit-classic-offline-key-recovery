@@ -79,7 +79,14 @@ separator lines and warnings are left out here.
 
 <!-- demo.cast as text: python3 -m demo.record rewrites this -->
 ```
-$ python3 recover.py
+$ sh run.sh
+
+  The guessing is done by hashcat, a separate program. This is the one I'll run:
+    /opt/homebrew/Cellar/hashcat/8.1.0/bin/hashcat
+    SHA-256 4e3d7767fea6ecb4370a38551d22251e2c314e48c428cef2ed19fd980181a54a
+  It runs with your user's access, so it must be one you installed from a
+  source you trust. docs/trust.md shows how to check it.
+  Noted which hashcat this is? Press Enter.
 
 ================================================================
 MultiBit .key password recovery
@@ -96,16 +103,23 @@ Nothing is sent anywhere.
   it first, then tell you to disconnect before any guessing starts.
 
   ============================================================
+  Did your password have any non-Latin or accented characters?
+  For example Japanese, Arabic, Cyrillic or Greek letters, emoji, or Latin
+  letters with accents like é, ñ, ü. Plain a-z, A-Z, 0-9 and symbols: no.
+  Any such characters (or not sure)? [y/N]
+
+  ============================================================
   One thing worth lining up now: where the coins will land.
   The safest destination is a hardware wallet, and those ship in days —
   if you'll want one, order it now (phone's fine) so it's here in time.
-  You'll also need a sweep wallet (Electrum), and optionally a Tails USB.
+  You'll also need Electrum, a second device that stays online, a USB
+  stick, and optionally a Tails USB.
   When the password turns up, we lay out the full plan before you touch
   anything. Nothing secret happens until then.
 
 
   ============================================================
-  Ready to start? [Y/n] Y
+  Ready to start? [Y/n]
 
 ================================================================
 Step 1 of 4:  read your wallet .key file
@@ -120,15 +134,18 @@ Work on a COPY. I only read it - I never change or send it.
 Path to your .key file: demo-wallet.key
 
   Done. I saved this one line to 'hash.txt':
-    $multibit$1*bf9633902baaaf64*063e7141e1b6f1e7b72354ccd7747f8d14380150ebffa30dba57642120cc9ac0
-  That's just a salt and a scrambled chunk - not your password,
-  not your key. It's what hashcat needs to test guesses against.
-  Press Enter for the next step, or 'b' to go back:
+    $multibit$1*64656d6f73616c74*a9e8a054796687b3702a75be0b3877c7c38b1a6e7b6d881a6ccba495131010ed
+  It's a salt and the first 32 bytes of the encrypted file: what
+  hashcat needs to test guesses against. There's no password in it.
+  Keep it as private as the .key file all the same. Once the password
+  is known, those 32 bytes give away most of your first private key.
+  Press Enter for the next step.
 
 ================================================================
 Step 2 of 4:  get the password list (rockyou)
 ================================================================
-  Found rockyou.txt already in this folder. Using it.
+  Found rockyou.txt already in this folder; checking its fingerprint.
+  Fingerprint matches the known rockyou.txt.
   Press Enter for the next step, or 'b' to go back:
 
 ================================================================
@@ -147,10 +164,10 @@ to skip this and rely on the password list alone.
   Reading the endings real passwords use most, from your word list...
   I'll try each fragment with these common endings (and the % of words
   in your list that end that way - evidence, not a hunch):
-    2 (10.0%)
+    1 (5.0%)   123 (1.3%)   2 (1.3%)   12 (0.9%)   3 (0.9%)
   Add your own endings too - a year like 2013, or something like !@
   (comma separated, or Enter to keep just those):
-  Built frags.txt with 6 variations (case, o-to-0, endings).
+  Built frags.txt with 18 variations (case, o-to-0, endings).
 
 ================================================================
 Before you go offline
@@ -160,17 +177,26 @@ Before you go offline
 
   ============================================================
    • Open the guide pages below and leave them open, or save them.
-     Offline, these links are dead - you'll want them during the sweep:
-       - Sweep a private key in Electrum  (Wallet > Private keys > Sweep)
+     Offline, these links are dead - you'll want them when you move the coins:
+       - Electrum: signing offline  ('cold storage', the way I walk you through)
+         https://electrum.readthedocs.io/en/latest/coldstorage.html
+       - Electrum FAQ: a wallet from private keys, or from addresses to watch
          https://electrum.readthedocs.io/en/latest/faq.html
-       - Electrum on Tails  (the built-in one is old; this covers the current one)
+       - Electrum on Tails  (running the current version there)
          https://electrum.readthedocs.io/en/latest/tails.html
-       - Tails: the Electrum guide  (opening it, backing up your seed outside Tails)
+       - Tails: the Electrum guide  (opening it; signing in an offline session)
          https://tails.net/doc/anonymous_internet/electrum/
        - Tails: download, verify, and install to a USB stick
          https://tails.net/
-   • Install your sweep wallet (Electrum), and make a Tails USB if
-     you'll use one.
+   • Get Electrum onto two machines. The one that will hold the key
+     signs, and is offline for as long as it does: this machine, or Tails,
+     which has Electrum built in. A second one stays online. It finds your
+     coins and sends the finished transaction, and never sees the key.
+     Only one computer? Its everyday system can be the online one and Tails
+     the offline one, if it can start Tails: most PCs can, a Mac with an
+     Apple chip cannot. You restart between them.
+   • Have a USB stick ready to carry the transaction between the two,
+     and make a Tails USB if you'll use one.
    • Write down a receive ADDRESS you control. A hardware wallet is
      the safest place for the coins to land.
 
@@ -182,17 +208,22 @@ Before you go offline
   When the password turns up, you unlock the private key and sign -
   the one sensitive part. Where do you want to do that?
 
-   1  Here on this machine. Simplest. You go offline now and do it
-      all here. Fine if you accept that if this machine ever had malware,
-      your key and password were on it.
+   1  Here on this machine. Simplest. You go offline now, and unlock
+      and sign here. Fine if you accept that if this machine ever had
+      malware, your key and password were on it.
    2  On a clean Tails machine. Safest. You still crack here (Tails
       can't - no GPU), then carry the password on paper and your .key on a
-      USB to Tails, and run python3 recover.py --reveal there.
+      USB to Tails, and run sh run.sh --reveal there.
+      Tails starts on most PCs and some older Intel Macs, not on a Mac
+      with an Apple chip (M1 or later).
+
+  Either way a second device, online, looks your coins up and sends the
+  finished transaction. It never sees the key.
 
   1 (here) or 2 (clean machine)?  [1] 1
 
   ============================================================
-  You'll do everything on this machine, so it stays offline from here.
+  You'll unlock and sign on this machine, so it stays offline from here.
   Switch Wi-Fi off now, and unplug any network cable.
   I'll re-check you're still offline before anything secret shows.
   Offline? Press Enter.
@@ -206,52 +237,44 @@ can quit any time.
 
 How to read each batch:
   $ ...  the exact command (full output lands in hashcat-details.log)
-  one live progress line while it runs - press Ctrl-C to stop it, nothing is lost
+  one live progress line while it runs - Ctrl-C stops it, nothing is lost
   a few seconds of graphics-card setup per batch is normal; the guessing is fast
 
   ============================================================
 ▸ Batch 1: a chunk you remember, then up to 4 digits (a year or PIN).
     e.g. hunter2013, hunter07, hunter1984
-  ≈ 60.0K guesses  ·  speed shows a few seconds in
-    $ hashcat -m 22500 hash.txt -a 3 chunk-masks.hcmask --potfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbr072799494c72cb1f --restore-file-path .recover-runs/mbr072799494c72cb1f.restore
-  Run it? [Y/n] Y
-  working 100.0%   |   60.0K / 60.0K guesses
+  ≈ 180.0K guesses  ·  speed shows a few seconds in
+    $ hashcat -m 22500 hash.txt -a 3 chunk-masks.hcmask --potfile-disable --logfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbr01dd17949a3f1c3d --restore-file-path .recover-runs/mbr01dd17949a3f1c3d.restore
+  Run it? [Y/n]
+  working 100.0%   |   180.0K / 180.0K guesses
   no match - next
 
   ============================================================
 ▸ Batch 2: a chunk you remember, then one or two symbols.
     e.g. hunter!, hunter!@, hunter#
-  ≈ 6.5K guesses  ·  speed shows a few seconds in
-    $ hashcat -m 22500 hash.txt -a 3 chunk-masks.hcmask --potfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbr9459988c12d164d6 --restore-file-path .recover-runs/mbr9459988c12d164d6.restore
-  Run it? [Y/n] Y
-  working 100.0%   |   6.5K / 6.5K guesses
+  ≈ 19.6K guesses  ·  speed shows a few seconds in
+    $ hashcat -m 22500 hash.txt -a 3 chunk-masks.hcmask --potfile-disable --logfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbr0e15b876ed9463ce --restore-file-path .recover-runs/mbr0e15b876ed9463ce.restore
+  Run it? [Y/n]
+  working 100.0%   |   19.6K / 19.6K guesses
   no match - next
 
   ============================================================
-▸ Batch 3: a chunk you remember, then a word from the list.
+▸ Batch 3: a chunk you remember, then a stray space, tab or line break
+  (an invisible slip from pasting - MultiBit kept those bytes).
+    e.g. 'hunter ', 'hunter' + a line break, 'hunter' + tab
+  ≈ 360 guesses  ·  speed shows a few seconds in
+    $ hashcat -m 22500 hash.txt -1 20090d0a --hex-charset --increment -a 6 frags.txt ?1?1 --potfile-disable --logfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbrf11915a4d61bb450 --restore-file-path .recover-runs/mbrf11915a4d61bb450.restore
+  Run it? [Y/n]
+  working 100.0%   |   360 / 360 guesses
+  no match - next
+
+  ============================================================
+▸ Batch 4: a chunk you remember, then a word from the list.
     e.g. huntersunshine, hunterdragon, hunterlondon
-  ≈ 60 guesses  ·  speed shows a few seconds in
-    $ hashcat -m 22500 hash.txt -a 0 rockyou.txt -r frags-prepend.rule --potfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbr25abe0463724c99f --restore-file-path .recover-runs/mbr25abe0463724c99f.restore
+  ≈ 258.2M guesses  ·  speed shows a few seconds in
+    $ hashcat -m 22500 hash.txt -a 0 rockyou.txt -r frags-prepend.rule --potfile-disable --logfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbr5d54c290018df88a --restore-file-path .recover-runs/mbr5d54c290018df88a.restore
   Run it? [Y/n]
-  working 100.0%   |   60 / 60 guesses
-  no match - next
-
-  ============================================================
-▸ Batch 4: one chunk you remember, then another chunk.
-    e.g. hunterhunter, hunterhunter, hunterhunter
-  ≈ 36 guesses  ·  speed shows a few seconds in
-    $ hashcat -m 22500 hash.txt -a 0 frags.txt -r frags-prepend.rule --potfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbrc71a7704185b3105 --restore-file-path .recover-runs/mbrc71a7704185b3105.restore
-  Run it? [Y/n]
-  working 100.0%   |   36 / 36 guesses
-  no match - next
-
-  ============================================================
-▸ Batch 5: every password in the list, as-is.
-    e.g. sunshine, liverpool, butterfly
-  ≈ 10 guesses  ·  speed shows a few seconds in
-    $ hashcat -m 22500 hash.txt -a 0 rockyou.txt --potfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbrdb154d0866b617a0 --restore-file-path .recover-runs/mbrdb154d0866b617a0.restore
-  Run it? [Y/n]
-  working 100.0%   |   10 / 10 guesses
+  working   4.1% | 10.6M / 258.2M guesses | 99.3M passwords/sec | ~2s left
   🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌
 
 ================================================================
@@ -261,14 +284,18 @@ FOUND IT
   It stays on this computer - in memory, not saved, not sent anywhere.
 
   ============================================================
-
-  ============================================================
+  This terminal is being recorded by asciinema.
+  Anything I show goes into that recording, and wiping the screen
+  afterwards won't take it back out. Stop the recorder and run me again,
+  unless this is a demo with a wallet that holds nothing.
+  Show it in the recording anyway? [y/N] y
   About to put your PASSWORD and PRIVATE KEY (they control the coins) on screen.
   Answer yes only if each is true. The first 'no' stops it - nothing shows.
 
   Camera and phones away from the screen? [y/N] y
   Screen-share, calls, and recording all off? [y/N] y
   TV and second-display mirroring off? [y/N] y
+  Clipboard history and sync off (Win+V, Universal Clipboard, apps)? [y/N] y
   Alone, with no one able to read over your shoulder? [y/N] y
 
   Your password - the one the search found.
@@ -277,48 +304,93 @@ FOUND IT
     hunter2
 
   Your private key(s) - WIF format, starting L/K/5.
-  ON SCREEN ONLY, not saved. Paste into your wallet's Sweep box:
+  ON SCREEN ONLY, not saved. It goes into a wallet on this offline machine:
 
-    L4rK9tWxYpQmZnBvCdEfGhJaKmSoTuVwXyZ23456789abcdefghij
+    KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn
 
   ============================================================
-  SIGN - you do this in your wallet, still offline. One step at a time.
+  IMPORT - put the key into a wallet on this offline machine.
 
-  1. Open your wallet's sweep tool:
-       Electrum:  Wallet ▸ Private keys ▸ Sweep
-         https://electrum.readthedocs.io/en/latest/faq.html
-       Sparrow:   Tools ▸ Sweep Private Key
-         https://sparrowwallet.com/docs/
-     Sweep tool open? Press Enter.
-  2. Paste the private key shown above into the sweep box.
-     Pasted? Press Enter.
-  3. Set the destination to your OWN receive address, then check it.
-  Destination matches your address, character for character? [y/N]
-     Don't sign yet. Address-swapping malware rewrites it. Fix the
-     address - a hardware wallet confirms it on its own screen - then yes.
-  Destination matches your address, character for character? [y/N] y
-  4. Read the TOTAL fee, in BTC and in your own currency.
-  Fee read and it looks right? [y/N] y
-  5. Create the transaction - but DON'T send it yet.
-     Transaction created, and NOT sent? Press Enter.
-  Done with the key on screen? Press Enter to wipe it.
+  1. Open Electrum here and start a new wallet. Pick the kind that imports
+     Bitcoin addresses or private keys.
+       https://electrum.readthedocs.io/en/latest/faq.html
+     At the box that takes the keys? Press Enter.
+  2. Paste every private key shown above into it, one per line, and finish
+     the wallet. Set a password when it asks: that encrypts the wallet file,
+     which now holds the key.
+     Wallet made? Press Enter.
+     Now copy any ordinary word, so the key is off the clipboard.
+     Copied something else? Press Enter.
+  Key in the wallet? Press Enter to wipe it off this screen.
+
+  ============================================================
+  SIGN - the key stays on this machine. One step at a time.
+
+  A wallet's Sweep command looks your coins up on the network, so it only
+  works online. Here the work is split instead: an online device finds the
+  coins and writes the transaction, and this machine signs it. Electrum's
+  own guide to it:
+    https://electrum.readthedocs.io/en/latest/coldstorage.html
+
+  1. The wallet you just made shows your old address, one for each key.
+     Write it down. It is public, so paper or a USB stick is fine.
+     Address written down? Press Enter.
+  2. On the ONLINE device, start another new wallet of the same kind and
+     give it that address instead of a key. It can see the coins and cannot
+     spend them.
+     One computer, restarting between Tails and its everyday system?
+     Tails forgets the wallet you just made when it shuts down. Nothing
+     is lost: back in Tails with the transaction, run sh run.sh --reveal
+     again, put the key into a new wallet, and carry on from step 4.
+     Does it show your balance? Press Enter.
+  3. There, send the whole balance to your OWN receive address and set the
+     fee. Preview it instead of sending, and save it as a file on a USB
+     stick. A QR code leaves out what this machine needs to check the fee.
+     Unsigned transaction saved to the stick? Press Enter.
+  4. Bring the stick here and load the file into the offline wallet
+     (Electrum: Tools ▸ Load transaction ▸ From file).
+     Transaction open on this machine? Press Enter.
+  5. Check it here. What this machine shows is what you sign.
+     Destination matches your address, character for character? [y/N] y
+  6. Read the TOTAL fee, in BTC and in your own currency.
+     Fee read on this machine, and it looks right? [y/N] y
+  7. Sign it, and save the signed transaction back to the stick.
+     Signed and saved? Press Enter.
 
   ============================================================
   BROADCAST - the signed transaction holds no key, so this part is safe.
-  Broadcast from THIS machine, rather than your phone or another computer? [y/N] y
-
-  ============================================================
-  Careful: this machine had your key and password on it.
-  To broadcast here you turn its wifi back on - the one risky moment.
-  Understand that, and still broadcast from here? [y/N] y
+  Take the stick back to the online device, load the signed file into the
+  wallet there and press Broadcast.
 
   ============================================================
   Broadcast it now. Sent? Press Enter.
   Find it by your receive address on a block explorer. Showing up? Press Enter.
   Wait for about six confirmations. There yet? Press Enter.
+  Now delete the wallet you made from the key on this machine (Electrum:
+  File ▸ Delete). Its file still holds the key.
+  Wallet deleted? Press Enter.
+  Safe to turn wifi back on here now. Done? Press Enter.
 
   ============================================================
-  Retire the old wallet. Genuinely glad this worked out. 🎉
+  Genuinely glad this worked out. 🎉
+
+  Keep the old key secret even now.
+  If these coins were at the old address before 1 August 2017, the same
+  key also controls the same amount of Bitcoin Cash, and of a few smaller
+  coins that split off later. Anyone who gets your .key file and its
+  password can still take those. Guard both as before, and don't put the
+  key into any site or app that offers to claim them for you.
+
+  ============================================================
+  The coins are on their way, so nothing here is needed now.
+  This overwrites and deletes the working files - your chunks, the hash,
+  the logs, and any word list downloaded into this folder. Your .key file,
+  and a word list you keep elsewhere, are not touched.
+  Wipe the working files now? [Y/n]
+  Wiped 10 working file(s).
+  On an SSD or USB stick, overwriting can't fully guarantee the old
+  bytes are gone (wear-levelling). For that, use amnesic Tails or
+  full-disk encryption.
 ```
 <!-- end of demo.cast -->
 

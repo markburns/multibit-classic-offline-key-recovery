@@ -1230,6 +1230,28 @@ class WinHandoffToTailsTests(FlowHarness):
         recover_ui.win("CARRYME123")
         self.assertIn("find the password again in seconds", self.screen())
 
+    def test_the_copy_of_the_tool_run_on_the_clean_machine_should_not_come_from_this_one(self):
+        # the clean machine exists because this one may not be clean, and a
+        # copy of the tool carried across is the one thing that would bring
+        # this machine's state with it
+        self._choose_tails()
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
+        recover_ui.win("CARRYME123")
+        prose = self.prose()
+        self.assertIn("Downloading it again there is safest", prose)
+        self.assertIn("only as clean as this machine", prose)
+        self.assertLess(prose.index("Downloading it again there"), prose.index("take Tails offline"))
+        self.assertLess(prose.index("take Tails offline"), prose.index("sh run.sh --reveal"))
+
+    def test_every_line_of_the_handoff_fits_an_80_column_terminal(self):
+        self._choose_tails()
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
+        recover_ui.win("CARRYME123")
+        for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
     def _choose_tails(self):
         recover_ui.save_prefs({"sweep_where": recover_ui.SWEEP_TAILS})
 

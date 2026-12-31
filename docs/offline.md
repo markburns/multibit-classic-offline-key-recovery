@@ -35,6 +35,13 @@ when you come back to sign
 there is no way to keep the key off a networked system, so at least switch Wi-Fi
 off while the search runs and while the key or password is on screen.
 
+If the clean machine is there because your everyday one may not be clean, get
+the tool onto it from the source. A copy carried over from the everyday machine
+is only as clean as that machine. Download it again on the clean one, then take
+it offline before you run `sh run.sh --reveal`. Your `.key` file is fine to
+carry on a stick: it opens only with the password, and the password travels on
+paper.
+
 One residue to know about: once you've run it, the `tmp/` folder holds the
 chunks you remember in plaintext, and if you carry the folder on a USB stick that
 stick carries them too. Wipe `tmp/` when you're finished (the tool offers to, or

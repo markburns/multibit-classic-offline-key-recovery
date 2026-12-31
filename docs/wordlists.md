@@ -19,9 +19,10 @@ Other public lists worth trying, roughly largest-impact first:
 | CrackStation| a broad general-purpose dictionary             | crackstation.net                 |
 
 A list in your own language, or from your own era and habits, often beats a
-bigger generic one. Only download wordlists from sources you trust, all the more
-with a hashcat older than version 8, which has a known bug in reading its input
-files ([How to trust this](trust.md#hashcat-is-the-part-you-have-to-check-yourself)).
+bigger generic one. Only download wordlists from sources you trust: hashcat
+reads every line of one, and a bug in reading its input files was fixed as
+recently as version 8
+([How to trust this](trust.md#hashcat-is-the-part-you-have-to-check-yourself)).
 Point hashcat at any list you have:
 
 ```

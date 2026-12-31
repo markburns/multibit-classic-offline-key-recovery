@@ -24,7 +24,7 @@ Two ways to run these:
   other option in the batch (`-O`, `-w 3`, `--increment`) the mask is on
   hashcat's command line too.
 - **Straight hashcat, full control**: type the whole command yourself. hashcat
-  then keeps a `hashcat.restore` file in its own `sessions` folder, holding the
+  then keeps a `hashcat.restore` file with its own session files, holding the
   whole command line, chunks included. Add `--restore-disable` to stop that, or
   delete the file afterwards (see [Wiping it all](everyday-use.md#wiping-it-all)).
   If the tool keeps hashcat's own files in the working folder (it says so when

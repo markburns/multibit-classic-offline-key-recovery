@@ -39,23 +39,42 @@ before you start, read [How to trust this](docs/trust.md).
 You need two free tools: hashcat (does the cracking) and Python 3 (runs this
 helper). Install hashcat first; the launcher in step 3 sorts out Python.
 
-**1. Install hashcat:**
+**1. Install hashcat**, version 8 or later:
 
-| System  | Command                                                                        |
-|---------|--------------------------------------------------------------------------------|
-| Mac     | `brew install hashcat` (first get [Homebrew](https://brew.sh))                 |
-| Linux   | `sudo apt install hashcat`                                                     |
-| Windows | download the zip from [hashcat.net](https://hashcat.net/hashcat/) and unzip it |
+| System  | How                                                                                         |
+|---------|---------------------------------------------------------------------------------------------|
+| Mac     | `brew install hashcat` (first get [Homebrew](https://brew.sh))                              |
+| Linux   | download the hashcat binaries from [hashcat.net](https://hashcat.net/hashcat/), unpack them |
+| Windows | download the hashcat binaries from [hashcat.net](https://hashcat.net/hashcat/), unpack them |
 
-A Linux package is often older than hashcat 8 (Ubuntu 24.04 has 6.2.6, Ubuntu
-26.04 has 7.1.2). Those work, with one difference: a batch you stop starts again
-from its beginning. For a search that runs for hours, the hashcat.net release
-resumes. [Why](docs/everyday-use.md#stopping-and-carrying-on).
+The download is one `.7z` file that holds hashcat for Linux and for Windows.
+[7-Zip](https://www.7-zip.org/) unpacks it on Windows. On Linux:
 
-On Windows it has to be hashcat 8 or later, which is what hashcat.net offers
-today. An older zip looks for its own files in the folder it is started from,
-and the helper starts it somewhere else.
-[Why that matters](docs/trust.md#hashcat-is-the-part-you-have-to-check-yourself).
+```
+sudo apt install 7zip          # for the 7z command, if you don't have it
+7z x hashcat-8.1.0.7z
+```
+
+hashcat runs from that folder, with nothing more to install. The helper asks
+where hashcat is each time it starts and finds none, and you give it the
+unpacked folder. On Linux, a link saves you typing that:
+
+```
+sudo ln -s "$PWD/hashcat-8.1.0/hashcat.bin" /usr/local/bin/hashcat
+```
+
+On Linux hashcat also needs a driver it can compute on. hashcat.net lists what
+each kind of graphics card needs, on the page you download from. With none of
+those, hashcat runs on the processor through PoCL:
+`sudo apt install pocl-opencl-icd ocl-icd-libopencl1`. That is far slower than
+a graphics card, and it works.
+
+The helper runs no hashcat older than version 8, and stops with the steps
+above if it finds one. What `apt install hashcat` gives you is older (6.2.6 on
+Ubuntu 24.04, 7.1.2 on Ubuntu 26.04), so remove that package if you have it, or
+the helper finds it first. Version 8 fixed security bugs in how hashcat reads
+its files, and it is the first that can safely carry on a batch you stopped.
+[More on why, and how to check the download](docs/trust.md#hashcat-is-the-part-you-have-to-check-yourself).
 
 **2. Download this folder** (green "Code" button → Download ZIP, then unzip).
 

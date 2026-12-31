@@ -830,6 +830,13 @@ class PrepBeforeOfflineTests(FlowHarness):
         self.assertIn("second device that stays online", prose)
         self.assertIn("USB stick", prose)
 
+    def test_one_computer_in_two_roles_is_offered_only_where_tails_can_start(self):
+        self.drive([])
+        recover_ui.prep_before_offline()
+        prose = self.prose()
+        self.assertIn("Only one computer?", prose)
+        self.assertIn("a Mac with an Apple chip cannot", prose)
+
     def test_prep_does_not_tell_you_to_stay_online(self):
         # the old wording ("don't disconnect until done") was the contradiction:
         # by the time we reach a secret, they're already offline
@@ -859,6 +866,21 @@ class ChooseSweepLocationTests(FlowHarness):
         recover_ui.choose_sweep_location()
         self.assertNotIn("do it all here", self.prose())
         self.assertIn("second device", self.prose())
+
+    def test_the_tails_choice_says_which_computers_can_start_tails(self):
+        # Tails needs an x86-64 processor, so the Mac most people run this on
+        # today cannot be the clean machine
+        self.drive(["2"])
+        recover_ui.choose_sweep_location()
+        prose = self.prose()
+        self.assertIn("Tails starts on most PCs", prose)
+        self.assertIn("not on a Mac with an Apple chip", prose)
+
+    def test_every_line_of_the_choice_fits_an_80_column_terminal(self):
+        self.drive(["1"])
+        recover_ui.choose_sweep_location()
+        for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+            self.assertLessEqual(len(line), 80, line)
 
 
 class ImportWalkthroughTests(FlowHarness):

@@ -25,9 +25,12 @@ needs no network at all. Here's the air-gapped version:
 
 No second computer? Use one computer in two roles. Its everyday system is the
 online machine, and [Tails](https://tails.net/) started from a USB stick is the
-offline one; you restart between them. Tails keeps nothing when it shuts down,
-so the wallet holding the key is gone after each restart, and you unlock the key
-again with `sh run.sh --reveal` when you come back to sign
+offline one; you restart between them. Tails starts on most PCs and some older
+Intel Macs, and on
+[no Mac with an Apple chip](https://tails.net/doc/about/requirements/) (M1 or
+later). It keeps nothing when it shuts down, so the wallet holding the key is
+gone after each restart, and you unlock the key again with `sh run.sh --reveal`
+when you come back to sign
 ([the steps](moving-your-coins.md#moving-your-coins-the-sweep)). Without Tails
 there is no way to keep the key off a networked system, so at least switch Wi-Fi
 off while the search runs and while the key or password is on screen.

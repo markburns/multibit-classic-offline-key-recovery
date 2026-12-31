@@ -916,7 +916,7 @@ CAMERA_CHECKS = [
     "Camera and phones away from the screen?",
     "Screen-share, calls, and recording all off?",
     "TV and second-display mirroring off?",
-    "Clipboard history and clipboard sync off (Win+V, Universal Clipboard, a clipboard app)?",
+    "Clipboard history and sync off (Win+V, Universal Clipboard, apps)?",
     "Alone, with no one able to read over your shoulder?",
 ]
 
@@ -1045,12 +1045,12 @@ def sign_walkthrough():
     say("     (Electrum: Tools ▸ Load transaction ▸ From file).")
     pause("     Transaction open on this machine? Press Enter. ")
     say("  5. Check it here. What this machine shows is what you sign.")
-    _must_confirm("  Destination matches your address, character for character?",
+    _must_confirm("     Destination matches your address, character for character?",
                   "Don't sign. The online device wrote this, and address-swapping",
                   "malware there rewrites it. Make the transaction again - a hardware",
                   "wallet confirms its address on its own screen - then yes.")
     say("  6. Read the TOTAL fee, in BTC and in your own currency.")
-    _must_confirm("  Fee read on this machine, and it looks right?",
+    _must_confirm("     Fee read on this machine, and it looks right?",
                   "Don't sign. Too low only waits; too high is gone for good. Old",
                   "wallets sit in many pieces, so the fee can look large - read it,",
                   "don't guess. If the wallet says it could not verify the fee, the",
@@ -2288,7 +2288,7 @@ def _search_paused(hashcat, frontier, frags, wordlist, current=None, out_of_quic
         if parked:
             say(paint("  Parked long-shots (slow) you can start:", BOLD))
             for i, (_k, node, secs) in enumerate(parked, 1):
-                say(f"    {paint(f'{i:>2}', BOLD, CYAN)}  ~{human_duration(secs):<14} "
+                say(f"    {paint(f'{i:>2}', BOLD, CYAN)}  {human_duration(secs):<17} "
                     + _paint_shape(node[0], node[1]))
             say()
         if not out_of_quick:

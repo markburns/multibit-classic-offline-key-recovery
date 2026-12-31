@@ -948,6 +948,15 @@ class SignWalkthroughTests(FlowHarness):
         # address asked 3 times (two no's + a yes), then the fee once
         self.assertEqual(asked.count(asked[0]), 3)
 
+    def test_the_two_checks_line_up_under_the_steps_they_belong_to(self):
+        asked = []
+        self.patch("yesno", lambda q, default_yes=True: asked.append(q) or True)
+        self.drive([])
+        recover_ui.sign_walkthrough()
+        self.assertEqual(len(asked), 2)
+        for question in asked:
+            self.assertEqual(len(question) - len(question.lstrip()), 5, question)
+
     def test_a_no_on_the_fee_says_what_an_unverified_fee_means(self):
         answers = iter(["y", "n", "y"])
         self.patch("yesno", lambda q, default_yes=True: next(answers) == "y")
@@ -1229,6 +1238,10 @@ class CameraGateTests(FlowHarness):
         recover_ui.camera_warning("your KEY")
         self.assertIn("clipboard history", self.screen().lower())
 
+    def test_each_question_and_its_answer_fit_on_one_80_column_row(self):
+        for question in recover_ui.CAMERA_CHECKS:
+            self.assertLessEqual(len(f"  {question} [y/N] y"), 80, question)
+
     def test_all_clear_shows_only_after_every_check_is_yes(self):
         self.drive(["y"] * len(recover_ui.CAMERA_CHECKS))
         self.assertTrue(recover_ui.camera_warning("your KEY"))
@@ -1505,6 +1518,12 @@ class SearchPauseTests(FlowHarness):
         self.patch("_describe_built", lambda shape: "a shape")
         self.patch("_run_built", lambda *a, **k: None)
         self.assertEqual(self._pause(["1"], frontier=fr), ("resume", None))
+
+    def test_a_parked_shape_is_listed_with_how_long_it_would_take_said_once(self):
+        node = ((("chunks",), ("list",)), 0)
+        self._pause(["q"], frontier=self.FakeFrontier(parked=[("k", node, 70 * 60)]))
+        self.assertIn("about 70 minutes", self.prose())
+        self.assertNotIn("~about", self.prose())
 
     def test_a_pause_on_an_older_hashcat_says_the_batch_starts_over(self):
         self.patch("can_resume", lambda hashcat: False)

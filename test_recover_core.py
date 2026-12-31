@@ -842,6 +842,41 @@ class ExplainRunTests(unittest.TestCase):
         self.assertIn("every word in rockyou.txt", english)
         self.assertLess(english.index("2 digits"), english.index("every word"))
 
+    def test_the_stray_space_batch_reads_as_what_it_tried(self):
+        english, example = recover.explain_run(
+            "-1 20090d0a --hex-charset --increment -a 6 frags.txt#abc ?1?1 ##wallet")
+        self.assertEqual(
+            english, "every word in frags.txt, then up to 2 spaces, tabs or line breaks")
+        self.assertEqual(example, "")
+
+    def test_a_growing_mask_of_one_kind_says_up_to(self):
+        english, example = recover.explain_run("--increment -a 6 frags.txt ?d?d?d?d")
+        self.assertEqual(english, "every word in frags.txt, then up to 4 digits")
+        self.assertEqual(example, "<word>0000")
+
+    def test_the_same_mask_not_growing_names_its_one_length(self):
+        english, _eg = recover.explain_run("-a 6 frags.txt ?d?d?d?d")
+        self.assertEqual(english, "every word in frags.txt, then 4 digits")
+
+    def test_a_growing_mask_of_several_kinds_says_its_shorter_starts_are_tried(self):
+        english, _eg = recover.explain_run("-i -a 3 ?d?d?s")
+        self.assertEqual(english, "2 digits, then 1 symbol, or any shorter start of that")
+
+    def test_a_mask_of_one_position_reads_the_same_growing_or_not(self):
+        self.assertEqual(recover.explain_run("--increment -a 3 ?d"),
+                         recover.explain_run("-a 3 ?d"))
+        self.assertEqual(recover.explain_run("--increment -a 3 x"),
+                         recover.explain_run("-a 3 x"))
+
+    def test_a_character_set_given_with_the_batch_is_not_read_as_its_mask(self):
+        english, example = recover.explain_run("-1 ?l?u -a 3 ?1?1?d")
+        self.assertEqual(english, "2 characters, then 1 digit")
+        self.assertEqual(example, "xx0")
+
+    def test_the_stray_space_set_is_only_known_when_given_as_hex(self):
+        english, _eg = recover.explain_run("-1 20090d0a -a 6 frags.txt ?1?1")
+        self.assertEqual(english, "every word in frags.txt, then 2 characters")
+
 
 class AffixRulesTests(unittest.TestCase):
     def _tmp(self):

@@ -2112,8 +2112,27 @@ def _singular(name):
     return name[:-1] if name.endswith("s") else name
 
 
-def _describe_mask(mask):
-    """A hashcat mask like '?d?d?s' -> ('2 digits, then 1 symbol', '00!')."""
+def _class_words(cls):
+    name = _CLASS_WORD.get(cls, "characters")
+    return name, _singular(name), _CLASS_EG.get(cls, "x")
+
+
+_STRAY_SPACE_WORDS = ("spaces, tabs or line breaks", "space, tab or line break", "")
+
+
+def _sets_known_by_sight(toks):
+    """(plural, singular, sample) for each of ?1 to ?4 in a logged run whose
+    set this tool builds itself: the stray spaces of the first batches. Any
+    other set reads as plain "characters"."""
+    if "--hex-charset" not in toks:
+        return {}
+    return {flag[1]: _STRAY_SPACE_WORDS for flag, value in zip(toks, toks[1:])
+            if flag in _CHARSET_FLAG and value == WS_CHARSET_HEX}
+
+
+def _describe_mask(mask, growing, known_sets):
+    """A hashcat mask like '?d?d?s' -> ('2 digits, then 1 symbol', '00!').
+    growing is --increment, which tries every shorter start of the mask too."""
     desc, example, i = [], [], 0
     while i < len(mask):
         if mask[i] == "?" and i + 1 < len(mask):
@@ -2121,14 +2140,20 @@ def _describe_mask(mask):
             n, i = 1, i + 2
             while mask[i:i + 2] == "?" + cls:
                 n, i = n + 1, i + 2
-            name = _CLASS_WORD.get(cls, "characters")
-            desc.append(f"{n} {name}" if n != 1 else f"1 {_singular(name)}")
-            example.append(_CLASS_EG.get(cls, "x") * n)
+            plural, single, sample = known_sets.get(cls) or _class_words(cls)
+            desc.append(f"{n} {plural}" if n != 1 else f"1 {single}")
+            example.append(sample * n)
         else:
             desc.append(f"the character '{mask[i]}'")
             example.append(mask[i])
             i += 1
-    return ", then ".join(desc), "".join(example)
+    english = ", then ".join(desc)
+    one_run_longer_than_one = len(desc) == 1 and len(mask) > 2
+    if growing and one_run_longer_than_one:
+        english = "up to " + english
+    elif growing and len(desc) > 1:
+        english += ", or any shorter start of that"
+    return english, "".join(example)
 
 
 def _rule_phrase(rule_file):
@@ -2148,7 +2173,7 @@ def _wordlist_phrase(path):
     return f"every word in {Path(path).name}"
 
 
-def _mask_or_file(token):
+def _mask_or_file(token, growing, known_sets):
     """A mode-3 argument is either a mask string or a .hcmask file of masks."""
     if token.endswith(".hcmask"):
         if "chunk" in Path(token).name.lower():
@@ -2156,7 +2181,7 @@ def _mask_or_file(token):
                     "computer tries each combination of a few characters in turn"), ""
         return (f"every combination from the patterns in {Path(token).name}, "
                 f"tried one by one"), ""
-    return _describe_mask(token)
+    return _describe_mask(token, growing, known_sets)
 
 
 def explain_run(signature):
@@ -2164,19 +2189,12 @@ def explain_run(signature):
     (plain_english, example_guess). example_guess is '' when there's nothing
     concrete to show."""
     signature = signature.split(_HASH_MARKER)[0]      # drop the per-wallet marker
-    toks, mode, rule_file, positional = signature.split(), None, None, []
-    i = 0
-    while i < len(toks):
-        tok = toks[i].split("#", 1)[0]          # drop the content fingerprint
-        if tok == "-a" and i + 1 < len(toks):
-            mode, i = toks[i + 1], i + 2
-            continue
-        if tok == "-r" and i + 1 < len(toks):
-            rule_file, i = toks[i + 1].split("#", 1)[0], i + 2
-            continue
-        if not tok.startswith("-"):
-            positional.append(tok)
-        i += 1
+    words = [word.split("#", 1)[0] for word in signature.split()]   # drop each content fingerprint
+    mode, positional_at, rule_at = _parse_attack(words)
+    positional = [words[at] for at in positional_at]
+    rule_file = words[rule_at] if rule_at is not None else None
+    growing = "--increment" in words or "-i" in words
+    known_sets = _sets_known_by_sight(words)
 
     if mode == "0" and positional:
         english = _wordlist_phrase(positional[0])
@@ -2184,13 +2202,13 @@ def explain_run(signature):
             english += _rule_phrase(rule_file)
         return english, ""
     if mode == "3" and positional:
-        return _mask_or_file(positional[0])
+        return _mask_or_file(positional[0], growing, known_sets)
     if mode == "6" and len(positional) >= 2:
-        desc, eg = _describe_mask(positional[1])
-        return f"{_wordlist_phrase(positional[0])}, then {desc}", "<word>" + eg
+        desc, eg = _describe_mask(positional[1], growing, known_sets)
+        return f"{_wordlist_phrase(positional[0])}, then {desc}", eg and "<word>" + eg
     if mode == "7" and len(positional) >= 2:
-        desc, eg = _describe_mask(positional[0])
-        return f"{desc}, then {_wordlist_phrase(positional[1])}", eg + "<word>"
+        desc, eg = _describe_mask(positional[0], growing, known_sets)
+        return f"{desc}, then {_wordlist_phrase(positional[1])}", eg and eg + "<word>"
     if mode == "1" and len(positional) >= 2:
         return (f"{_wordlist_phrase(positional[0])} joined to "
                 f"{_wordlist_phrase(positional[1])}", "")

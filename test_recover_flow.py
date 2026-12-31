@@ -2315,6 +2315,51 @@ class UnattendedSearchTests(FlowHarness):
         self.assertEqual([node for node in shown if ("list",) in node[0]], [])
 
 
+    def _watch_the_queue(self):
+        queues = []
+
+        class Watched(recover_ui.Frontier):
+            def __init__(queue, *a, **k):
+                super().__init__(*a, **k)
+                queues.append(queue)
+
+        self.patch("Frontier", Watched)
+        return lambda: [entry["node"] for entry in queues[0].snapshot()
+                        if entry["status"] == "done"]
+
+    def test_a_shape_that_will_not_compile_is_not_drawn_as_searched(self):
+        compile_it = recover_ui._node_plan
+
+        def only_without_a_list_word(node, *a, **k):
+            if ("list",) in node[0]:
+                raise ValueError("too many ways to wrap the word")
+            return compile_it(node, *a, **k)
+
+        ran = []
+        drawn_as_searched = self._watch_the_queue()
+        self.patch("_node_plan", only_without_a_list_word)
+        self.patch("_run_built", lambda hashcat, built, *a, **k: ran.append(built))
+        recover_ui.unattended("hc", "frags.txt", "words.txt", max_shapes=8)
+        self.assertEqual(len(ran), 8)
+        self.assertEqual(len(drawn_as_searched()), 8)
+        self.assertEqual([node for node in drawn_as_searched() if ("list",) in node[0]], [])
+
+    def test_a_parked_shape_that_will_not_compile_is_not_drawn_as_searched(self):
+        long_shot = ((("chunks",), ("set", "d", 1, 4)), 0)
+        drawn_as_searched = self._watch_the_queue()
+
+        def will_not_compile(node, *a, **k):
+            raise ValueError("too many ways to wrap the word")
+
+        self.patch("_node_seconds", lambda node, *a, **k:
+                   float(10 ** 9) if node == long_shot else float("inf"))
+        self.patch("_node_plan", will_not_compile)
+        self.patch("_run_built", lambda *a, **k: self.fail("nothing here can be run"))
+        self.drive(["1", "q"])
+        recover_ui.unattended("hc", "frags.txt", "words.txt")
+        self.assertEqual(drawn_as_searched(), [])
+        self.assertIn("not counted as searched", self.prose())
+
     def _shapes_tried(self, shapes, too_long=()):
         tried = []
         self.patch("_node_seconds", lambda node, *a, **k:

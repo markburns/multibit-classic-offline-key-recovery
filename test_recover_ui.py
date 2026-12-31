@@ -224,6 +224,18 @@ class CompileBuiltTests(unittest.TestCase):
         node = ((("list",), ("set", "d", 1, 1), ("list",)), 0)   # two words, a gap
         self.assertEqual(recover_ui._node_seconds(node, None, "w.txt", {}), float("inf"))
 
+    def test_a_wrap_with_more_ways_than_can_be_baked_is_forever(self):
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("hunter\nTiger\n")
+        fr = self._f("frags.txt", ["hunter", "Tiger"])
+        wl = self._f("words.txt", ["x", "y", "z"])
+        for node in (((("set", "d", 1, 2), ("list",), ("chunks",), ("set", "d", 4, 4)), 0),
+                     ((("chunks",), ("list",), ("set", "d", 1, 2)), 1)):
+            with self.subTest(node=node):
+                with self.assertRaises(ValueError):
+                    recover_ui._node_plan(node, fr, wl)
+                self.assertEqual(recover_ui._node_seconds(node, fr, wl, {}), float("inf"))
+
     def test_seed_shapes_from_chunks_and_a_wordlist(self):
         self._in_tmp()
         Path("frags-bases.txt").write_text("ab\n")

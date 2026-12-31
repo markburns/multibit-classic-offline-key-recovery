@@ -548,7 +548,7 @@ __all__ = [
     "_append_rule", "affix_stats", "cumulative_tried", "explain_run",
     "NO_PART", "list_part", "mask_part", "write_append_rules", "compile_attempt",
     "WORKSHOP_RULE_FILE", "WORKSHOP_RULE_CAP", "AFFIX_RULE_FILE",
-    "write_affix_rules", "_side_count",
+    "write_affix_rules", "ways_to_wrap", "_side_count",
     "RUNS_DIR", "DELTA_FILE", "plan_incremental", "mark_completed",
     "completed_hashes",
     "DEFAULT_RATES", "PARK_CEILING_DEFAULT", "attack_class", "class_rate",
@@ -1229,11 +1229,10 @@ def _side_strings(segments, chunk_words):
     return ["".join(combo) for combo in itertools.product(*options)]
 
 
-def write_affix_rules(prefix_segs, suffix_segs, chunk_words, out_path, cap):
-    """Bake the parts before and after the word into a rule file: one rule per
-    (prefix, suffix) pair, prepending the prefix and appending the suffix.
-    Returns the number of rules. Raises ValueError if a part can't be baked or
-    the combination count exceeds cap."""
+def ways_to_wrap(prefix_segs, suffix_segs, chunk_words, cap):
+    """How many ways the parts before and after a word go around it, each of
+    them one rule to bake. Raises ValueError if a part can't be baked, if
+    there is nothing to wrap with, or if there are more ways than cap."""
     before = _side_count(prefix_segs, chunk_words)
     after = _side_count(suffix_segs, chunk_words)
     if before is None or after is None:
@@ -1248,6 +1247,14 @@ def write_affix_rules(prefix_segs, suffix_segs, chunk_words, out_path, cap):
             f"that would make {total:,} ways to wrap the word, too many to bake in "
             f"(limit {cap:,}). Narrow it: fewer symbols or letters, a known length "
             f"instead of a range, or exact text if you remember it.")
+    return total
+
+
+def write_affix_rules(prefix_segs, suffix_segs, chunk_words, out_path, cap):
+    """Bake the parts before and after the word into a rule file: one rule per
+    (prefix, suffix) pair, prepending the prefix and appending the suffix.
+    Returns the number of rules. Raises ValueError where ways_to_wrap does."""
+    total = ways_to_wrap(prefix_segs, suffix_segs, chunk_words, cap)
     prefixes = _side_strings(prefix_segs, chunk_words)
     suffixes = _side_strings(suffix_segs, chunk_words)
     lines = []
@@ -2136,6 +2143,13 @@ class Frontier:
         is parked, was dropped as unrunnable, or was never added."""
         k = self._key(node)
         return k in self._node and k not in self._parked
+
+    def set_aside(self, node):
+        """Take out a shape that turned out not to run. It does not count as
+        searched, nothing is reached from it, and it is not added again."""
+        k = self._key(node)
+        for kept in (self._node, self._ring, self._parent, self._secs, self._parked):
+            kept.pop(k, None)
 
     def requeue(self, node):
         """Put back a node that next() handed out but that didn't finish (the

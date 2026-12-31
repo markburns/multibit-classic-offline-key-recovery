@@ -2071,12 +2071,12 @@ def _node_cost(node, frags, wordlist):
         return a * b, ("combinator" if min(a, b) > WORKSHOP_RULE_CAP else "rules")
     if _wraps_a_word_in_chunks(segments):
         wi = wrapped[0]
-        prefix, suffix = segments[:wi], segments[wi + 1:]
-        chunk_words = _affix_chunk_words(frags, pool)
-        pre, suf = _side_count(prefix, chunk_words), _side_count(suffix, chunk_words)
-        if pre is None or suf is None:
+        try:
+            ways = ways_to_wrap(segments[:wi], segments[wi + 1:],
+                                _affix_chunk_words(frags, pool), WORKSHOP_RULE_CAP)
+        except ValueError:
             return float("inf"), None
-        return pre * suf * nlines(segments[wi]), "rules"
+        return ways * nlines(segments[wi]), "rules"
     if len(wordslots) >= 2:
         return float("inf"), None
     source, converted = None, []
@@ -2688,8 +2688,12 @@ def _search_paused(hashcat, frontier, frags, wordlist, current=None, out_of_quic
             frontier.unpark(key)
             try:
                 built = _node_plan(node, frags, wordlist)
-            except ValueError:
-                frontier.ran(node)
+            except ValueError as why_not:
+                frontier.set_aside(node)
+                rule()
+                say(paint("  I can't build that one: " + str(why_not), YELLOW))
+                say("  It is not counted as searched.")
+                pause("  Press Enter. ")
                 continue
             _draw_coverage(frontier.snapshot(), frags, wordlist, current=node, resumable=resumable)
             try:
@@ -2764,7 +2768,7 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
         try:
             built = _node_plan(node, frags, wordlist)
         except ValueError:
-            frontier.ran(node)                  # unrunnable shape: step past it
+            frontier.set_aside(node)
             continue
         _draw_coverage(frontier.snapshot(), frags, wordlist, current=node, resumable=resumable)
         try:

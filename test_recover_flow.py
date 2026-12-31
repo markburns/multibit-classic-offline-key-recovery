@@ -1640,6 +1640,91 @@ class UnattendedSearchTests(FlowHarness):
         self.assertEqual([node for node in shown if ("list",) in node[0]], [])
 
 
+    def test_it_stops_when_a_long_shot_started_from_the_pause_was_stopped_by_hashcat(self):
+        runs = []
+
+        def interrupted_once(*a, **k):
+            runs.append(a)
+            if len(runs) == 1:
+                raise KeyboardInterrupt
+
+        self.patch("_run_built", interrupted_once)
+        self.patch("_search_paused", lambda *a, **k: ("stopped", None))
+        self.assertIsNone(recover_ui.unattended("hc", "frags.txt", "words.txt", max_shapes=3))
+        self.assertEqual(len(runs), 1)
+
+
+class StoppedBatchWordingTests(FlowHarness):
+    """Nothing said after a batch hashcat gave up on may read as 'searched'."""
+
+    def _build_one_shape(self, result):
+        parts = [("lit", "abc")]
+        self.patch("_ask_part", lambda *a, **k: parts.pop() if parts else None)
+        self.patch("_compile_built", lambda *a, **k: {"kind": "one", "args": [], "size": 1})
+        self.patch("_describe_built", lambda *a, **k: "a shape")
+        self.patch("_say_estimate", lambda *a, **k: None)
+        self.patch("_run_built", lambda *a, **k: result)
+        self.drive(["y", "n"])
+        return recover_ui.build_attempt("hc", "frags.txt", "words.txt")
+
+    def test_a_built_shape_hashcat_stopped_on_is_not_called_a_miss(self):
+        self.assertIsNone(self._build_one_shape(recover_ui.DID_NOT_FINISH))
+        self.assertIn("That shape was not searched.", self.prose())
+        self.assertNotIn("No match.", self.prose())
+
+    def test_a_built_shape_that_found_nothing_is_called_a_miss(self):
+        self.assertIsNone(self._build_one_shape(None))
+        self.assertIn("No match.", self.prose())
+        self.assertNotIn("not searched", self.prose())
+
+    def _non_latin_pass(self, results):
+        Path(recover_ui.FRAG_BASES_FILE).write_text("caf\u00e9\n", encoding="utf-8")
+        Path(recover_ui.FRAG_ENDINGS_FILE).write_text('[""]', encoding="utf-8")
+        results = list(results)
+        self.patch("run_attack", lambda *a, **k: results.pop(0))
+        self.drive([])
+        return recover_ui.multibit_nonlatin_fix("hc", None)
+
+    def test_a_non_latin_pass_hashcat_stopped_in_is_not_called_a_miss(self):
+        stopped = recover_ui.DID_NOT_FINISH
+        self.assertIsNone(self._non_latin_pass([None, stopped, stopped]))
+        self.assertIn("hashcat stopped 2 of those batches", self.prose())
+        self.assertNotIn("No match from the non-Latin pass", self.prose())
+
+    def test_a_non_latin_pass_that_found_nothing_is_called_a_miss(self):
+        self.assertIsNone(self._non_latin_pass([None, None, None]))
+        self.assertIn("No match from the non-Latin pass", self.prose())
+        self.assertNotIn("hashcat stopped", self.prose())
+
+    def _common_shapes(self, result_of_the_first, result_of_the_rest):
+        Path("frags.txt").write_text("hunter\n")
+        Path("words.txt").write_text("x\n")
+        results = [result_of_the_first]
+        self.patch("run_attack",
+                   lambda *a, **k: results.pop() if results else result_of_the_rest)
+        self.drive([])
+        return recover_ui._run_the_common_shapes("hc", "frags.txt", "words.txt")
+
+    def test_a_first_run_where_hashcat_stopped_every_batch_is_not_summed_up_as_misses(self):
+        stopped = recover_ui.DID_NOT_FINISH
+        self.assertIsNone(self._common_shapes(stopped, stopped))
+        self.assertIn("before they finished, so they were not searched", self.prose())
+        self.assertNotIn("Nothing matched yet", self.prose())
+
+    def test_one_stopped_batch_among_misses_is_counted_and_the_advice_still_given(self):
+        self.assertIsNone(self._common_shapes(recover_ui.DID_NOT_FINISH, None))
+        self.assertIn("hashcat stopped one of those batches", self.prose())
+        self.assertIn("Nothing matched yet", self.prose())
+
+    def test_a_first_run_of_misses_says_nothing_of_hashcat_stopping(self):
+        self.assertIsNone(self._common_shapes(None, None))
+        self.assertIn("Nothing matched yet", self.prose())
+        self.assertNotIn("hashcat stopped", self.prose())
+
+    def test_the_first_password_found_ends_the_common_shapes(self):
+        self.assertEqual(self._common_shapes(None, "MYSECRET"), "MYSECRET")
+
+
 class SearchPauseTests(FlowHarness):
     class FakeFrontier:
         def __init__(self, parked=()):
@@ -1688,6 +1773,19 @@ class SearchPauseTests(FlowHarness):
         self.patch("_describe_built", lambda shape: "a shape")
         self.patch("_run_built", lambda *a, **k: None)
         self.assertEqual(self._pause(["1"], frontier=fr), ("resume", None))
+
+    def test_a_parked_shape_hashcat_stopped_on_is_not_marked_as_searched(self):
+        node = ((("chunks",), ("list",)), 0)
+        fr = self.FakeFrontier(parked=[("k", node, 3600)])
+        marked = []
+        fr.ran = marked.append
+        self.patch("_node_plan", lambda n, f, w: {"kind": "two", "args": ["-a", "0", "x"], "size": 1})
+        self.patch("_describe_built", lambda shape: "a shape")
+        self.patch("_run_built", lambda *a, **k: recover_ui.DID_NOT_FINISH)
+        self.assertEqual(self._pause(["1"], frontier=fr), ("stopped", None))
+        self.assertEqual(marked, [])
+        self.assertIn("hashcat stopped", self.prose())
+        self.assertIn("not counted as searched", self.prose())
 
     def test_a_parked_shape_is_listed_with_how_long_it_would_take_said_once(self):
         node = ((("chunks",), ("list",)), 0)

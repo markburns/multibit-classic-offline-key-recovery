@@ -629,6 +629,17 @@ def _runs_several_masks(args):
     return any(arg.endswith(".hcmask") or arg in ("--increment", "-i") for arg in args)
 
 
+def _say_how_many_batches_hashcat_stopped(stopped):
+    if stopped == 1:
+        say(paint("  hashcat stopped one of those batches before it finished, so it was",
+                  YELLOW))
+        say(paint("  not searched.", YELLOW) + f" {DETAIL_LOG} has what hashcat said.")
+    else:
+        say(paint(f"  hashcat stopped {stopped} of those batches before they finished, so they",
+                  YELLOW))
+        say(paint("  were not searched.", YELLOW) + f" {DETAIL_LOG} has what hashcat said.")
+
+
 class _NotFinished:
     """What a batch returns when hashcat stopped before searching all of it.
     It is no password, so it reads as false, and it is no "no match" either."""
@@ -2013,11 +2024,18 @@ def multibit_nonlatin_fix(hashcat, wordlist):
         (["--increment", "-a", "6", MULTIBIT_WORDLIST, "?s?s"], 2,
          "then one or two symbols"),
     ]
+    stopped = 0
     for args, suffix_len, title in attacks:
         pw = run_attack(hashcat, args, title, confirm=True)
         if pw:
             return _multibit_hit(candidates, pw, suffix_len)
+        if pw is DID_NOT_FINISH:
+            stopped += 1
     rule()
+    if stopped:
+        _say_how_many_batches_hashcat_stopped(stopped)
+        say("  Run this pass again once that is sorted.")
+        return None
     say("  No match from the non-Latin pass. If you remember more, add it")
     say("  (edit setup, then chunks) and run this again.")
     return None
@@ -2054,7 +2072,8 @@ def build_attempt(hashcat, frags, wordlist):
         pw = _run_built(hashcat, built, _describe_built(segments))
         if pw:
             return pw
-        if yesno("  No match. Build another shape?", default_yes=True):
+        outcome = "That shape was not searched." if pw is DID_NOT_FINISH else "No match."
+        if yesno(f"  {outcome} Build another shape?", default_yes=True):
             continue
         return None
 
@@ -2342,8 +2361,8 @@ def _draw_coverage(snapshot, frags, wordlist, current=None, resumable=True):
 def _search_paused(hashcat, frontier, frags, wordlist, current=None, out_of_quick=False):
     """Paused by Ctrl-C, or out of quick shapes. Show the coverage and let them
     keep searching, start a parked long-shot, or quit. Details for every attempt
-    live in the logs. Returns (action, password): action is 'resume', 'quit' or
-    'found'."""
+    live in the logs. Returns (action, password): action is 'resume', 'quit',
+    'found', or 'stopped' when hashcat gave up on a long-shot started here."""
     resumable = can_resume(hashcat)
     while True:
         _draw_coverage(frontier.snapshot(), frags, wordlist, current=current, resumable=resumable)
@@ -2386,6 +2405,12 @@ def _search_paused(hashcat, frontier, frags, wordlist, current=None, out_of_quic
             except KeyboardInterrupt:
                 current = node
                 continue
+            if pw is DID_NOT_FINISH:
+                _say_hashcat_stopped(
+                    frontier, frags, wordlist, resumable,
+                    "  Run me again once that is sorted. The long-shot will be parked",
+                    "  again, for you to start by its number.")
+                return ("stopped", None)
             frontier.ran(node)
             if pw:
                 return ("found", pw)
@@ -2397,6 +2422,15 @@ def _runnable(nodes, wordlist):
     """The shapes among `nodes` that have what they read: one that takes words
     from the list is left out when there is no list."""
     return [node for node in nodes if wordlist or ("list",) not in node[0]]
+
+
+def _say_hashcat_stopped(frontier, frags, wordlist, resumable, *what_to_do):
+    _draw_coverage(frontier.snapshot(), frags, wordlist, resumable=resumable)
+    say(paint("  hashcat stopped before that shape was searched, so I have "
+              "stopped too.", YELLOW))
+    say(f"  It is not counted as searched. {DETAIL_LOG} has what hashcat said.")
+    for line in what_to_do:
+        say(line)
 
 
 def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
@@ -2447,7 +2481,7 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
             action, pw = _search_paused(hashcat, frontier, frags, wordlist, current=node)
             if action == "found":
                 return pw
-            if action == "quit":
+            if action in ("quit", "stopped"):
                 return None
             # resume: run the interrupted shape again (hashcat picks up from its
             # restore file where it can). Don't mark it done - it never finished, so
@@ -2456,11 +2490,9 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
             continue
         if pw is DID_NOT_FINISH:
             frontier.requeue(node)
-            _draw_coverage(frontier.snapshot(), frags, wordlist, resumable=resumable)
-            say(paint("  hashcat stopped before that shape was searched, so I have "
-                      "stopped too.", YELLOW))
-            say(f"  It is not counted as searched. {DETAIL_LOG} has what hashcat said.")
-            say("  Run me again once that is sorted and I carry on from this shape.")
+            _say_hashcat_stopped(
+                frontier, frags, wordlist, resumable,
+                "  Run me again once that is sorted and I carry on from this shape.")
             return None
         ran += 1
         if pw:
@@ -2919,23 +2951,33 @@ def first_run_setup(hashcat):
     say(text("step4-batches"))
     say()
     _say_how_to_read_a_batch(can_resume(hashcat))
+    return _run_the_common_shapes(hashcat, frags, wordlist)
 
+
+def _run_the_common_shapes(hashcat, frags, wordlist):
     if frags:
         write_prepend_rules(frags)          # chunk-prepend rules for the chunk+word batches
     batches = _first_run_batches(frags, wordlist)
 
     # a batch whose args reference a missing word list (None) can't run; skip it
     runnable = [b for b in batches if (frags or not b[1]) and None not in b[0]]
+    stopped = 0
     for i, (batch_args, _needs, title, count, example) in enumerate(runnable, 1):
         pw = run_attack(hashcat, batch_args, f"Batch {i}: {title}", count, example=example)
         if pw:
             return pw
+        if pw is DID_NOT_FINISH:
+            stopped += 1
     if load_prefs().get("nonlatin"):
         pw = multibit_nonlatin_fix(hashcat, wordlist)
         if pw:
             return pw
     say()
-    say(text("no-luck"))
+    if stopped:
+        _say_how_many_batches_hashcat_stopped(stopped)
+        say()
+    if not (stopped and stopped == len(runnable)):
+        say(text("no-luck"))
     pause("  Press Enter for the home screen, where you can keep searching. ")
     return None
 

@@ -1089,9 +1089,9 @@ def reveal_standalone():
 
 
 SWEEP_DOCS = [
-    ("Electrum: signing offline, its 'cold storage' guide  (the way this tool walks you through)",
+    ("Electrum: signing offline  ('cold storage', the way I walk you through)",
      "https://electrum.readthedocs.io/en/latest/coldstorage.html"),
-    ("Electrum: a wallet made from private keys, or from addresses to watch  (FAQ)",
+    ("Electrum FAQ: a wallet from private keys, or from addresses to watch",
      "https://electrum.readthedocs.io/en/latest/faq.html"),
     ("Electrum on Tails  (running the current version there)",
      "https://electrum.readthedocs.io/en/latest/tails.html"),
@@ -1175,9 +1175,9 @@ def reveal_here(pw):
     """Path A: unlock the key on this machine and guide the sweep. The private
     key only surfaces behind the offline re-check and the camera gate, and the
     screen is wiped after."""
-    rule()
     key_path = _saved_key_path()
     if not key_path:
+        rule()
         path_hint()
         key_path = resolve_input(clean_path(ask("  Path to your .key file: ")))
     if not key_path or not Path(key_path).exists():
@@ -1252,9 +1252,9 @@ def _do_wipe():
         return
     say(paint(f"  Wiped {n} working file(s).", GREEN))
     if not in_ram_mode():
-        say(paint("  On an SSD or USB stick, overwriting can't fully guarantee the old "
-                  "bytes are gone (wear-levelling). For that, use amnesic Tails or "
-                  "full-disk encryption.", DIM))
+        say(paint("  On an SSD or USB stick, overwriting can't fully guarantee the old", DIM))
+        say(paint("  bytes are gone (wear-levelling). For that, use amnesic Tails or", DIM))
+        say(paint("  full-disk encryption.", DIM))
 
 
 def _offer_wipe(default_yes, reason):
@@ -1345,7 +1345,8 @@ def prep_heads_up():
     say(paint("  One thing worth lining up now: where the coins will land.", BOLD))
     say("  The safest destination is a hardware wallet, and those ship in days —")
     say("  if you'll want one, order it now (phone's fine) so it's here in time.")
-    say("  You'll also need a sweep wallet (Electrum), and optionally a Tails USB.")
+    say("  You'll also need Electrum, a second device that stays online, a USB")
+    say("  stick, and optionally a Tails USB.")
     say("  When the password turns up, we lay out the full plan before you touch")
     say("  anything. Nothing secret happens until then.")
     say()

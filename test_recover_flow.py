@@ -808,6 +808,20 @@ class PrepBeforeOfflineTests(FlowHarness):
         self.assertIn("stays online", prose)
         self.assertIn("USB stick", prose)
 
+    def test_every_line_of_the_prep_screen_fits_an_80_column_terminal(self):
+        self.drive([])
+        recover_ui.prep_before_offline()
+        for line in self.screen().splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
+    def test_the_first_heads_up_names_what_signing_offline_needs(self):
+        self.drive([])
+        recover_ui.prep_heads_up()
+        prose = self.prose()
+        self.assertNotIn("sweep wallet", prose)
+        self.assertIn("second device that stays online", prose)
+        self.assertIn("USB stick", prose)
+
     def test_prep_does_not_tell_you_to_stay_online(self):
         # the old wording ("don't disconnect until done") was the contradiction:
         # by the time we reach a secret, they're already offline
@@ -953,6 +967,25 @@ class WinRevealTests(FlowHarness):
         screen = self.screen()
         self.assertIn("SECRETPW123", screen)            # the password they hunted for
         self.assertIn(FORGED_KEY, screen)         # and the WIF to sweep with
+
+    def test_no_separator_is_drawn_with_nothing_under_it(self):
+        Path("w.key").write_text("x")
+        self.patch("_saved_key_path", lambda: "w.key")
+        self.patch("camera_warning", lambda what: False)
+        self.drive([])
+        drawn = []
+        self.patch("rule", lambda: drawn.append(1))
+        recover_ui.reveal_here("SECRETPW123")
+        self.assertEqual(drawn, [])
+
+    def test_asking_for_the_key_file_gets_a_separator_of_its_own(self):
+        self.patch("_saved_key_path", lambda: None)
+        self.patch("path_hint", lambda: None)
+        self.drive([""])
+        drawn = []
+        self.patch("rule", lambda: drawn.append(1))
+        recover_ui.reveal_here("SECRETPW123")
+        self.assertEqual(drawn, [1])
 
     def test_declining_the_camera_gate_shows_nothing(self):
         Path("w.key").write_text("x")

@@ -9,6 +9,7 @@ import builtins
 import contextlib
 import io
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -596,6 +597,15 @@ class WipeFlowTests(unittest.TestCase):
         recover_ui._do_wipe()
         self.assertEqual(got, [target])
         self.assertIn("Wiped 3 working file(s).", "\n".join(self.said))
+
+    def test_the_note_about_ssds_fits_an_80_column_terminal(self):
+        recover_ui.current_workdir = lambda: Path("/some/launch/tmp")
+        recover_ui.wipe_workdir = lambda wd: 3
+        recover_ui._do_wipe()
+        plain = [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in self.said]
+        self.assertIn("wear-levelling", " ".join(plain))
+        for line in plain:
+            self.assertLessEqual(len(line), 80, line)
 
     def test_do_wipe_reports_a_guard_refusal(self):
         recover_ui.current_workdir = lambda: Path("/not/the/workdir")

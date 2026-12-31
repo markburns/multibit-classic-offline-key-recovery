@@ -61,7 +61,7 @@ jobs:
       - name: Install hashcat and a CPU OpenCL runtime
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends hashcat pocl-opencl-icd openssl
+          sudo apt-get install -y hashcat pocl-opencl-icd ocl-icd-libopencl1 openssl
       # A missing hashcat would make every test skip and the job pass. These
       # two commands fail the job instead.
       - name: Show the hashcat and openssl under test

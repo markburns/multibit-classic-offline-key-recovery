@@ -85,9 +85,12 @@ the wallet's hash and for its compiled kernels, which finding 75 and the
 eighth pass had both said it could not do. One check the reviewer was stopped
 from running was made afterwards: the wipe overwrote a file that has a second
 name in another folder, and so destroyed it there. Those are fixed, with nine
-more.
-Two things stay open: the stray-space batch finds nothing on hashcat 6.2.6,
-and nothing stops two copies of the tool from sharing a working folder.
+more. CI had also found that one batch finds nothing on hashcat 6.2.6. The
+author's answer was that the tool runs no hashcat older than version 8, on any
+system, which retires that fault without explaining it.
+Two things stay open: nothing stops two copies of the tool from sharing a
+working folder, and the fingerprint the tool keeps of hashcat covers a
+launcher and none of the code it loads.
 
 ## Findings
 
@@ -1087,24 +1090,25 @@ nothing in its place. The check was made here afterwards, and findings 98 and
 
 ### Found in the ninth review
 
-| #  | Raised                                                                                                                                                                                                                                                                                         | Status                                                     |
-|----|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------|
-| 84 | The check of the paper copy passed a paper that `--reveal` could not open the wallet with. It asked whether the bytes hashcat matched were among those `--reveal` tries for what was typed. A password the non-Latin pass found opens the wallet with other bytes, the ones MultiBit kept.     | **Fixed** in `750ee2e`.                                    |
-| 85 | On Windows the wipe, and the emptying of hashcat's two folders at each start, followed a directory junction out of the working folder and destroyed the files it led to. Python reports a junction as an ordinary folder.                                                                      | **Fixed** in `fb7690e`. Reproduced on Windows in CI.       |
-| 86 | The search on its own drew a shape as searched when the shape could not be built, as when a chunk is wrapped in more ways than a rule file is allowed to hold.                                                                                                                                 | **Fixed** in `beb0b69`.                                    |
-| 87 | A `tried=` or `pos=` number cut short in `runlog.txt` ended the tool with a traceback before the menu, on every start.                                                                                                                                                                         | **Fixed** in `3f518f5`.                                    |
-| 88 | Text typed into a shape was read back from the run log as the start of another batch when it held ` RUN `, a line break, or another character Python splits lines at. The batch it belonged to stopped counting as searched.                                                                   | **Fixed** in `3f518f5`.                                    |
-| 89 | After a wipe the tool went by the present start alone when it said whether hashcat's own folders still held anything. A folder that had run batches with those files outside, and later with them inside, was wiped without a word about the earlier ones.                                     | **Fixed** in `6e2be1b`.                                    |
-| 90 | Four inputs ended the tool with a traceback, all in code older than the eighth pass: a superscript digit at a numbered prompt, a `--run` mask holding a byte that is not UTF-8, a word of a batch longer than 255 bytes on Python 3.9, and a prefs file holding something other than settings. | **Fixed** in `7e6f0d4`.                                    |
-| 91 | A restore file that records another folder sent hashcat 8 to that folder for everything its command line names: the wallet's hash, the lists and the two folders for its own files. The reviewer's first doubt. Finding 75 and the eighth pass had both made less of it.                       | **Fixed** in `b72bed6`. Reproduced with hashcat 8.1.0.     |
-| 92 | On Windows a character outside the first 65,536, an emoji for one, reached both hidden prompts in two halves, and the tool could not turn such text into bytes. The reviewer's second doubt.                                                                                                   | **Fixed** in `64449e5`. Not run at a Windows console.      |
-| 93 | Between hashcat finding the password and the screen that shows it, the tool wrote four notes. An error from any of them, a full disk for one, ended the tool with the password not yet shown.                                                                                                  | **Fixed** in `2261c43`.                                    |
-| 94 | Two guides said things the code does not do: that a typed mask always reaches hashcat in a file, and that the reveal cannot use MultiBit's bytes on Windows.                                                                                                                                   | **Fixed** in `9ca7511` and `4126587`.                      |
-| 95 | On Windows, text with non-ASCII characters typed into a shape now reaches hashcat as UTF-8. Before the eighth pass it went in the system's code page. The run log names the batch the same way before and after. The reviewer's third doubt.                                                   | **Stated** here. Not run on Windows.                       |
-| 96 | Nothing stops a second copy of the tool from starting in a working folder that a first copy is using. The reviewer's fourth doubt.                                                                                                                                                             | **Stated** in the guide in `4126587`. Open.                |
-| 97 | The stray-space batch finds nothing on hashcat 6.2.6. Found by CI.                                                                                                                                                                                                                             | **Open.**                                                  |
-| 98 | The wipe, and the emptying of hashcat's two folders at each start, overwrote a file that has a second name in another folder (a hard link). The two names are one file, so it was destroyed under the other name as well.                                                                      | **Fixed** in `554e463` and `25fecdf`. Reproduced on macOS. |
-| 99 | The wipe said how many files went and nothing of those it could not remove: a file another program holds open on Windows, or a folder the tool may not list. The working folder stayed, and the screen read as if it were gone.                                                                | **Fixed** in `1d47f4e`.                                    |
+| #   | Raised                                                                                                                                                                                                                                                                                         | Status                                                                                    |
+|-----|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------|
+| 84  | The check of the paper copy passed a paper that `--reveal` could not open the wallet with. It asked whether the bytes hashcat matched were among those `--reveal` tries for what was typed. A password the non-Latin pass found opens the wallet with other bytes, the ones MultiBit kept.     | **Fixed** in `750ee2e`.                                                                   |
+| 85  | On Windows the wipe, and the emptying of hashcat's two folders at each start, followed a directory junction out of the working folder and destroyed the files it led to. Python reports a junction as an ordinary folder.                                                                      | **Fixed** in `fb7690e`. Reproduced on Windows in CI.                                      |
+| 86  | The search on its own drew a shape as searched when the shape could not be built, as when a chunk is wrapped in more ways than a rule file is allowed to hold.                                                                                                                                 | **Fixed** in `beb0b69`.                                                                   |
+| 87  | A `tried=` or `pos=` number cut short in `runlog.txt` ended the tool with a traceback before the menu, on every start.                                                                                                                                                                         | **Fixed** in `3f518f5`.                                                                   |
+| 88  | Text typed into a shape was read back from the run log as the start of another batch when it held ` RUN `, a line break, or another character Python splits lines at. The batch it belonged to stopped counting as searched.                                                                   | **Fixed** in `3f518f5`.                                                                   |
+| 89  | After a wipe the tool went by the present start alone when it said whether hashcat's own folders still held anything. A folder that had run batches with those files outside, and later with them inside, was wiped without a word about the earlier ones.                                     | **Fixed** in `6e2be1b`.                                                                   |
+| 90  | Four inputs ended the tool with a traceback, all in code older than the eighth pass: a superscript digit at a numbered prompt, a `--run` mask holding a byte that is not UTF-8, a word of a batch longer than 255 bytes on Python 3.9, and a prefs file holding something other than settings. | **Fixed** in `7e6f0d4`.                                                                   |
+| 91  | A restore file that records another folder sent hashcat 8 to that folder for everything its command line names: the wallet's hash, the lists and the two folders for its own files. The reviewer's first doubt. Finding 75 and the eighth pass had both made less of it.                       | **Fixed** in `b72bed6`. Reproduced with hashcat 8.1.0.                                    |
+| 92  | On Windows a character outside the first 65,536, an emoji for one, reached both hidden prompts in two halves, and the tool could not turn such text into bytes. The reviewer's second doubt.                                                                                                   | **Fixed** in `64449e5`. Not run at a Windows console.                                     |
+| 93  | Between hashcat finding the password and the screen that shows it, the tool wrote four notes. An error from any of them, a full disk for one, ended the tool with the password not yet shown.                                                                                                  | **Fixed** in `2261c43`.                                                                   |
+| 94  | Two guides said things the code does not do: that a typed mask always reaches hashcat in a file, and that the reveal cannot use MultiBit's bytes on Windows.                                                                                                                                   | **Fixed** in `9ca7511` and `4126587`.                                                     |
+| 95  | On Windows, text with non-ASCII characters typed into a shape now reaches hashcat as UTF-8. Before the eighth pass it went in the system's code page. The run log names the batch the same way before and after. The reviewer's third doubt.                                                   | **Stated** here. Not run on Windows.                                                      |
+| 96  | Nothing stops a second copy of the tool from starting in a working folder that a first copy is using. The reviewer's fourth doubt.                                                                                                                                                             | **Stated** in the guide in `4126587`. Open.                                               |
+| 97  | The stray-space batch finds nothing on hashcat 6.2.6. Found by CI.                                                                                                                                                                                                                             | **Retired** in `2f2065a`: the tool runs no hashcat older than 8. The cause was not found. |
+| 98  | The wipe, and the emptying of hashcat's two folders at each start, overwrote a file that has a second name in another folder (a hard link). The two names are one file, so it was destroyed under the other name as well.                                                                      | **Fixed** in `554e463` and `25fecdf`. Reproduced on macOS.                                |
+| 99  | The wipe said how many files went and nothing of those it could not remove: a file another program holds open on Windows, or a folder the tool may not list. The working folder stayed, and the screen read as if it were gone.                                                                | **Fixed** in `1d47f4e`.                                                                   |
+| 100 | The fingerprint the tool keeps of hashcat covers one file. With Homebrew that file is a script of 133 bytes that starts the real program. In the hashcat.net download it is a launcher of 41 KB beside a library of 4 MB and 786 modules. A change to the code hashcat loads goes unseen.      | **Stated** in the trust guide in `097b5eb`. Open.                                         |
 
 **84, a paper that passed and did not open the wallet.** The non-Latin pass
 hands on the password as the text the person remembers, and the wallet opens
@@ -1273,6 +1277,25 @@ nothing against a forged wallet whose password is `sesame` and a space. On
 known. A password that ends in a stray space is therefore not found by that
 batch on the hashcat Ubuntu 24.04 packages, and the tool does not say so.
 
+The author decided, the same day, that the tool refuses a hashcat older than
+version 8 on Linux as it already did on Windows. It was built as one rule for
+every system, macOS included: left out, a Mac would have kept the fault and
+the paths for an older hashcat, which no CI job runs against a real one. The
+tool tells the versions apart by whether hashcat lists `--restore-position`
+among its options, as it did before. A hashcat that will not start lists
+nothing and would have been called old, so it now gets a screen of its own
+with what the system or the program said. The fault itself is not explained.
+It is retired because the version that has it is no longer run.
+
+Ubuntu packages 6.2.6 and 7.1.2, so the install step for Linux became the
+hashcat.net download, and three things turned up on the way. Given the
+unpacked folder at its prompt, the tool took `hashcat.exe` on Linux, because
+the download holds the Linux and the Windows program side by side and the
+Windows name was tried first. The name is now chosen by system. A hashcat that
+is refused is no longer remembered as the one the tool ran, so the hashcat 8
+installed in its place is met as new and not as a swapped program. The third
+is finding 100.
+
 **98, a file with a second name.** A hard link gives one file a second name,
 and each of the two is an ordinary file to every link test the tool makes. The
 shredder tested for a link and then overwrote in place. A word list linked
@@ -1305,6 +1328,20 @@ and says how many things were left, where they are, and to delete the folder
 by hand, which overwrites nothing. A folder it may not list counts once for
 whatever it holds. A folder closed that way inside `hashcat-cache` already
 stopped the tool at the start, with the folder named.
+
+**100, what the fingerprint of hashcat covers.** The tool remembers the
+SHA-256 of the file it starts and stops if that changes, which finding 9
+records as a tripwire for a swapped program. The file it starts holds little
+of hashcat. Homebrew's `hashcat` is a script of 133 bytes that sets a folder
+and starts `hashcat_bin` beside it. In the hashcat.net download, `hashcat.bin`
+is 41 KB and `hashcat.exe` 79 KB, beside a library of 4 MB, 786 modules and
+the OpenCL kernels. Someone who can write to hashcat's folder can change any
+of those and the fingerprint stays the same. The trust guide said the
+fingerprint covers the executable only, which read as if the executable were
+the program. It now says what the file is in each case. Covering the code
+means deciding which files count for each way hashcat can be installed, and
+leaving out the ones hashcat writes into the same folders. That has not been
+built.
 
 ### Left as it is in the ninth review
 
@@ -1376,6 +1413,38 @@ folder that cannot be listed are skipped on Windows. The real-hashcat tests
 stood as before: passing on 7.1.2 and 8.1.0, and failing on 6.2.6 on the
 stray-space test alone.
 
+The change to hashcat 8 only came last. At `319fc27` the unit suite ran on
+Python 3.9 and 3.15: 1000 tests, 15 more. The tests of the refusal, of the
+screen for a hashcat that will not start, of the Linux install steps and of
+which program is taken from the unpacked folder failed before the code was
+written. The archive `hashcat-8.1.0.7z` was downloaded from hashcat.net and
+its PGP signature verified with gpg against the key whose fingerprint
+hashcat.net gives, `A708 3322 9D04 0B41 99CC 0052 3C17 DA8B 8A16 544F`. CI
+pins the SHA-256 of that file.
+
+The tool was started by hand twice in a scratch copy, on a Mac, with a script
+standing in for hashcat on the PATH. One printed the options of hashcat 6.2.6
+and the other failed the way a program with a missing library does. Each time
+the tool showed the script's fingerprint, waited, ran it, and stopped with
+exit code 1: the first on the screen for a hashcat older than 8, the second
+on the screen for one that would not start, with the library's name in it.
+Neither script was remembered in the working folder.
+
+In CI at `4d463ac` the real-hashcat jobs changed with the rule. Two install
+that archive, on Ubuntu 24.04 with PoCL 5.0 and on Ubuntu 26.04 with PoCL 6.0,
+by the commands the README now gives. A third keeps Homebrew's 8.1.0. Each ran
+20 real-hashcat tests: 18 passed and two were skipped, the one for a hashcat
+that cannot resume and the one for a hashcat that is refused. The stray-space
+test passed on all three. The test that hashcat, told to keep its files in
+the working folder, adds none to its own folders now watches the whole
+unpacked folder, and passed there. After the tests that folder held a `cache`
+folder with the kernels, an entry for each word list and the table of module
+options, and nothing else new. A fourth job installs Ubuntu 24.04's own
+hashcat 6.2.6 and calls the refusal with it: the real 6.2.6 was refused as
+older than version 8, and not as a program that would not start. The unit
+suite passed on Linux and on both Windows jobs. The macOS job was still
+waiting for a runner.
+
 ### Not checked in the ninth review
 
 - Anything on Windows by hand. Findings 85, 92 and 95 rest on CI, on Python's
@@ -1395,15 +1464,28 @@ stray-space test alone.
 - The demos have not been recorded again. What they show is unchanged. The new
   lines appear only for a folder whose progress was saved elsewhere, or whose
   earlier batches left hashcat's files outside.
+- The refusal from the tool's own start with a real older hashcat. CI calls
+  the function that refuses with the real 6.2.6. The whole start, from finding
+  hashcat to the screen that stops, ran with a script standing in for it, and
+  on a Mac only.
+- The hashcat.net download on Windows, and on a Linux machine with a graphics
+  card. CI ran it on Ubuntu, on the processor.
+- hashcat 8.0. Every run was 8.1.0, and no 8.0 was run to see that it lists
+  `--restore-position`.
+- The README's Linux commands on anything but Ubuntu 24.04 and 26.04.
+- Paths the tool still has for a hashcat that cannot resume. Nothing reaches
+  them now, and they have not been removed.
 
 ### Open after the ninth review
 
-| #  | What                                                  | Why                                                                                                                                                  |
-|----|-------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
-| 96 | Two copies of the tool can share a working folder.    | A lock needs a module the tool does not import today. The guide says to run one copy.                                                                |
-| 97 | The stray-space batch finds nothing on hashcat 6.2.6. | The cause is not known. Requiring hashcat 8 on Linux, as the tool already does on Windows, would retire the question, and that is the author's call. |
+| #   | What                                                                                                   | Why                                                                                                                             |
+|-----|--------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------|
+| 96  | Two copies of the tool can share a working folder.                                                     | A lock needs a module the tool does not import today. The guide says to run one copy.                                           |
+| 100 | The fingerprint of hashcat covers a launcher or a two-line script, and none of the code hashcat loads. | Covering the code means choosing the files for each way hashcat is installed. The trust guide says what the fingerprint covers. |
 
-The open list of the eighth pass stands as well: 23, 29, 42, 46 and 47.
+Finding 97 left this list when the author decided that the tool runs no
+hashcat older than 8. The open list of the eighth pass stands as well: 23, 29,
+42, 46 and 47.
 
 ## What the review confirmed is already correct
 

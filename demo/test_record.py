@@ -120,9 +120,10 @@ class RecordingFileTests(unittest.TestCase):
         self.assertEqual(header["command"], "sh run.sh")
 
     def test_a_recording_that_shows_this_users_temporary_folder_is_caught(self):
-        own = tempfile.gettempdir()
+        own = "/var/folders/ab/c0ffee/T"
         path = self.cast({"version": 3}, f'[0.1, "o", "-r {own}/demo/rules/x.rule"]\n')
-        self.assertIn(own, record.names_this_machine(path))
+        with mock.patch.object(record.tempfile, "gettempdir", return_value=own):
+            self.assertIn(own, record.names_this_machine(path))
 
     def test_a_demo_is_staged_where_the_path_says_nothing_of_this_machine(self):
         staged = str(record.STAGES.resolve())

@@ -6,6 +6,12 @@ The helper shows it on screen and **does not save it to any file**. Write it dow
 on paper, then move your coins. Treat the password as compromised from here on;
 it's been typed into tools.
 
+Copy it exactly as shown. A space at the start or the end of a password would
+not show on screen, so the helper writes each one as `\x20`, and it writes a
+byte that cannot be typed the same way, as `\x` and two more characters. Write
+those four characters down as they are. Typed back that way, the helper reads
+each as the one byte it stands for.
+
 ## Moving your coins (the sweep)
 
 A sweep is one transaction that empties the old key into a wallet **you** control.

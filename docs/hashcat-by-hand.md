@@ -52,6 +52,8 @@ hashcat -m 22500 hash.txt -a 0 rockyou.txt -r rules/mutations.rule --potfile-dis
 
 # a chunk you remember, then a word from the list
 #   (the prepend rule is fast on Apple Silicon; the -a 1 combinator is not - see below)
+#   (a chunk longer than 31 characters has no line in that file: hashcat takes
+#    at most 31 steps in a rule, and the tool says so when you give it one)
 hashcat -m 22500 hash.txt -a 0 rockyou.txt -r frags-prepend.rule --potfile-disable --logfile-disable
 
 # your chunks, then up to 4 digits (a year or a PIN)

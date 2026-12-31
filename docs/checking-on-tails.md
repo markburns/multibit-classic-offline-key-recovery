@@ -91,7 +91,8 @@ has not been tried on a GNOME terminal, so this step is the first real test of
 it.
 
 In 2.7, `\x07` is typed as four characters. It is how the hand-off screen
-writes a byte that cannot be typed, and how the reveal reads one back.
+writes a byte that cannot be typed, or a space at either end of the password,
+and how the reveal reads one back.
 
 ## Part 3. Electrum on Tails, offline
 

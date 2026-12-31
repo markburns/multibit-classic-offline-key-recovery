@@ -1886,6 +1886,25 @@ def _affix_compile(segments, word_index, frags, wordlist, common, chunk_bases=No
             "label": _describe_built(segments)}
 
 
+def _wraps_a_word_in_chunks(segments):
+    """True for a shape that has one word from a list with chunks around it,
+    and more to it than the two side by side. Its chunks are baked into rules,
+    and it is the one kind of shape that a typo in the chunk widens."""
+    words = [s for s in segments if s[0] in _WORD_KINDS]
+    listed = [s for s in segments if s[0] in ("list", "common")]
+    chunks = [s for s in segments if s[0] == "chunks"]
+    side_by_side = len(words) == 2 and len(segments) == 2
+    return (not side_by_side and len(listed) == 1 and bool(chunks)
+            and len(words) == 1 + len(chunks))
+
+
+def _where_typos_widen(nodes):
+    """The shapes among `nodes` whose allowed typos would be searched. Any
+    other shape runs the same batch with typos allowed as without, so queueing
+    it would show typos as searched when none were."""
+    return [node for node in nodes if not node[1] or _wraps_a_word_in_chunks(node[0])]
+
+
 def _compile_built(segments, frags, wordlist, chunk_bases=None):
     """Compile a built-up pattern into a runnable plan. Returns either
     {"kind":"two", args, size, label} for an attempt built from two lists or
@@ -1897,7 +1916,6 @@ def _compile_built(segments, frags, wordlist, chunk_bases=None):
     common = _common_words_path()
     wordslots = [i for i, s in enumerate(segments) if s[0] in _WORD_KINDS]
     wrapped = [i for i, s in enumerate(segments) if s[0] in ("list", "common")]
-    chunk = [i for i, s in enumerate(segments) if s[0] == "chunks"]
 
     # two whole words, nothing else: combine them directly (bake the smaller as
     # rules onto the larger, or the combinator when both are big)
@@ -1909,7 +1927,7 @@ def _compile_built(segments, frags, wordlist, chunk_bases=None):
 
     # one dictionary word wrapped by chunks (+ symbols / text): keep that word's
     # list as the source and bake the wrap into rules
-    if len(wrapped) == 1 and chunk and len(wordslots) == 1 + len(chunk):
+    if _wraps_a_word_in_chunks(segments):
         return _affix_compile(segments, wrapped[0], frags, wordlist, common, chunk_bases)
 
     if len(wordslots) >= 2:
@@ -1970,7 +1988,6 @@ def _node_cost(node, frags, wordlist):
     common = _common_words_path()
     wordslots = [i for i, s in enumerate(segments) if s[0] in _WORD_KINDS]
     wrapped = [i for i, s in enumerate(segments) if s[0] in ("list", "common")]
-    chunk = [i for i, s in enumerate(segments) if s[0] == "chunks"]
 
     def nlines(seg):
         return count_lines(_slot_source(seg, frags, wordlist, common))
@@ -1978,7 +1995,7 @@ def _node_cost(node, frags, wordlist):
     if len(wordslots) == 2 and len(segments) == 2:
         a, b = nlines(segments[0]), nlines(segments[1])
         return a * b, ("combinator" if min(a, b) > WORKSHOP_RULE_CAP else "rules")
-    if len(wrapped) == 1 and chunk and len(wordslots) == 1 + len(chunk):
+    if _wraps_a_word_in_chunks(segments):
         wi = wrapped[0]
         prefix, suffix = segments[:wi], segments[wi + 1:]
         chunk_words = _affix_chunk_words(frags, pool)
@@ -2439,21 +2456,48 @@ def _render_tree(snapshot, frags, wordlist, current=None, next_peek=2, examples=
         for gutter, tree, shown in rows])
 
 
-def _seed_shapes(frags, wordlist):
-    """The shapes the unattended search starts from, built from what's available:
-    the chunk next to a word, and the chunk wrapped around a word with a symbol
-    or two. The frontier widens and deepens these from there."""
-    have_chunks = bool(frags and Path(frags).is_file() and _load_bases())
-    common = _common_words_path()
+# A chunk alone and with a short ending: what the first batches search, as
+# shapes. They compile to those same batches, so in a folder where the first
+# run got through them they are skipped as already searched.
+_QUICK_CHUNK_SHAPES = (
+    ((("chunks",),), 0),
+    ((("chunks",), ("set", "d", 1, 4)), 0),
+    ((("chunks",), ("set", "s", 1, 2)), 0),
+)
+
+
+def _have_chunks(frags):
+    return bool(frags and Path(frags).is_file() and _load_bases())
+
+
+def _seeds_with_a_word(frags, wordlist):
+    """The chunk next to a word, and the chunk wrapped around a word with a
+    symbol or two."""
     seeds = []
-    if have_chunks and common:
+    if _have_chunks(frags) and _common_words_path():
         seeds.append(((("chunks",), ("common",)), 0))
-    if have_chunks and wordlist:
+    if _have_chunks(frags) and wordlist:
         seeds.append(((("chunks",), ("list",)), 0))
         seeds.append(((("chunks",), ("set", "s", 1, 2), ("list",)), 0))
+    return seeds
+
+
+def _seed_shapes(frags, wordlist):
+    """The shapes the unattended search starts from, built from what's
+    available: the quick chunk shapes, then the ones with a word in them. The
+    frontier widens and deepens these from there."""
+    seeds = list(_QUICK_CHUNK_SHAPES) if _have_chunks(frags) else []
+    seeds += _seeds_with_a_word(frags, wordlist)
     if not seeds and wordlist:
         seeds.append(((("list",),), 0))
     return seeds
+
+
+def _beyond(seeds, nodes):
+    """The shapes that are no part of a seed. The seeds run before anything
+    reached from them, so a shape wholly within one has been searched by the
+    time it would come up."""
+    return [node for node in nodes if not any(shape_within(node, seed) for seed in seeds)]
 
 
 def _seed_probe_args(frags, wordlist):
@@ -2463,7 +2507,7 @@ def _seed_probe_args(frags, wordlist):
     expands into). Combinator and hybrid, which the tool mostly avoids on Apple
     Silicon, are left to be learned from the first live run of each."""
     out = {}
-    for node in _seed_shapes(frags, wordlist):
+    for node in _seeds_with_a_word(frags, wordlist):
         try:
             built = _node_plan(node, frags, wordlist)
         except ValueError:
@@ -2615,7 +2659,10 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
     banner("Searching on its own")
     rates = dict(load_prefs().get("rates", {}))
     rates = _calibrate(hashcat, frags, wordlist, rates)
-    frontier = Frontier(seeds, lambda node: _runnable(shape_neighbours(node), wordlist),
+    def further_out(node):
+        return _beyond(seeds, _where_typos_widen(_runnable(shape_neighbours(node), wordlist)))
+
+    frontier = Frontier(seeds, further_out,
                         lambda node: _node_seconds(node, frags, wordlist, rates),
                         ceiling=ceiling)
     resumable = can_resume(hashcat)
@@ -3059,6 +3106,10 @@ def _first_run_batches(frags, wordlist):
     # only those two plain-list batches run; needs_frags filters the rest out.
     # Each row: args, needs_frags, title, keyspace, a few example passwords.
     batches = [
+        (["-a", "0", frags], True,
+         "a chunk you remember, on its own or with a common ending.",
+         n_frags,
+         f"{c1}, {c2}, {c3}"),
         (["--increment", "-a", "6", frags, "?d?d?d?d"], True,
          "a chunk you remember, then up to 4 digits (a year or PIN).",
          n_frags * growing_mask_keyspace("?d?d?d?d"),

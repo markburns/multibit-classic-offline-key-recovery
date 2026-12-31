@@ -489,7 +489,7 @@ __all__ = [
     "_file_fingerprint", "_signature", "_batch_signature", "_args_seen", "_batch_completed",
     "_batch_cracked", "_batch_crack_position", "_amplifier",
     "restore_path", "resume_flags", "can_resume", "_escape_literal",
-    "describe_shape", "_length_choices", "_mask_of", "_enumerate_side",
+    "describe_shape", "_length_choices", "_mask_of", "_enumerate_side", "shape_within",
     "compile_shape", "decrypt_to_wif", "build_cmd", "clean_path",
     "_append_rule", "affix_stats", "cumulative_tried", "explain_run",
     "NO_PART", "list_part", "mask_part", "write_append_rules", "compile_attempt",
@@ -2128,6 +2128,22 @@ def _is_trailing_fill(seg):
     return seg[0] == "set" and seg[1] in ("d", "a")
 
 
+def shape_within(inner, outer):
+    """True if every password of shape `inner` is one of shape `outer`: the
+    same parts in the same order with the same typos allowed, and each run of
+    one kind no shorter and no longer than the other shape lets it be."""
+    (inner_parts, inner_radius), (outer_parts, outer_radius) = inner, outer
+    if inner_radius != outer_radius or len(inner_parts) != len(outer_parts):
+        return False
+    for part, allowed in zip(inner_parts, outer_parts):
+        both_runs = part[0] == "set" and allowed[0] == "set" and part[1] == allowed[1]
+        if both_runs and allowed[2] <= part[2] and part[3] <= allowed[3]:
+            continue
+        if tuple(part) != tuple(allowed):
+            return False
+    return True
+
+
 def shape_neighbours(node):
     """The shapes one step out from `node`, deduped, never the node itself."""
     segments, radius = node
@@ -2412,6 +2428,17 @@ def _enumerate_side(indexed_segments, lengths):
     return ["".join(combo) for combo in itertools.product(*pools)]
 
 
+def _lone_growing_ending(segments):
+    """(kind, longest) for a shape that is one word then a single run of one
+    kind, anything from one character up: what --increment covers in one batch.
+    None for every other shape."""
+    if len(segments) == 2 and tuple(segments[0]) == ("word",) and segments[1][0] == "set":
+        _, cls, shortest, longest = segments[1]
+        if shortest == 1 and longest > 1:
+            return cls, longest
+    return None
+
+
 def compile_shape(segments, wordfile, n_words):
     """Turn a shape into hashcat attack plans, or explain why it can't.
 
@@ -2430,6 +2457,17 @@ def compile_shape(segments, wordfile, n_words):
 
     charset = ["-1", "?l?u"] if any(s[0] == "set" and s[1] == "L"
                                     for s in segments) else []
+    # On a list short enough for _fast_wordmask the lengths run as lines of one
+    # mask file. A longer list would run as a growing hybrid, which hashcat
+    # before version 8 will not jump into, so it keeps a batch for each length.
+    growing = _lone_growing_ending(segments)
+    if growing and n_words <= SMALL_BASE:
+        cls, longest = growing
+        every_length = sum(SET_SIZE[cls] ** length for length in range(1, longest + 1))
+        return [{"args": charset + ["--increment", "-a", "6", wordfile,
+                                    SET_TOKEN[cls] * longest],
+                 "count": n_words * every_length,
+                 "desc": describe_shape(segments)}], None
     plans = []
     for lengths in _length_choices(segments):
         desc = describe_shape(segments)

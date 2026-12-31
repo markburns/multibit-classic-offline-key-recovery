@@ -1972,6 +1972,14 @@ class FirstRunBatchTests(FlowHarness):
         self.assertEqual(count, 3 * 11110)
         self.assertIn("hunter2013, Hunter07", example)
 
+    def test_the_first_batch_is_a_chunk_on_its_own(self):
+        args, needs_chunks, title, count, example = self.batches[0]
+        self.assertEqual(args, ["-a", "0", "frags.txt"])
+        self.assertTrue(needs_chunks)
+        self.assertEqual(title, "a chunk you remember, on its own or with a common ending.")
+        self.assertEqual(count, 3)
+        self.assertEqual(example, "hunter, Hunter, HUNTER")
+
     def test_one_or_two_symbols_tries_one_and_two(self):
         args, _needs_chunks, _title, count, example = self.batch("one or two symbols")
         recover_ui._fast_wordmask(args)
@@ -2055,6 +2063,35 @@ class UnattendedSearchTests(FlowHarness):
         recover_ui.unattended("hc", "frags.txt", None, max_shapes=3)
         self.assertEqual([node for node in shown if ("list",) in node[0]], [])
 
+
+    def _shapes_tried(self, shapes):
+        tried = []
+        self.patch("_node_seconds", lambda node, *a, **k: len(node[0]) + node[1])
+        self.patch("_node_plan", lambda node, *a, **k: node)
+        self.patch("_run_built", lambda hashcat, built, *a, **k: tried.append(built))
+        self.patch("_search_paused", lambda *a, **k: ("quit", None))
+        recover_ui.unattended("hc", "frags.txt", "words.txt", max_shapes=shapes)
+        return tried
+
+    def test_it_searches_a_chunk_alone_and_with_its_short_endings(self):
+        tried = self._shapes_tried(shapes=6)
+        for quick in ((("chunks",),),
+                      (("chunks",), ("set", "d", 1, 4)),
+                      (("chunks",), ("set", "s", 1, 2))):
+            self.assertIn((quick, 0), tried)
+
+    def test_it_does_not_search_part_of_a_quick_shape_a_second_time(self):
+        tried = [segments for segments, _typos in self._shapes_tried(shapes=30)]
+        self.assertNotIn((("chunks",), ("set", "d", 1, 2)), tried)
+        self.assertNotIn((("chunks",), ("set", "d", 4, 4)), tried)
+        self.assertIn((("chunks",), ("set", "s", 3, 3)), tried)
+
+    def test_a_typo_in_the_chunk_is_queued_only_where_it_would_be_searched(self):
+        # only a chunk wrapped around a list word is widened to its typos
+        with_typos = [segments for segments, typos in self._shapes_tried(shapes=30) if typos]
+        self.assertTrue(with_typos)
+        for segments in with_typos:
+            self.assertTrue(recover_ui._wraps_a_word_in_chunks(list(segments)), segments)
 
     def test_it_stops_when_a_long_shot_started_from_the_pause_was_stopped_by_hashcat(self):
         runs = []

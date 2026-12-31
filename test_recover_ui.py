@@ -239,6 +239,59 @@ class CompileBuiltTests(unittest.TestCase):
         self.assertEqual(recover_ui._seed_shapes(None, "words.txt"),
                          [((("list",),), 0)])
 
+    def test_typos_reach_only_a_chunk_wrapped_around_a_list_word(self):
+        chunk, word, symbols = ("chunks",), ("list",), ("set", "s", 1, 2)
+        self.assertTrue(recover_ui._wraps_a_word_in_chunks([chunk, symbols, word]))
+        self.assertTrue(recover_ui._wraps_a_word_in_chunks([chunk, ("common",), symbols]))
+        for segments in ([chunk], [chunk, ("set", "d", 1, 4)], [chunk, word], [word, chunk],
+                         [word, symbols], [("lit", "x"), chunk]):
+            self.assertFalse(recover_ui._wraps_a_word_in_chunks(segments), segments)
+
+    def test_a_typo_step_that_would_search_nothing_new_is_dropped(self):
+        chunk, word, symbols = ("chunks",), ("list",), ("set", "s", 1, 2)
+        kept = ((chunk, symbols, word), 1)
+        nodes = [((chunk,), 1), ((chunk, word), 2), kept, ((chunk, word), 0)]
+        self.assertEqual(recover_ui._where_typos_widen(nodes), [kept, ((chunk, word), 0)])
+
+    QUICK = [((("chunks",),), 0),
+             ((("chunks",), ("set", "d", 1, 4)), 0),
+             ((("chunks",), ("set", "s", 1, 2)), 0)]
+
+    def _chunks_and_a_list(self):
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("ab\n")
+        self._f("frags.txt", ["ab", "Ab"])
+        self._f("words.txt", ["x"])
+
+    def test_the_search_starts_with_the_quick_chunk_shapes(self):
+        self._chunks_and_a_list()
+        self.assertEqual(recover_ui._seed_shapes("frags.txt", "words.txt")[:3], self.QUICK)
+
+    def test_chunks_alone_are_enough_to_start_from(self):
+        self._chunks_and_a_list()
+        self.addCleanup(setattr, recover_ui, "_common_words_path", recover_ui._common_words_path)
+        recover_ui._common_words_path = lambda: None
+        self.assertEqual(recover_ui._seed_shapes("frags.txt", None), self.QUICK)
+
+    def test_the_quick_shapes_are_the_batches_the_first_run_searches(self):
+        self._chunks_and_a_list()
+        first_run = [args for args, *_ in recover_ui._first_run_batches("frags.txt", "words.txt")]
+        for node in self.QUICK:
+            built = recover_ui._node_plan(node, "frags.txt", "words.txt")
+            (plan,) = built["plans"]
+            self.assertIn(plan["args"], first_run, node)
+
+    def test_a_quick_shape_is_sized_as_the_first_run_sizes_it(self):
+        self._chunks_and_a_list()
+        sizes = {tuple(args): count
+                 for args, _needs, _title, count, _eg in
+                 recover_ui._first_run_batches("frags.txt", "words.txt")}
+        for node in self.QUICK:
+            built = recover_ui._node_plan(node, "frags.txt", "words.txt")
+            self.assertEqual(built["size"], sizes[tuple(built["plans"][0]["args"])], node)
+            self.assertEqual(recover_ui._node_cost(node, "frags.txt", "words.txt")[0],
+                             built["size"], node)
+
     def test_two_big_words_with_a_gap_is_refused(self):
         self._in_tmp()
         with self.assertRaises(ValueError):
@@ -414,6 +467,18 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(probes["mask"][:2], ["-a", "3"])        # mask always measured
         self.assertIn("wordlist", probes)                        # a list is present
         self.assertTrue(any(c in probes for c in ("rules", "combinator")))
+
+    def test_the_quick_chunk_shapes_are_not_what_the_card_is_measured_on(self):
+        # a handful of chunks measures the start-up, and hashcat refuses
+        # --increment beside --speed-only
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("ab\n")
+        Path("frags.txt").write_text("ab\n")
+        Path("words.txt").write_text("x\ny\nz\n")
+        probes = recover_ui._seed_probe_args("frags.txt", "words.txt")
+        self.assertEqual(probes["wordlist"], ["-a", "0", "words.txt"])
+        for args in probes.values():
+            self.assertNotIn("--increment", args)
 
     def test_probe_set_without_a_list_still_measures_mask(self):
         self._in_tmp()

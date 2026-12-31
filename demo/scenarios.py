@@ -140,8 +140,9 @@ ON_A_CLEAN_MACHINE = Scenario(
         Step("Wipe the working files now?"),
     ])
 
-# The third shape the search reaches takes minutes, so the first two are
-# watched through and the third is paused a few seconds in. By then one
+# The search starts from six shapes, cheapest first. Three are the quick chunk
+# shapes the first batches searched, which it skips, and two more take seconds.
+# The sixth takes minutes, so it is paused a few seconds in. By then one
 # long-shot is parked, which the pause screen offers; it is started, watched
 # for a few seconds and stopped.
 THE_SEARCH_ON_ITS_OWN = Scenario(
@@ -152,11 +153,10 @@ THE_SEARCH_ON_ITS_OWN = Scenario(
         *from_the_start("abc", "123"),
         Step("1 (here) or 2 (clean machine)?", "1"),
         Step("Offline? Press Enter."),
-        *batches(7),
+        *batches(8),
         Step("Press Enter for the home screen, where you can keep searching."),
         Step("number, or Enter to search:"),
-        watch("Ctrl-C to pause."),
-        watch("Ctrl-C to pause."),
+        *[watch("Ctrl-C to pause.") for _shape_that_takes_seconds in range(5)],
         key("Ctrl-C to pause.", CTRL_C, hold=12),
         Step("stop and go back to the menu", "1"),
         key("Ctrl-C to pause.", CTRL_C, hold=9),

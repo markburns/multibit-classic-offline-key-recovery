@@ -18,7 +18,8 @@ It walks through four steps and explains each one as it goes:
 4. **Tries to recover it** as batches of password guesses, from most to least
    likely. When you've given it chunks to work with, it starts with the batches
    that use them, and keeps the plain whole-list sweeps as the fallback after:
-   - each chunk you remember + a few digits (like a year on the end)
+   - each chunk you remember on its own, and with each of the common endings
+   - each chunk + up to four digits (like a year on the end)
    - each chunk + one or two symbols
    - each chunk + a stray trailing space, tab or line break (MultiBit kept those
      bytes, so a password pasted from a spreadsheet can carry an invisible one)

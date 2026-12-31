@@ -23,9 +23,12 @@ disk, nothing re-asked, and leads with the search:
 
 - **Search on its own** (press Enter) works outward from the shapes near your
   chunks, cheapest first, and keeps going until it finds the password, you stop
-  it, or everything left would take too long. Walk away and leave it. Stop with
-  Ctrl-C; next time it carries on from where it stopped (with a hashcat older
-  than version 8, see [stopping and carrying on](#stopping-and-carrying-on)).
+  it, or everything left would take too long. It starts with a chunk alone, a
+  chunk and up to four digits, and a chunk and one or two symbols. Those are
+  what the first batches try, so where they have already run it skips them.
+  Walk away and leave it. Stop with Ctrl-C; next time it carries on from where
+  it stopped (with a hashcat older than version 8, see
+  [stopping and carrying on](#stopping-and-carrying-on)).
 - **Build an attempt** walks you through a password part by part, any length. For
   each part you pick what KIND it is: one of your chunks, a word from the list, a
   common word, some digits or symbols, letters, *anything*, or exact text you

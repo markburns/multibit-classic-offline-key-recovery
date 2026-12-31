@@ -212,6 +212,48 @@ class CompileShapeTests(unittest.TestCase):
         plan = self._only([("word",)])
         self.assertEqual(plan["args"], ["-a", "0", WF])
 
+    def test_a_word_then_an_ending_that_grows_from_one_is_one_batch(self):
+        plan = self._only([("word",), ("set", "d", 1, 4)])
+        self.assertEqual(plan["args"], ["--increment", "-a", "6", WF, "?d?d?d?d"])
+        self.assertEqual(plan["count"], 300 * (10 + 100 + 1000 + 10000))
+
+    def test_a_growing_ending_of_letters_carries_its_set(self):
+        plan = self._only([("word",), ("set", "L", 1, 2)])
+        self.assertEqual(plan["args"], ["-1", "?l?u", "--increment", "-a", "6", WF, "?1?1"])
+        self.assertEqual(plan["count"], 300 * (52 + 52 * 52))
+
+    def test_a_growing_ending_is_the_batch_the_first_run_searched(self):
+        plan = self._only([("word",), ("set", "s", 1, 2)], n_words=36)
+        self.assertEqual(plan["args"], ["--increment", "-a", "6", WF, "?s?s"])
+        self.assertEqual(plan["count"], 36 * recover.growing_mask_keyspace("?s?s"))
+
+    def test_an_ending_that_starts_longer_than_one_is_a_batch_for_each_length(self):
+        plans, _reason = recover.compile_shape([("word",), ("set", "d", 2, 4)], WF, 300)
+        self.assertEqual([plan["args"] for plan in plans],
+                         [["-a", "6", WF, "?d?d"], ["-a", "6", WF, "?d?d?d"],
+                          ["-a", "6", WF, "?d?d?d?d"]])
+
+    def test_an_ending_of_one_length_is_not_made_to_grow(self):
+        plan = self._only([("word",), ("set", "d", 1, 1)])
+        self.assertEqual(plan["args"], ["-a", "6", WF, "?d"])
+
+    def test_a_list_too_big_for_a_mask_file_gets_a_batch_for_each_length(self):
+        plans, _reason = recover.compile_shape([("word",), ("set", "d", 1, 2)], WF,
+                                               recover.SMALL_BASE + 1)
+        self.assertEqual([plan["args"] for plan in plans],
+                         [["-a", "6", WF, "?d"], ["-a", "6", WF, "?d?d"]])
+
+    def test_only_a_lone_ending_after_the_word_grows(self):
+        for segments in ([("set", "d", 1, 2), ("word",)],
+                         [("word",), ("set", "d", 1, 2), ("lit", "!")],
+                         [("word",), ("set", "d", 1, 2), ("set", "s", 1, 1)],
+                         [("lit", "x"), ("set", "d", 1, 2)]):
+            plans, reason = recover.compile_shape(segments, WF, 300)
+            self.assertIsNone(reason, segments)
+            self.assertEqual(len(plans), 2, segments)
+            for plan in plans:
+                self.assertNotIn("--increment", plan.get("args", []), segments)
+
     def test_two_adjacent_words_becomes_a_prepend_combo(self):
         plan = self._only([("word",), ("word",)])
         self.assertEqual(plan["combo"], WF)          # not the slow -a 1
@@ -1458,6 +1500,39 @@ class ChunkPoolTests(unittest.TestCase):
         pool = recover.chunk_pool(["ab"], 3, cap=100_000)
         self.assertGreaterEqual(len(pool), 100_000)
         self.assertLess(len(pool), 101_000)
+
+
+class ShapeWithinTests(unittest.TestCase):
+    """A shape that only repeats part of one already searched is not queued."""
+
+    CHUNK = ("chunks",)
+    DIGITS = ((CHUNK, ("set", "d", 1, 4)), 0)
+
+    def test_a_shorter_run_of_the_same_kind_is_within(self):
+        for lo, hi in ((1, 2), (4, 4), (1, 4), (3, 3)):
+            self.assertTrue(recover.shape_within(((self.CHUNK, ("set", "d", lo, hi)), 0),
+                                                 self.DIGITS), (lo, hi))
+
+    def test_a_longer_run_is_not(self):
+        self.assertFalse(recover.shape_within(((self.CHUNK, ("set", "d", 1, 5)), 0), self.DIGITS))
+        self.assertFalse(recover.shape_within(((self.CHUNK, ("set", "d", 5, 5)), 0), self.DIGITS))
+
+    def test_another_kind_of_character_is_not(self):
+        self.assertFalse(recover.shape_within(((self.CHUNK, ("set", "s", 1, 2)), 0), self.DIGITS))
+        self.assertFalse(recover.shape_within(((self.CHUNK, ("set", "a", 1, 2)), 0), self.DIGITS))
+
+    def test_other_parts_or_another_order_are_not(self):
+        for segments in ((self.CHUNK,),
+                         (("set", "d", 1, 2), self.CHUNK),
+                         (("list",), ("set", "d", 1, 2)),
+                         (self.CHUNK, ("set", "d", 1, 2), ("set", "d", 1, 2))):
+            self.assertFalse(recover.shape_within((segments, 0), self.DIGITS), segments)
+
+    def test_a_chunk_with_more_typos_allowed_is_not(self):
+        self.assertFalse(recover.shape_within(((self.CHUNK, ("set", "d", 1, 2)), 1), self.DIGITS))
+
+    def test_a_shape_is_within_itself(self):
+        self.assertTrue(recover.shape_within(self.DIGITS, self.DIGITS))
 
 
 class ShapeNeighboursTests(unittest.TestCase):

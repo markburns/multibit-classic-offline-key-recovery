@@ -599,6 +599,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         if _batch_cracked(args):     # this batch already found the password: re-run
             stored = _stored_winner()        # it rather than skip, fast if we know where -
             near = (stored[1] if stored and stored[0] == list(args)
+                    and _winner_reads_as_it_did(stored[0], stored[2])
                     else _batch_crack_position(args))   # from prefs, or the runlog's tried=
             if near is not None:
                 skip = max(0, int(near) - WINNER_SKIP_MARGIN)
@@ -733,7 +734,8 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         show(paint("  🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌", BOLD, GREEN))
         if skip is None:          # remember which batch won, and the base-keyspace
             prefs = load_prefs()  # position (--skip unit), so it re-runs fast if lost
-            prefs["winner"] = {"args": args, "near": int(base_pos)}
+            prefs["winner"] = {"args": args, "near": int(base_pos),
+                               "signature": _batch_signature(args)}
             save_prefs(prefs)
         log(f"    CRACKED (password kept in memory only, never written) "
             f"tried={tried} pos={int(base_pos)}")
@@ -2481,12 +2483,13 @@ WINNER_SKIP_MARGIN = 50_000           # re-run this many base-keyspace steps (wo
 
 
 def _stored_winner():
-    """The batch that found the password and the place it found it, as (args,
-    near), read back from the working folder - or None if what is stored there
-    is not something this tool could have written. Those arguments go to
-    hashcat without being shown for approval, and the folder may have arrived
-    with the wallet, so they get the same check as arguments typed after
-    --run."""
+    """The batch that found the password, the place it found it and what its
+    lists held at the time, as (args, near, signature), read back from the
+    working folder - or None if what is stored there is not something this tool
+    could have written. Those arguments go to hashcat without being shown for
+    approval, and the folder may have arrived with the wallet, so they get the
+    same check as arguments typed after --run. The signature is None in a
+    record written before signatures were kept."""
     winner = load_prefs().get("winner")
     if not isinstance(winner, dict):
         return None
@@ -2497,7 +2500,20 @@ def _stored_winner():
         return None
     if isinstance(near, bool) or not isinstance(near, int) or near < 0:
         return None
-    return args, near
+    signature = winner.get("signature")
+    if signature is not None and not isinstance(signature, str):
+        return None
+    return args, near, signature
+
+
+def _winner_reads_as_it_did(args, signature):
+    """True if the lists the winning batch read, and the wallet it ran against,
+    are what they were when it won. The stored place is a count into those
+    lists, and several of them (the mask file, a baked list, the expanded
+    chunks) are rewritten by later batches under the same name. In a rewritten
+    list the same count points at other guesses, and a jump there finds
+    nothing. A record from before signatures were kept cannot be checked."""
+    return signature is None or signature == _batch_signature(args)
 
 
 def _reshow_password(hashcat):
@@ -2516,7 +2532,14 @@ def _reshow_password(hashcat):
         say("  isn't a batch at all. That file was edited by something other than")
         say("  me. Run the search again from the menu instead.")
         return None
-    args, near = stored
+    args, near, signature = stored
+    if not _winner_reads_as_it_did(args, signature):
+        rule()
+        say(paint("  I can't jump back to where the password was found.", YELLOW))
+        say("  A list that search read has changed since, so the place I stored now")
+        say("  points at different guesses. Search again from the menu instead; what")
+        say("  it has already ruled out is skipped.")
+        return None
     skip = max(0, near - WINNER_SKIP_MARGIN)
     rule()
     say(paint("  Re-running the search that found your password.", BOLD))

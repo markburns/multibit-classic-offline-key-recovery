@@ -550,6 +550,28 @@ class CrackedBatchRerunTests(FlowHarness):
         self.assertEqual(int(batch[batch.index("--skip") + 1]),
                          14000000 - recover_ui.WINNER_SKIP_MARGIN)   # from pos=, not tried=
 
+    def test_a_position_stored_for_other_list_contents_is_not_used(self):
+        # Same file name, same arguments, different guesses inside: the place
+        # the first batch found the password means nothing in the second.
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        args = ["-a", "3", "chunk-masks.hcmask"]
+        Path("chunk-masks.hcmask").write_text("sun?d?d\n")
+        recover_ui.save_prefs({"winner": {"args": args, "near": 90_000_000,
+                                          "signature": recover_ui._batch_signature(args)}})
+        Path("chunk-masks.hcmask").write_text("moon?d?d?d\n")
+        self._log(args, "CRACKED (password kept in memory only) tried=500 pos=200000")
+        seen = []
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("_fast_wordmask", lambda a: a)
+        self.patch("Popen", lambda cmd, **kw: seen.append(list(cmd)) or self._CrackPopen(cmd),
+                   obj=recover_ui.subprocess)
+        self.drive([])
+        recover_ui.run_attack("hashcat", args, "chunk then digits", confirm=False)
+        batch = seen[0]
+        self.assertEqual(int(batch[batch.index("--skip") + 1]),
+                         200000 - recover_ui.WINNER_SKIP_MARGIN)
+
     def test_a_no_match_batch_still_skips(self):
         Path("rockyou.txt").write_text("a\n")
         Path("hash.txt").write_text("$multibit$1*aa*bb")
@@ -1269,6 +1291,65 @@ class WinnerReshowTests(FlowHarness):
         self.assertEqual(winner["near"], 7)     # the restore point, not progress[0]
         self.assertNotIn("MYSECRET", json.dumps(recover_ui.load_prefs()))
 
+    def test_a_crack_records_what_the_lists_it_read_held(self):
+        Path("rockyou.txt").write_text("a\nb\n")
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        self.drive([])
+        self._run_cracking_batch()
+        winner = recover_ui.load_prefs()["winner"]
+        self.assertEqual(winner["signature"],
+                         recover_ui._batch_signature(["-a", "0", "rockyou.txt"]))
+
+    def _winner_reading(self, name, contents, near=1_000_000):
+        Path(name).write_text(contents)
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        args = ["-a", "3", name]
+        recover_ui.save_prefs({"winner": {"args": args, "near": near,
+                                          "signature": recover_ui._batch_signature(args)}})
+        return args
+
+    def _reshow_spying(self):
+        launched = []
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+
+        class Spy(self._CrackPopen):
+            def __init__(self, cmd, **kw):
+                launched.append(list(cmd))
+                super().__init__(cmd, **kw)
+        self.patch("Popen", Spy, obj=recover_ui.subprocess)
+        self.drive([])
+        return recover_ui._reshow_password("hashcat"), [c for c in launched if "-m" in c]
+
+    def test_reshow_jumps_back_when_the_lists_are_as_they_were(self):
+        self._winner_reading("chunk-masks.hcmask", "sun?d?d\n")
+        pw, batches = self._reshow_spying()
+        self.assertEqual(pw, "MYSECRET")
+        self.assertIn("--skip", batches[0])
+
+    def test_reshow_stops_when_a_later_batch_has_rewritten_a_list_it_read(self):
+        self._winner_reading("chunk-masks.hcmask", "sun?d?d\n")
+        Path("chunk-masks.hcmask").write_text("moon?d?d?d\n")
+        pw, batches = self._reshow_spying()
+        self.assertIsNone(pw)
+        self.assertEqual(batches, [])
+        self.assertIn("can't jump back", self.prose())
+        self.assertIn("Search again", self.prose())
+
+    def test_reshow_stops_when_a_list_it_read_is_gone(self):
+        self._winner_reading("shape-baked.txt", "sunshine1\n")
+        Path("shape-baked.txt").unlink()
+        pw, batches = self._reshow_spying()
+        self.assertIsNone(pw)
+        self.assertEqual(batches, [])
+
+    def test_reshow_stops_when_the_wallet_in_the_folder_is_another_one(self):
+        self._winner_reading("chunk-masks.hcmask", "sun?d?d\n")
+        Path("hash.txt").write_text("$multibit$1*cc*dd")
+        pw, batches = self._reshow_spying()
+        self.assertIsNone(pw)
+        self.assertEqual(batches, [])
+
     def test_reshow_reruns_the_winning_batch_with_a_skip(self):
         recover_ui.save_prefs({"winner": {"args": ["-a", "0", "rockyou.txt"],
                                           "near": 1_000_000_000}})
@@ -1309,6 +1390,7 @@ class WinnerReshowTests(FlowHarness):
                        ["-a", "0", "rockyou.txt"],
                        {"args": ["-a", "0", "rockyou.txt"], "near": "soon"},
                        {"args": ["-a", "0", "rockyou.txt"], "near": -4},
+                       {"args": ["-a", "0", "rockyou.txt"], "near": 5, "signature": 7},
                        {"args": ["-a", "0", "rockyou.txt"]}):
             recover_ui.save_prefs({"winner": stored})
             launched = []

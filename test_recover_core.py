@@ -2254,6 +2254,38 @@ class DecryptStrippedRoundTripTests(unittest.TestCase):
         self.assertTrue(recover.confirmed_wif(wif))
         self.assertEqual(used, raw)
 
+    def test_the_notation_an_unprintable_byte_is_shown_in_reads_back_as_that_byte(self):
+        # The search machine showed the password as caf\xe9, so that is what
+        # is on the paper and what gets typed on the clean machine.
+        key = self._make_key(b"caf\xe9", self.WIF.encode())
+        wif, used = recover.decrypt_best(key, "caf\\xe9")
+        self.assertTrue(recover.confirmed_wif(wif))
+        self.assertEqual(used, b"caf\xe9")
+
+    def test_the_notation_reads_back_whichever_case_it_was_copied_in(self):
+        key = self._make_key(b"pw\x07\xe9", self.WIF.encode())
+        wif, used = recover.decrypt_best(key, "pw\\x07\\xE9")
+        self.assertTrue(recover.confirmed_wif(wif))
+        self.assertEqual(used, b"pw\x07\xe9")
+
+    def test_a_password_that_really_holds_backslash_x_is_taken_as_typed(self):
+        key = self._make_key(b"a\\x41b", self.WIF.encode())
+        wif, used = recover.decrypt_best(key, "a\\x41b")
+        self.assertTrue(recover.confirmed_wif(wif))
+        self.assertEqual(used, b"a\\x41b")
+
+    def test_the_notation_still_gets_a_trailing_space_tried(self):
+        key = self._make_key(b"caf\xe9 ", self.WIF.encode())
+        wif, used = recover.decrypt_best(key, "caf\\xe9")
+        self.assertTrue(recover.confirmed_wif(wif))
+        self.assertEqual(used, b"caf\xe9 ")
+
+    def test_bytes_from_shown_leaves_ordinary_text_alone(self):
+        self.assertEqual(recover.bytes_from_shown("hunter2"), b"hunter2")
+        self.assertEqual(recover.bytes_from_shown("back\\slash"), b"back\\slash")
+        self.assertEqual(recover.bytes_from_shown("not\\xZZhex"), b"not\\xZZhex")
+        self.assertEqual(recover.bytes_from_shown("caf\u00e9"), "caf\u00e9".encode("utf-8"))
+
     def test_a_wrong_password_yields_no_key_not_garbage(self):
         key = self._make_key(b"the-real-one", self.WIF.encode())
         wif, used = recover.decrypt_best(key, "a-wrong-guess")

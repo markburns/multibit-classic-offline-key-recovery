@@ -478,7 +478,7 @@ __all__ = [
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file", "_require_https", "unsafe_hashcat_args",
     "SEARCH_LONG_OPTIONS", "SEARCH_SHORT_FLAGS", "SEARCH_SHORT_VALUED",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
-    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best",
+    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best", "bytes_from_shown",
     "WS_CHARSET_HEX", "ws_trailings",
     "log", "load_prefs", "save_prefs", "_human",
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
@@ -2312,6 +2312,18 @@ def decrypt_to_wif(key_path, pw, pw_bytes=None):
     return text if text.strip() else None
 
 
+_SHOWN_BYTE = re.compile(rb"\\x([0-9a-fA-F]{2})")
+
+
+def bytes_from_shown(pw):
+    """The password behind text typed in the notation this tool shows an
+    unprintable byte in: every \\xNN becomes the one byte it stands for. A
+    password found on one machine is carried to the clean one on paper, and a
+    byte with no key on the keyboard can only travel written out like that."""
+    return _SHOWN_BYTE.sub(lambda shown: bytes([int(shown.group(1), 16)]),
+                           pw.encode("utf-8", "surrogateescape"))
+
+
 def decrypt_best(key_path, pw):
     """Reveal the key for a typed or found password, trying the encodings and
     trailing bytes MultiBit might have stored, and keeping whichever decrypts to a
@@ -2321,7 +2333,10 @@ def decrypt_best(key_path, pw):
 
       - pw as UTF-8 (the ordinary case: tried first, nothing else runs if it works)
       - pw high-byte-stripped (multibit_truncate), only when pw has non-ASCII
-      - either of those plus a trailing space / tab / CR / LF run (1-2 bytes), the
+      - pw with each \\xNN read as one byte (bytes_from_shown), only when pw
+        holds that notation; a password that really contains those four
+        characters has already been tried as typed
+      - any of those plus a trailing space / tab / CR / LF run (1-2 bytes), the
         invisible paste artifact
 
     An ordinary password decrypts on the first try, so the extra attempts only run
@@ -2334,6 +2349,9 @@ def decrypt_best(key_path, pw):
     bases = [exact]
     if has_non_ascii(pw):
         bases.append(multibit_truncate(pw))
+    written_out = bytes_from_shown(pw)
+    if written_out != exact:
+        bases.append(written_out)
     for base in bases:
         for tail in [b""] + ws_trailings():
             cand = base + tail

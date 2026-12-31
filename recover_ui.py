@@ -804,7 +804,9 @@ def _print_password(pw, on_paper=False):
     say("    " + paint(shown, BOLD, GREEN))
     if had_control:
         say(paint("  (Your password contains non-printable bytes, shown above as \\xNN so", DIM))
-        say(paint("  they can't disturb the terminal. Each \\xNN is one real byte of it.)", DIM))
+        say(paint("  they can't disturb the terminal. Each \\xNN is one real byte of it.", DIM))
+        say(paint("  Write it down exactly as shown. Typed that way on the clean machine,", DIM))
+        say(paint("  each \\xNN is read back as that byte.)", DIM))
 
 
 def confirm_offline(what):

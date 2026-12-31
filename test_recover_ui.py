@@ -624,6 +624,16 @@ class SafeSecretTests(unittest.TestCase):
         self.assertIn("\\x1b", shown)
         self.assertIn("\\x07", shown)
 
+    def test_what_is_shown_reads_back_as_the_exact_bytes(self):
+        for raw in (b"caf\xe9", b"pw\x1b[31m\x07", b"zero\xe2\x80\x8bwidth", b"\x00\xff", b"plain"):
+            shown, _ = recover_ui._safe_secret(raw.decode("utf-8", "surrogateescape"))
+            self.assertEqual(recover_core.bytes_from_shown(shown), raw, shown)
+
+    def test_the_note_on_unprintable_bytes_says_how_to_carry_them(self):
+        printed = self._capture(lambda: recover_ui._print_password("caf\udce9"))
+        self.assertIn("caf\\xe9", printed)
+        self.assertIn("exactly as shown", printed)
+
     def _capture(self, fn):
         out = io.StringIO()
         old = sys.stdout

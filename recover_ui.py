@@ -1046,8 +1046,10 @@ def _say_the_paper_will_be_the_only_copy():
 
 def _reads_back_as(typed, pw):
     """True when what was typed from the paper opens the wallet as the found
-    password does: the found bytes are among those --reveal tries for it."""
-    return pw.encode("utf-8", "surrogateescape") in password_bytes_to_try(typed)
+    password does: --reveal, given the same text, tries every byte string the
+    found password may open the wallet with."""
+    tried = password_bytes_to_try(typed)
+    return all(opening in tried for opening in bytes_a_found_password_may_open_with(pw))
 
 
 def _check_the_paper(pw):
@@ -2217,7 +2219,8 @@ def _multibit_hit(candidates, found_pw, suffix_len):
     low-byte form MultiBit stored), which aren't readable, so rather than show
     those we find which remembered candidate - plus any trailing digits/symbols
     hashcat added - reproduces them exactly, and return its real, readable text.
-    Falls back to a best-effort decode if nothing reproduces it.
+    If nothing reproduces it, the bytes hashcat matched are handed on as they
+    came: they open the wallet, and text made out of them might not.
 
     found_pw is hashcat's plain as text carrying the exact bytes through a
     surrogateescape round-trip; we compare in the byte domain, where the match
@@ -2228,7 +2231,7 @@ def _multibit_hit(candidates, found_pw, suffix_len):
         for cand in candidates:
             if multibit_truncate(cand) + suffix == found:
                 return cand + suffix.decode("latin-1")
-    return found.decode("utf-8", "replace")
+    return found_pw
 
 
 def multibit_nonlatin_fix(hashcat, wordlist):

@@ -2828,6 +2828,24 @@ class DecryptStrippedRoundTripTests(unittest.TestCase):
         self.assertTrue(recover.confirmed_wif(wif))
         self.assertEqual(used, b"caf\xe9 ")
 
+    def test_a_character_written_out_as_its_bytes_opens_what_multibit_kept_of_it(self):
+        # The search shows a zero-width non-joiner as \xe2\x80\x8c, the bytes
+        # of the character, and MultiBit kept one byte of that character.
+        remembered = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+        stored = recover.multibit_truncate(remembered)
+        key = self._make_key(stored, self.WIF.encode())
+        on_paper = "\u0645\u06cc\\xe2\\x80\\x8c\u062e\u0648\u0627\u0647\u0645"
+        wif, used = recover.decrypt_best(key, on_paper)
+        self.assertTrue(recover.confirmed_wif(wif))
+        self.assertEqual(used, stored)
+
+    def test_a_space_written_out_after_non_latin_text_opens_what_multibit_kept(self):
+        stored = recover.multibit_truncate("\u043f\u0430\u0440\u043e\u043b\u044c") + b" "
+        key = self._make_key(stored, self.WIF.encode())
+        wif, used = recover.decrypt_best(key, "\u043f\u0430\u0440\u043e\u043b\u044c\\x20")
+        self.assertTrue(recover.confirmed_wif(wif))
+        self.assertEqual(used, stored)
+
     def test_bytes_from_shown_leaves_ordinary_text_alone(self):
         self.assertEqual(recover.bytes_from_shown("hunter2"), b"hunter2")
         self.assertEqual(recover.bytes_from_shown("back\\slash"), b"back\\slash")

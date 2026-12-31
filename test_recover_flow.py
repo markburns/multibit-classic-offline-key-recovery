@@ -1615,6 +1615,23 @@ class PaperCopyTests(FlowHarness):
         self.assertFalse(recover_ui._reads_back_as("hunter2", " hunter2"))
         self.assertFalse(recover_ui._reads_back_as("Hunter2", "hunter2"))
 
+    def test_text_the_non_latin_pass_found_opens_the_wallet_from_the_paper_as_shown(self):
+        for found in ("\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+                      "mot\u00a0de\u00a0passe",
+                      "\u043f\u0430\u0440\u043e\u043b\u044c "):
+            on_paper, _ = recover_ui._safe_secret(found)
+            with self.subTest(on_paper=on_paper):
+                self.assertTrue(recover_ui._reads_back_as(on_paper, found))
+                self.assertIn(recover_ui.multibit_truncate(found),
+                              recover_ui.password_bytes_to_try(on_paper))
+
+    def test_a_paper_that_reads_as_the_text_but_not_as_multibit_kept_it_is_refused(self):
+        found = "\u043f\u0430\u0440\u043e\u043b\u044c"
+        each_byte_as_a_letter = found.encode("utf-8").decode("latin-1")
+        self.assertNotIn(recover_ui.multibit_truncate(found),
+                         recover_ui.password_bytes_to_try(each_byte_as_a_letter))
+        self.assertFalse(recover_ui._reads_back_as(each_byte_as_a_letter, found))
+
     def test_a_password_of_raw_bytes_reads_back_from_its_notation(self):
         found = b"caf\xe9".decode("utf-8", "surrogateescape")
         self._carry_on_paper(["caf\\xe9", ""], found=found)

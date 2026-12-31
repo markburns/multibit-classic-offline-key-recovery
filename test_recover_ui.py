@@ -586,6 +586,11 @@ class MultibitHitTests(unittest.TestCase):
         hit = recover_ui._multibit_hit(["caf\u00e9"], "something-else", None)
         self.assertEqual(hit, "something-else")
 
+    def test_a_match_nothing_reproduces_is_handed_on_as_the_bytes_hashcat_matched(self):
+        matched = b"caf\xe9!".decode("utf-8", "surrogateescape")
+        hit = recover_ui._multibit_hit(["th\u00e9"], matched, None)
+        self.assertEqual(hit.encode("utf-8", "surrogateescape"), b"caf\xe9!")
+
 
 class NonLatinQuestionTests(unittest.TestCase):
     def setUp(self):

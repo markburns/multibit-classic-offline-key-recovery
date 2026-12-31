@@ -531,6 +531,7 @@ __all__ = [
     "SEARCH_LONG_OPTIONS", "SEARCH_SHORT_FLAGS", "SEARCH_SHORT_VALUED",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
     "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best", "bytes_from_shown", "password_bytes_to_try",
+    "bytes_a_found_password_may_open_with",
     "WS_CHARSET_HEX", "ws_trailings",
     "log", "load_prefs", "save_prefs", "_human",
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
@@ -2644,6 +2645,14 @@ def _carries_raw_bytes(text):
     return any(0xDC80 <= ord(ch) <= 0xDCFF for ch in text)
 
 
+def _as_multibit_kept(text):
+    """[what MultiBit kept of text] (multibit_truncate), or [] where it kept
+    every byte: plain ASCII, and bytes that are not text at all."""
+    if has_non_ascii(text) and not _carries_raw_bytes(text):
+        return [multibit_truncate(text)]
+    return []
+
+
 def password_bytes_to_try(pw):
     """Every byte string a typed or found password may stand for, the password
     as given first:
@@ -2654,17 +2663,27 @@ def password_bytes_to_try(pw):
       - pw with each \\xNN read as one byte (bytes_from_shown), only when pw
         holds that notation; a password that really contains those four
         characters comes first, as typed
+      - the text those bytes spell, high-byte-stripped: a character that shows
+        as nothing (a zero-width joiner, a space at the end) is on the paper
+        as the \\xNN of its UTF-8 bytes, and MultiBit hashed the character
       - any of those plus a trailing space / tab / CR / LF run (1-2 bytes), the
         invisible paste artifact"""
     exact = pw.encode("utf-8", "surrogateescape")
-    bases = [exact]
-    if has_non_ascii(pw) and not _carries_raw_bytes(pw):
-        bases.append(multibit_truncate(pw))
+    bases = [exact] + _as_multibit_kept(pw)
     written_out = bytes_from_shown(pw)
     if written_out != exact:
-        bases.append(written_out)
+        spelled = written_out.decode("utf-8", "surrogateescape")
+        bases += [written_out] + _as_multibit_kept(spelled)
     in_order = [base + tail for base in bases for tail in [b""] + ws_trailings()]
     return list(dict.fromkeys(in_order))
+
+
+def bytes_a_found_password_may_open_with(pw):
+    """The byte strings one of which opens the wallet for a password the search
+    found: the bytes hashcat matched, and what MultiBit kept of them as text.
+    The non-Latin pass hands its find on as the text that was remembered, so
+    from the password alone there is no telling which of the two it was."""
+    return [pw.encode("utf-8", "surrogateescape")] + _as_multibit_kept(pw)
 
 
 def decrypt_best(key_path, pw):

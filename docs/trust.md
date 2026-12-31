@@ -166,6 +166,12 @@ is the case the offline steps exist for. So the tool does three things at start:
 - It stops if the folder holds a folder or a compiled library named after one
   of its own files, because Python prefers both to the `.py`.
 
+The launchers take the same care with the programs they start. `run.bat` tells
+Windows not to look in the current folder for a program, which it otherwise
+does before anywhere else, and `run.sh` drops any `PATH` entry that leads back
+into the tool's folder. A `python.exe` or `python3` dropped beside them is
+therefore not what runs.
+
 None of that helps if a `.py` file itself was changed, which is what the two
 commands above are for. `git status --short --ignored` also lists what the
 plain command leaves out.

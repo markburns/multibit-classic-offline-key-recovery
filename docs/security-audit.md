@@ -269,7 +269,7 @@ The same kind of AI-assisted review carried on from commit `f062194` on
 2026-12-30 and 31. It closed most of what the fourth and fifth reviews had left
 open, ran the tool against the versions of hashcat that people install, and
 prepared a first session on Tails. Each of the three turned up findings of its
-own, 52 to 58 below. It is not a paid human audit either.
+own, 52 to 60 below. It is not a paid human audit either.
 
 ### Closed from the earlier reviews
 
@@ -310,6 +310,8 @@ imported key in place of a seed, and were not run in Electrum.
 | 56 | Python runs files from the tool's own folder that no source file shows: cached bytecode, a file named after a standard module, and a folder or compiled library named after one of the tool's modules. | **Fixed** in `f3490f5`, the second only through the launcher. |
 | 57 | The hand-off to a clean machine said to copy the tool across from the machine that found the password.                                                                                                 | **Fixed in the guidance** in `4429ff7`.                       |
 | 58 | hashcat's notes for 8.0 list security fixes for every earlier version, and Ubuntu packages two of those. Nothing told a person whose hashcat was older.                                                | **Stated** in `713150d`.                                      |
+| 59 | `run.bat` looked up `where`, `py` and `python` in the tool's own folder before anywhere else, as Windows does by default. On a Windows runner a `py.cmd` dropped beside it was executed.               | **Fixed** in `c16e4c1`.                                       |
+| 60 | `run.sh` looked up `dirname`, `uname` and `python3` by name after changing into the tool's folder, so a PATH that names the current folder ran a file planted there.                                   | **Fixed** in `2f95ba6`.                                       |
 
 **52 and 53, resume.** `--restore-position` arrived in hashcat 8. Ubuntu
 packages 6.2.6 in 24.04 and 7.1.2 in 26.04, so on the hashcat many Linux users
@@ -376,6 +378,20 @@ list fetched from somewhere else. The screen that first shows hashcat says so
 when it is older than 8, and [How to trust this](trust.md#hashcat-is-the-part-you-have-to-check-yourself)
 has the detail.
 
+**59 and 60, the launchers.** Both launchers change into the tool's folder and
+then start programs by name. On Windows that is enough, because cmd looks in the
+current folder before PATH. In CI, on a Windows runner, a `py.cmd` placed
+beside `run.bat` was executed, and a `where.bat` there stopped the tool from
+starting at all. On other systems it takes a PATH that names the current
+folder, which no shell has by default. `run.bat` now sets
+`NoDefaultCurrentDirectoryInExePath`, which makes cmd leave the current folder
+out of that search, and no longer calls `where`. `run.sh` finds its folder with
+the shell's own `cd` and `pwd`, and drops every PATH entry that leads back into
+it before it looks anything up. Tests now run both launchers for real, the
+Windows ones in CI only. Unlike the files of finding 56, a planted program
+shows in `git status`. Like them, it would run before any check of the tool's
+own.
+
 ### What ran
 
 The tests that drive a real hashcat now run in CI on every push, three times on
@@ -391,9 +407,10 @@ reported a stopped batch and did not record it as searched, which is what it
 should do with a hashcat that fails.
 
 The unit suite ran in CI on Linux, macOS and Windows with Python 3.12, and on
-Windows with 3.9. Windows skips 47 of the tests: the ones that need POSIX
-permissions, symlinks, a real hashcat, or the recorder's terminal. Locally it
-ran on Python 3.9 and 3.15: 671 tests at commit `713150d`.
+Windows with 3.9. Windows skips the tests that need POSIX permissions,
+symlinks, a real hashcat, the shell launcher or the recorder's terminal, and is
+the only place the tests of `run.bat` run. Locally the suite ran on Python 3.9
+and 3.15: 682 tests at commit `2f95ba6`.
 
 On hashcat 8.1.0 and an Apple-chip Mac, `--cache-path` and `--profile-dir` were
 pointed at folders inside a scratch working folder for one mask batch and one
@@ -463,7 +480,8 @@ pinned by a test.
   when the launcher started it, and stops if a folder or compiled library would
   stand in for one of its modules (`test_recover.PlantedCodeTests`). The
   launchers start Python with `-E -s -S`, so no installed package, `.pth` file
-  or `PYTHONPATH` entry is loaded.
+  or `PYTHONPATH` entry is loaded, and they do not pick a program up from the
+  tool's own folder (`test_launchers`).
 - **Before any secret shows,** `confirm_offline` re-checks the network (trying
   several IPs so a single blocked route cannot masquerade as "offline", the
   dangerous direction) and `camera_warning` gates on the surroundings; the screen

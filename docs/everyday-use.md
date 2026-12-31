@@ -175,8 +175,9 @@ are depends on where hashcat came from:
 | a Linux package          | `~/.cache/hashcat/cache`           | `~/.local/share/hashcat/sessions`                                  |
 
 The first row is what the download left behind on Linux in this project's
-automated tests. For Windows it is read from hashcat's source and has not been
-run.
+automated tests, and the second is from runs on a Mac. The download on
+Windows, and a Linux package of hashcat 8, are read from hashcat's source and
+have not been run.
 
 hashcat keeps three things there that describe your search:
 

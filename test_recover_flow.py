@@ -1852,6 +1852,37 @@ class WinnerReshowTests(FlowHarness):
             self.assertIsNone(recover_ui._reshow_password("hashcat"), stored)
             self.assertEqual(launched, [], stored)
 
+    def _replayed_batch(self, stored_args):
+        recover_ui.save_prefs({"winner": {"args": stored_args, "near": 1_000_000_000}})
+        seen = []
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+
+        class Spy(self._CrackPopen):
+            def __init__(self, cmd, **kw):
+                seen.append(list(cmd))
+                super().__init__(cmd, **kw)
+        self.patch("Popen", Spy, obj=recover_ui.subprocess)
+        self.drive([])
+        self.assertEqual(recover_ui._reshow_password("hashcat"), "MYSECRET")
+        return [command for command in seen if "-m" in command][0]
+
+    def test_an_older_hashcat_replays_a_mask_file_from_its_start(self):
+        # before version 8 hashcat refuses --skip beside a mask file or --increment
+        self.patch("can_resume", lambda hashcat: False)
+        Path("chunk-masks.hcmask").write_text("hunter?a?a?a?a\nHunter?a?a?a?a\n")
+        self.assertNotIn("--skip", self._replayed_batch(["-a", "3", "chunk-masks.hcmask"]))
+        self.assertNotIn("--skip", self._replayed_batch(["--increment", "-a", "3", "?a?a?a?a?a"]))
+
+    def test_an_older_hashcat_still_jumps_into_a_batch_of_one_mask_or_one_list(self):
+        self.patch("can_resume", lambda hashcat: False)
+        self.assertIn("--skip", self._replayed_batch(["-a", "3", "?a?a?a?a?a?a"]))
+        self.assertIn("--skip", self._replayed_batch(["-a", "0", "rockyou.txt"]))
+
+    def test_hashcat_8_jumps_into_a_mask_file(self):
+        Path("chunk-masks.hcmask").write_text("hunter?a?a?a?a\nHunter?a?a?a?a\n")
+        self.assertIn("--skip", self._replayed_batch(["-a", "3", "chunk-masks.hcmask"]))
+
     def _reshow_with_stored_args(self, stored_args):
         recover_ui.save_prefs({"winner": {"args": stored_args, "near": 10}})
         launched = []

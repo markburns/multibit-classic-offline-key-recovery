@@ -623,6 +623,12 @@ def _names_the_hash(piece):
     return _HASH_TAG in piece or _HASH_TAG_HEX in piece.lower()
 
 
+def _runs_several_masks(args):
+    """True for a batch that reads a mask file or grows its mask with
+    --increment. hashcat before version 8 refuses --skip beside either."""
+    return any(arg.endswith(".hcmask") or arg in ("--increment", "-i") for arg in args)
+
+
 class _NotFinished:
     """What a batch returns when hashcat stopped before searching all of it.
     It is no password, so it reads as false, and it is no "no match" either."""
@@ -685,14 +691,20 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     elif confirm and count:
         _say_estimate(count)
 
-    offset = skip * (_amplifier(args) or 1) if skip is not None else 0
     resumable = can_resume(hashcat)
+    from_the_start = skip is not None and not resumable and _runs_several_masks(args)
+    if from_the_start:
+        skip = 0
+        show(paint("    (this hashcat cannot jump into a batch of several masks, so it runs"
+                   " from the start)", DIM))
+    offset = skip * (_amplifier(args) or 1) if skip is not None else 0
     if skip is not None:             # a fixed jump-in (winning-batch replay), not a resume
         resuming = False
         # Without a restore file of ours to point at, hashcat keeps one under the
         # default session name in its own folder, recording this folder's path
         # and the whole command, and leaves it there if the run is cut short.
-        cmd = build_cmd(hashcat, args) + ["--restore-disable", "--skip", str(skip)]
+        cmd = build_cmd(hashcat, args) + ["--restore-disable"]
+        cmd += [] if from_the_start else ["--skip", str(skip)]
     else:
         resume = resume_flags(args, resumable)
         resuming = "--restore-position" in resume

@@ -290,15 +290,26 @@ class HashcatIntegrationTests(unittest.TestCase):
         self._silence_ui()
         found = ui.run_attack(HASHCAT, ["-a", "3", "masks.hcmask"], "x", count=None, confirm=False)
         self.assertEqual(found, "bravo7")
-        # masks this small are one position each, so the win is stored at 0 and
-        # a replay would ask for no jump; a win in the second mask of a larger
-        # file is stored further in, which is what this stands in for
+        self.assertEqual(self._shown_again_from(1), "bravo7")
+
+    def test_a_win_in_a_growing_mask_can_be_shown_again_on_this_hashcat(self):
+        # the other kind of batch hashcat before version 8 will not jump into
+        forge_wallet("742")
+        self._silence_ui()
+        found = ui.run_attack(HASHCAT, ["--increment", "-a", "3", "?d?d?d"], "x",
+                              count=None, confirm=False)
+        self.assertEqual(found, "742")
+        self.assertEqual(self._shown_again_from(1), "742")
+
+    def _shown_again_from(self, position):
+        # a batch this small is stored as won at position 0, and a replay from
+        # there asks hashcat for no jump; a real win lies further in
         prefs = ui.load_prefs()
-        prefs["winner"]["near"] = 1
+        prefs["winner"]["near"] = position
         ui.save_prefs(prefs)
         self.addCleanup(setattr, ui, "WINNER_SKIP_MARGIN", ui.WINNER_SKIP_MARGIN)
         ui.WINNER_SKIP_MARGIN = 0
-        self.assertEqual(ui._reshow_password(HASHCAT), "bravo7")
+        return ui._reshow_password(HASHCAT)
 
     def test_multi_mask_progress_only_climbs(self):
         # regression: on a mask FILE hashcat reports per-mask progress that

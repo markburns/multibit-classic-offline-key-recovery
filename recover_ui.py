@@ -820,19 +820,25 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
 
 
 def _safe_secret(value):
-    """A secret rendered so it can't drive the terminal: a control byte (an ESC
-    sequence, say) is shown as a visible \\xNN escape instead of being emitted
-    raw. Returns (shown, had_control). An ordinary password or key is all
-    printable, so it comes back unchanged and had_control is False."""
-    out, had_control = [], False
-    for ch in value:
-        if ch == "\t" or (ch.isprintable() and ch != "\x7f"):
+    """A secret rendered so it can't drive the terminal and so all of it can be
+    seen: a control byte (an ESC sequence, say) and a space or tab at either
+    end are shown as a visible \\xNN escape. A space at the start cannot be
+    told from the indent, and --reveal trims the ends of what is typed back.
+    Returns (shown, had_escapes). An ordinary password or key is all printable,
+    so it comes back unchanged and had_escapes is False."""
+    inside = value.strip(" \t")
+    starts = len(value) - len(value.lstrip(" \t")) if inside else len(value)
+    ends = starts + len(inside)
+    out, had_escapes = [], False
+    for at, ch in enumerate(value):
+        at_an_end = not starts <= at < ends
+        if not at_an_end and (ch == "\t" or (ch.isprintable() and ch != "\x7f")):
             out.append(ch)
         else:
-            had_control = True
+            had_escapes = True
             for b in ch.encode("utf-8", "surrogateescape"):
                 out.append(f"\\x{b:02x}")
-    return "".join(out), had_control
+    return "".join(out), had_escapes
 
 
 def _print_wif(text_out):
@@ -866,13 +872,13 @@ def _print_password(pw, on_paper=False):
         say("  Your password - the one the search found.")
         say(paint("  ON SCREEN ONLY, not saved.", RED))
     say()
-    shown, had_control = _safe_secret(pw)
+    shown, had_escapes = _safe_secret(pw)
     say("    " + paint(shown, BOLD, GREEN))
-    if had_control:
-        say(paint("  (Your password contains non-printable bytes, shown above as \\xNN so", DIM))
-        say(paint("  they can't disturb the terminal. Each \\xNN is one real byte of it.", DIM))
-        say(paint("  Write it down exactly as shown. Typed that way on the clean machine,", DIM))
-        say(paint("  each \\xNN is read back as that byte.)", DIM))
+    if had_escapes:
+        say(paint("  (Part of your password would not show here: a space at either end, or", DIM))
+        say(paint("  a byte that could disturb the terminal. Each is written above as \\xNN,", DIM))
+        say(paint("  one real byte apiece. Write it down exactly as shown. Typed that way", DIM))
+        say(paint("  on the clean machine, each \\xNN is read back as that byte.)", DIM))
 
 
 def confirm_offline(what):

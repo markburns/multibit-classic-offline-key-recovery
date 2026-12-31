@@ -694,6 +694,17 @@ class SafeSecretTests(unittest.TestCase):
         self.assertEqual(shown, "Sunshine2013!")
         self.assertFalse(had_control)
 
+    def test_a_space_at_either_end_is_written_so_it_shows_and_can_be_typed_back(self):
+        # after the indent a leading space cannot be seen, and what is typed
+        # back on the clean machine has its ends trimmed
+        self.assertEqual(recover_ui._safe_secret(" hunter2"), ("\\x20hunter2", True))
+        self.assertEqual(recover_ui._safe_secret("hunter2  \t"),
+                         ("hunter2\\x20\\x20\\x09", True))
+        self.assertEqual(recover_ui._safe_secret("   "), ("\\x20\\x20\\x20", True))
+
+    def test_a_space_in_the_middle_is_left_as_it_is(self):
+        self.assertEqual(recover_ui._safe_secret("correct horse"), ("correct horse", False))
+
     def test_a_tab_is_kept_as_a_real_character(self):
         shown, had_control = recover_ui._safe_secret("word\tmore")
         self.assertEqual(shown, "word\tmore")

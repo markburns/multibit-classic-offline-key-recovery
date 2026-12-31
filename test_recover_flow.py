@@ -1950,6 +1950,7 @@ class OlderHashcatOnWindowsTests(FlowHarness):
         self.patch("_confirm_hashcat_identity", lambda hc: order.append("fingerprint read"))
         self.patch("refuse_a_hashcat_that_reads_its_files_from_here",
                    lambda hc: order.append("version asked"))
+        self.patch("settle_where_hashcat_keeps_its_files", lambda hc: None)
         Path("hash.txt").write_text("$multibit$1*a*b")
         self.drive([])
         return order
@@ -1968,6 +1969,154 @@ class OlderHashcatOnWindowsTests(FlowHarness):
         self.patch("run_attack", lambda *a, **k: order.append("batch run"))
         recover_ui.run_custom(["--run", "--", "-a", "3", "?d?d"])
         self.assertEqual(order, ["fingerprint read", "version asked", "batch run"])
+
+
+class HashcatFilesInTheWorkingFolderTests(FlowHarness):
+    """hashcat keeps a cache and session folders of its own, which name the
+    word lists it read, in folders a wipe of the working folder does not
+    reach. From version 8 it can keep them in the working folder."""
+
+    FLAG = "--hashcat-files-here"
+
+    def setUp(self):
+        super().setUp()
+        self.kept = []
+        self.waits = []
+        self.patch("keep_hashcat_files_here", lambda: self.kept.append("kept"))
+        self.patch("can_keep_its_files_here", lambda hashcat: True)
+        self.patch("in_ram_mode", lambda: False)
+        self.started_with()
+        self.drive([])
+        self.patch("pause", lambda prompt="": self.waits.append(prompt))
+
+    def started_with(self, *flags):
+        self.patch("argv", ["recover.py", *flags], obj=sys)
+
+    def settle(self):
+        recover_ui.settle_where_hashcat_keeps_its_files("hc")
+
+    def test_on_disk_hashcat_keeps_its_files_where_it_always_has(self):
+        self.settle()
+        self.assertEqual(self.kept, [])
+        self.assertEqual(self.said, [])
+
+    def test_with_the_working_files_in_memory_hashcats_files_go_there_too(self):
+        self.patch("in_ram_mode", lambda: True)
+        self.settle()
+        self.assertEqual(self.kept, ["kept"])
+        self.assertIn("hashcat's own cache and session files are kept in my working folder",
+                      self.prose())
+
+    def test_on_disk_the_flag_asks_for_it(self):
+        self.started_with(self.FLAG)
+        self.settle()
+        self.assertEqual(self.kept, ["kept"])
+
+    def test_a_working_folder_asked_once_goes_on_doing_it(self):
+        self.started_with(self.FLAG)
+        self.settle()
+        self.started_with()
+        self.settle()
+        self.assertEqual(self.kept, ["kept", "kept"])
+
+    def test_memory_mode_alone_is_not_remembered_as_asking(self):
+        # a search on disk is never switched over by something it did not ask for
+        self.patch("in_ram_mode", lambda: True)
+        self.settle()
+        self.assertNotIn("hashcat_files_here", recover_ui.load_prefs())
+
+    def test_the_flag_is_one_of_the_tools_own_and_is_not_handed_to_hashcat(self):
+        self.assertEqual(
+            recover_ui._hashcat_args_from_argv(["--run", self.FLAG, "-a", "3", "?d?d"]),
+            ["-a", "3", "?d?d"])
+
+    def test_asked_of_a_hashcat_that_cannot_it_says_so_and_waits(self):
+        self.patch("can_keep_its_files_here", lambda hashcat: False)
+        self.started_with(self.FLAG)
+        self.settle()
+        self.assertEqual(self.kept, [])
+        self.assertIn("older than version 8", self.prose())
+        self.assertIn("Wiping my working folder does not reach them", self.prose())
+        self.assertIn("docs/everyday-use.md", self.prose())
+        self.assertEqual(len(self.waits), 1)
+        self.assertNotIn("hashcat_files_here", recover_ui.load_prefs())
+
+    def test_in_memory_an_older_hashcat_is_said_to_keep_its_files_outside(self):
+        # "nothing is written to disk" holds for the working files only
+        self.patch("can_keep_its_files_here", lambda hashcat: False)
+        self.patch("in_ram_mode", lambda: True)
+        self.settle()
+        self.assertIn("older than version 8", self.prose())
+        self.assertEqual(len(self.waits), 1)
+
+    def test_that_is_said_once_for_a_working_folder_and_not_at_every_start(self):
+        self.patch("can_keep_its_files_here", lambda hashcat: False)
+        self.patch("in_ram_mode", lambda: True)
+        self.settle()
+        self.said.clear()
+        self.settle()
+        self.assertEqual(self.said, [])
+        self.assertEqual(len(self.waits), 1)
+
+    def test_typing_the_flag_again_gets_the_answer_again(self):
+        self.patch("can_keep_its_files_here", lambda hashcat: False)
+        self.started_with(self.FLAG)
+        self.settle()
+        self.settle()
+        self.assertEqual(len(self.waits), 2)
+
+    def test_what_it_says_fits_an_80_column_terminal(self):
+        self.patch("in_ram_mode", lambda: True)
+        self.settle()
+        self.patch("can_keep_its_files_here", lambda hashcat: False)
+        self.settle()
+        for line in self.said:
+            self.assertLessEqual(len(re.sub(r"\x1b\[[0-9;]*m", "", line)), 80, line)
+
+    def test_a_folder_that_cannot_be_emptied_stops_the_tool(self):
+        def refuse():
+            raise recover_ui.UnsafeWorkdir("tmp/hashcat-cache holds files I could not remove")
+
+        self.patch("keep_hashcat_files_here", refuse)
+        self.started_with(self.FLAG)
+        with self.assertRaises(SystemExit):
+            self.settle()
+        self.assertIn("hashcat-cache holds files I could not remove", self.prose())
+        self.assertNotIn("hashcat_files_here", recover_ui.load_prefs())
+
+    def _starts(self):
+        order = []
+        self.patch("find_hashcat", lambda: "hc")
+        self.patch("_confirm_hashcat_identity", lambda hc: order.append("fingerprint read"))
+        self.patch("refuse_a_hashcat_that_reads_its_files_from_here", lambda hc: None)
+        self.patch("settle_where_hashcat_keeps_its_files", lambda hc: order.append("settled"))
+        Path("hash.txt").write_text("$multibit$1*a*b")
+        return order
+
+    def test_the_main_flow_settles_it_once_the_fingerprint_is_read_and_before_any_batch(self):
+        # settling starts hashcat to ask what it can do
+        order = self._starts()
+        self.patch("home", lambda hc: order.append("home"))
+        recover_ui.main()
+        self.assertEqual(order, ["fingerprint read", "settled", "home"])
+
+    def test_a_scripted_batch_settles_it_first_too(self):
+        order = self._starts()
+        self.patch("run_attack", lambda *a, **k: order.append("batch run"))
+        recover_ui.run_custom(["--run", "--", "-a", "3", "?d?d"])
+        self.assertEqual(order, ["fingerprint read", "settled", "batch run"])
+
+    def test_the_attack_kit_names_the_folders_so_a_run_by_hand_stays_inside_too(self):
+        self.patch("hashcat_files_flags",
+                   lambda: ["--cache-path", "hashcat-cache", "--profile-dir", "hashcat-profile"])
+        recover_ui.write_attack_kit()
+        for name in ("my-attacks.sh", "my-attacks.bat"):
+            self.assertIn("--status-timer 5 --cache-path hashcat-cache --profile-dir "
+                          "hashcat-profile ", Path(name).read_text(encoding="utf-8"))
+
+    def test_the_attack_kit_names_no_folders_otherwise(self):
+        recover_ui.write_attack_kit()
+        self.assertNotIn("--cache-path", Path("my-attacks.sh").read_text(encoding="utf-8"))
 
 
 class FirstRunBatchTests(FlowHarness):

@@ -340,6 +340,56 @@ def refuse_a_hashcat_that_reads_its_files_from_here(hashcat):
     sys.exit(1)
 
 
+KEEP_HASHCAT_FILES_HERE = "--hashcat-files-here"
+
+HASHCAT_FILES_ELSEWHERE_NOTE = (
+    "  ⚠  This hashcat is older than version 8, the first that can keep its own",
+    "  files in my working folder. It keeps them in its own folders: its",
+    "  sessions, and a record of each word list it reads.",
+    "  Wiping my working folder does not reach them. docs/everyday-use.md, under",
+    "  \"Wiping it all\", says where they are and how to clear them.",
+)
+
+
+def settle_where_hashcat_keeps_its_files(hashcat):
+    """Have hashcat keep its cache and its sessions in the working folder when
+    the working files are in memory, or when the person asked for it, on this
+    start or an earlier one in this folder. Left alone they stay in hashcat's
+    own folders, where the kernels it compiled last from one run to the next.
+    A hashcat that cannot do it is said to keep them outside, once for a
+    working folder, and again whenever the flag is typed."""
+    prefs = load_prefs()
+    typed = KEEP_HASHCAT_FILES_HERE in sys.argv[1:]
+    asked = typed or bool(prefs.get("hashcat_files_here"))
+    if not (asked or in_ram_mode()):
+        return
+    if not can_keep_its_files_here(hashcat):
+        if typed or not prefs.get("said_hashcat_files_are_elsewhere"):
+            for line in HASHCAT_FILES_ELSEWHERE_NOTE:
+                say(paint(line, YELLOW))
+            pause("  Noted? Press Enter. ")
+            prefs["said_hashcat_files_are_elsewhere"] = True
+            save_prefs(prefs)
+        return
+    try:
+        keep_hashcat_files_here()
+    except UnsafeWorkdir as unsafe:
+        _stop_over_an_unsafe_folder(unsafe)
+    if asked and not prefs.get("hashcat_files_here"):
+        prefs["hashcat_files_here"] = True
+        save_prefs(prefs)
+    say(paint("  hashcat's own cache and session files are kept in my working folder", DIM))
+    say(paint("  too, and are wiped with it.", DIM))
+
+
+def _stop_over_an_unsafe_folder(unsafe):
+    say(paint("  I won't use this working folder:", BOLD, RED))
+    say(f"    {unsafe}")
+    say("  Something other than this tool put that there. Look at it, remove the")
+    say("  folder if it isn't yours, and run me again.")
+    sys.exit(1)
+
+
 def _running_as_root():
     return hasattr(os, "geteuid") and os.geteuid() == 0
 
@@ -1472,6 +1522,10 @@ def _do_wipe():
         say(paint("  On an SSD or USB stick, overwriting can't fully guarantee the old", DIM))
         say(paint("  bytes are gone (wear-levelling). For that, use amnesic Tails or", DIM))
         say(paint("  full-disk encryption.", DIM))
+    if not hashcat_files_are_here():
+        say(paint("  Anything hashcat kept is in its own folders, outside that one: its", DIM))
+        say(paint("  sessions, and a record of each word list it read. docs/everyday-use.md,", DIM))
+        say(paint("  under \"Wiping it all\", says where they are and how to clear them.", DIM))
 
 
 def _offer_wipe(default_yes, reason):
@@ -1687,6 +1741,12 @@ ATTACK_EXAMPLES = [
 COMMON_FLAGS = "-m 22500 hash.txt --potfile-disable --logfile-disable --status --status-timer 5"
 
 
+def _by_hand_flags():
+    """COMMON_FLAGS and, when hashcat keeps its own files in the working
+    folder, the two folders, so a run by hand keeps them there too."""
+    return " ".join([COMMON_FLAGS, *hashcat_files_flags()])
+
+
 def _fmt_args(args, quote):
     """Join hashcat args for a script, quoting masks on POSIX (where ? globs)."""
     out = []
@@ -1716,7 +1776,7 @@ def write_attack_kit():
     ]
     for comment, args in ATTACK_EXAMPLES:
         sh.append(f"# {comment}")
-        sh.append(f"# $HC {COMMON_FLAGS} {_fmt_args(args, quote=True)}")
+        sh.append(f"# $HC {_by_hand_flags()} {_fmt_args(args, quote=True)}")
         sh.append("")
     Path("my-attacks.sh").write_text("\n".join(sh) + "\n", encoding="utf-8")
 
@@ -1732,7 +1792,7 @@ def write_attack_kit():
     ]
     for comment, args in ATTACK_EXAMPLES:
         bat.append(f"rem {comment}")
-        bat.append(f"rem hashcat {COMMON_FLAGS} {_fmt_args(args, quote=False)}")
+        bat.append(f"rem hashcat {_by_hand_flags()} {_fmt_args(args, quote=False)}")
         bat.append("")
     Path("my-attacks.bat").write_text("\n".join(bat) + "\n", encoding="utf-8")
     return ["my-attacks.sh", "my-attacks.bat"]
@@ -1770,7 +1830,8 @@ def _hashcat_args_from_argv(argv):
     if "--" in argv:
         return argv[argv.index("--") + 1:]
     i = argv.index("--run")
-    return [a for a in argv[i + 1:] if a not in ("--color", "--no-color")]
+    return [a for a in argv[i + 1:]
+            if a not in ("--color", "--no-color", KEEP_HASHCAT_FILES_HERE)]
 
 
 def run_custom(argv):
@@ -1806,7 +1867,8 @@ def run_custom(argv):
     hashcat = find_hashcat()
     _confirm_hashcat_identity(hashcat)
     refuse_a_hashcat_that_reads_its_files_from_here(hashcat)
-    say("  I'll add the safe defaults (" + paint(COMMON_FLAGS, DIM) + ")")
+    settle_where_hashcat_keeps_its_files(hashcat)
+    say("  I'll add the safe defaults (" + paint(_by_hand_flags(), DIM) + ")")
     say("  and log this to runlog.txt. Everything else is exactly what you passed.")
     pw = run_attack(hashcat, args, "Custom attack", count=None, confirm=True)
     if pw:
@@ -3260,11 +3322,7 @@ def main():
     try:
         enter_workdir(ram=_decide_ram())
     except UnsafeWorkdir as unsafe:
-        say(paint("  I won't use this working folder:", BOLD, RED))
-        say(f"    {unsafe}")
-        say("  Something other than this tool put that there. Look at it, remove the")
-        say("  folder if it isn't yours, and run me again.")
-        sys.exit(1)
+        _stop_over_an_unsafe_folder(unsafe)
     if in_ram_mode():
         say(paint("  Keeping the working files in memory only. Nothing is written to "
                   "disk, and it clears on reboot.", DIM))
@@ -3276,6 +3334,7 @@ def main():
     hashcat = find_hashcat()
     _confirm_hashcat_identity(hashcat)
     refuse_a_hashcat_that_reads_its_files_from_here(hashcat)
+    settle_where_hashcat_keeps_its_files(hashcat)
     if not Path("hash.txt").is_file():
         if "--workshop" in sys.argv[1:]:
             rule()

@@ -20,6 +20,10 @@ Two ways to run these:
   then keeps a `hashcat.restore` file in its own `sessions` folder, holding the
   whole command line, chunks included. Add `--restore-disable` to stop that, or
   delete the file afterwards (see [Wiping it all](everyday-use.md#wiping-it-all)).
+  If the tool keeps hashcat's own files in the working folder (it says so when
+  it starts), add `--cache-path hashcat-cache --profile-dir hashcat-profile`
+  to keep a run by hand there too. Run from the working folder, since both
+  names are relative to it.
 
 The helper passes on only the options that choose what to guess and how hard to
 drive the hardware, and refuses the rest, including any it doesn't know:
@@ -31,16 +35,16 @@ drive the hardware, and refuses the rest, including any it doesn't know:
 | devices and tuning                      | `-O`, `-w`, `-d`, `-D`, `-n`, `-u`, `-T`, `--force`         |
 | the flags it adds itself                | `--status`, `--potfile-disable`, `--logfile-disable`        |
 
-| Refused                                                          | Why                                                             |
-|------------------------------------------------------------------|-----------------------------------------------------------------|
-| `-o`, `--loopback`, `--debug-file`, `--potfile-path`, `--remove` | hashcat would write the password, or rewrite `hash.txt`         |
-| `--json`, `-p`, `--outfile-format`, `--encrypt-with-pubkey`      | the cracked line changes shape and would land in the detail log |
-| `-z` and the `--brain-*` family                                  | every guess's hash goes to a server                             |
-| `-m`, `--bridge-parameter1` to `4`                               | another hash mode, or a plugin hashcat would load and run       |
-| `-a` with a mode other than 0, 1, 3, 6 or 7                      | not needed here; hashcat 8's mode 8 loads a library by path     |
-| `--session`, `--restore-file-path`, `--profile-dir`              | hashcat's own files would move out of the working folder        |
-| a bare `--`                                                      | hashcat would read the safety flags after it as file names      |
-| anything not in the first table                                  | a newer hashcat may give it one of the meanings above           |
+| Refused                                                             | Why                                                             |
+|---------------------------------------------------------------------|-----------------------------------------------------------------|
+| `-o`, `--loopback`, `--debug-file`, `--potfile-path`, `--remove`    | hashcat would write the password, or rewrite `hash.txt`         |
+| `--json`, `-p`, `--outfile-format`, `--encrypt-with-pubkey`         | the cracked line changes shape and would land in the detail log |
+| `-z` and the `--brain-*` family                                     | every guess's hash goes to a server                             |
+| `-m`, `--bridge-parameter1` to `4`                                  | another hash mode, or a plugin hashcat would load and run       |
+| `-a` with a mode other than 0, 1, 3, 6 or 7                         | not needed here; hashcat 8's mode 8 loads a library by path     |
+| `--session`, `--restore-file-path`, `--profile-dir`, `--cache-path` | the tool sets these itself; hashcat's own files would move      |
+| a bare `--`                                                         | hashcat would read the safety flags after it as file names      |
+| anything not in the first table                                     | a newer hashcat may give it one of the meanings above           |
 
 Spell long options out in full (`--increment`, not `--incr`). A value that
 starts with a dash has to stay attached to its option, as in
@@ -68,12 +72,12 @@ hashcat -m 22500 hash.txt -a 3 '?l?l?l?l?l?l' --potfile-disable --logfile-disabl
 
 Attack modes (`-a`):
 
-| mode   | does                                      |
-|--------|-------------------------------------------|
-| `-a 0` | wordlist, optionally mangled by `-r rules`|
-| `-a 3` | mask - brute-force a fixed shape          |
-| `-a 6` | wordlist **then** mask (word, then digits)|
-| `-a 7` | mask **then** wordlist (digits, then word)|
+| mode   | does                                       |
+|--------|--------------------------------------------|
+| `-a 0` | wordlist, optionally mangled by `-r rules` |
+| `-a 3` | mask - brute-force a fixed shape           |
+| `-a 6` | wordlist **then** mask (word, then digits) |
+| `-a 7` | mask **then** wordlist (digits, then word) |
 
 Mask tokens: `?d` a digit, `?l` lowercase, `?u` uppercase, `?s` a symbol, `?a`
 anything. On Mac/Linux, keep masks in single quotes so the shell doesn't expand

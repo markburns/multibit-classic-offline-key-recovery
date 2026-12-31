@@ -346,8 +346,15 @@ def wipe_workdir(workdir):
         return 0
     if unsafe_wipe_target(workdir):
         return -1
+    return _shred_tree(workdir)
+
+
+def _shred_tree(top):
+    """Shred every file under the folder `top` and remove its folders, `top`
+    included. A link inside it is removed and never followed. Returns how many
+    files went."""
     removed = 0
-    for root, dirs, files in os.walk(workdir, topdown=False):
+    for root, dirs, files in os.walk(top, topdown=False):
         for name in files:
             if secure_delete(Path(root) / name):
                 removed += 1
@@ -358,10 +365,54 @@ def wipe_workdir(workdir):
             except OSError:
                 pass
     try:
-        workdir.rmdir()
+        top.rmdir()
     except OSError:
         pass
     return removed
+
+
+# hashcat keeps files of its own: the kernels it compiled, an entry for each
+# word list it read (the list's name, its size and a hash of its contents) and
+# a folder for each session. They sit in hashcat's own folders, where a wipe of
+# the working folder does not reach. From version 8 hashcat can be told where
+# to keep them, and these are the two folders in the working folder it is given.
+HASHCAT_CACHE = "hashcat-cache"
+HASHCAT_PROFILE = "hashcat-profile"
+_HASHCAT_FILES_HERE = False
+
+
+def keep_hashcat_files_here():
+    """Give hashcat two empty folders in the working folder for its own files,
+    and have every hashcat command from here on name them.
+
+    Whatever is under those names already is removed first. hashcat loads the
+    compiled kernels it finds in its cache, and a working folder can arrive
+    holding files this tool never wrote, so nothing found there is handed to
+    it. The price is that hashcat compiles its kernels again each time the
+    tool starts. Raises UnsafeWorkdir if a name cannot be cleared."""
+    global _HASHCAT_FILES_HERE
+    for folder in (Path(HASHCAT_CACHE), Path(HASHCAT_PROFILE)):
+        if folder.is_symlink() or not folder.is_dir():
+            secure_delete(folder)
+        else:
+            _shred_tree(folder)
+        try:
+            folder.mkdir(mode=0o700)
+        except OSError as e:
+            raise UnsafeWorkdir(f"{folder.absolute()} holds files I could not remove") from e
+    _HASHCAT_FILES_HERE = True
+
+
+def hashcat_files_are_here():
+    return _HASHCAT_FILES_HERE
+
+
+def hashcat_files_flags():
+    """The folders are named without the path to them: hashcat is started in
+    the working folder, and the command is shown on screen."""
+    if not _HASHCAT_FILES_HERE:
+        return []
+    return ["--cache-path", HASHCAT_CACHE, "--profile-dir", HASHCAT_PROFILE]
 
 
 PROBE_HOSTS = ("1.1.1.1", "8.8.8.8", "9.9.9.9")   # Cloudflare, Google, Quad9
@@ -489,6 +540,8 @@ __all__ = [
     "_file_fingerprint", "_signature", "_batch_signature", "_args_seen", "_batch_completed",
     "_batch_cracked", "_batch_crack_position", "_amplifier",
     "restore_path", "resume_flags", "can_resume", "_escape_literal",
+    "can_keep_its_files_here", "keep_hashcat_files_here", "hashcat_files_are_here",
+    "hashcat_files_flags",
     "describe_shape", "_length_choices", "_mask_of", "_enumerate_side", "shape_within",
     "compile_shape", "decrypt_to_wif", "build_cmd", "clean_path",
     "_append_rule", "affix_stats", "cumulative_tried", "explain_run",
@@ -596,7 +649,7 @@ def backend_flags(hashcat):
         return _BACKEND_FLAGS
     _BACKEND_FLAGS = []
     try:
-        info = subprocess.run([hashcat, "-I"], stdin=subprocess.DEVNULL,
+        info = subprocess.run([hashcat, "-I", *hashcat_files_flags()], stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors="replace", timeout=60).stdout
     except Exception:
@@ -606,11 +659,25 @@ def backend_flags(hashcat):
     return _BACKEND_FLAGS
 
 
-_CAN_RESUME = None
+_HELP_LISTING = None
+
+
+def _options_listed(hashcat):
+    """hashcat's own list of its options (asked once), or nothing if it would
+    not start."""
+    global _HELP_LISTING
+    if _HELP_LISTING is None:
+        try:
+            _HELP_LISTING = subprocess.run(
+                [hashcat, "--help"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, errors="replace", timeout=60).stdout
+        except Exception:
+            _HELP_LISTING = ""
+    return _HELP_LISTING
 
 
 def can_resume(hashcat):
-    """True when this hashcat can pick a stopped batch back up (asked once).
+    """True when this hashcat can pick a stopped batch back up.
 
     That takes --restore-position, new in hashcat 8: it takes the position, and
     the folder to run in, from the restore file and runs the command we give
@@ -619,17 +686,14 @@ def can_resume(hashcat):
     pick hashcat's options, the ones that write the password out included
     (hashcat fixed this as CVE-2026-68766). On those versions a stopped batch
     starts over instead."""
-    global _CAN_RESUME
-    if _CAN_RESUME is not None:
-        return _CAN_RESUME
-    try:
-        listing = subprocess.run([hashcat, "--help"], stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 text=True, errors="replace", timeout=60).stdout
-    except Exception:
-        listing = ""
-    _CAN_RESUME = "--restore-position" in listing
-    return _CAN_RESUME
+    return "--restore-position" in _options_listed(hashcat)
+
+
+def can_keep_its_files_here(hashcat):
+    """True when this hashcat can be told where to keep its cache and its
+    sessions, which takes two options new in hashcat 8."""
+    listed = _options_listed(hashcat)
+    return "--cache-path" in listed and "--profile-dir" in listed
 
 
 def extract_hash(key_path):
@@ -1937,7 +2001,7 @@ def probe_speed(hashcat, args, timeout=90):
         out = subprocess.run(
             [hashcat, "-m", MODE, "hash.txt", *args, "--speed-only",
              "--potfile-disable", "--logfile-disable", "--restore-disable",
-             *backend_flags(hashcat)],
+             *hashcat_files_flags(), *backend_flags(hashcat)],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout,
         ).stdout
@@ -2715,9 +2779,11 @@ def build_cmd(hashcat, args):
     searched). recover_ui reads the password from hashcat's output and keeps it in
     memory only. hashcat still wraps an awkward plain as $HEX[...], which
     decode_plain unwraps. --status-json gives the live progress line.
-    backend_flags() may add a machine-specific speed-up (see above).
+    backend_flags() may add a machine-specific speed-up (see above), and once
+    keep_hashcat_files_here() has run the command names the two folders for
+    hashcat's own files.
     """
     return [hashcat, "-m", MODE, "hash.txt", *args,
             "--potfile-disable", "--logfile-disable",
-            *backend_flags(hashcat),
+            *hashcat_files_flags(), *backend_flags(hashcat),
             "--status", "--status-json", "--status-timer", "1"]

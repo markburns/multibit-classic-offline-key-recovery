@@ -706,12 +706,13 @@ class WipeFlowTests(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())   # _do_wipe chdirs to LAUNCH_DIR
         self._save = {n: getattr(recover_ui, n)
                       for n in ("current_workdir", "wipe_workdir", "say", "yesno",
-                                "rule", "in_ram_mode")}
+                                "rule", "in_ram_mode", "hashcat_files_are_here")}
         for n, v in self._save.items():
             self.addCleanup(setattr, recover_ui, n, v)
         recover_ui.say = lambda msg="": self.said.append(msg)
         recover_ui.rule = lambda: None
         recover_ui.in_ram_mode = lambda: False
+        recover_ui.hashcat_files_are_here = lambda: False
 
     def test_offer_does_not_prompt_or_wipe_when_nothing_was_written(self):
         # the --reveal flow: no working folder exists, so it must not ask and
@@ -744,6 +745,21 @@ class WipeFlowTests(unittest.TestCase):
         self.assertIn("wear-levelling", " ".join(plain))
         for line in plain:
             self.assertLessEqual(len(line), 80, line)
+
+    def _wiped(self):
+        recover_ui.current_workdir = lambda: Path("/some/launch/tmp")
+        recover_ui.wipe_workdir = lambda wd: 3
+        recover_ui._do_wipe()
+        return " ".join(" ".join(self.said).split())
+
+    def test_after_a_wipe_it_says_hashcats_own_folders_were_not_reached(self):
+        said = self._wiped()
+        self.assertIn("Anything hashcat kept is in its own folders, outside that one", said)
+        self.assertIn("docs/everyday-use.md", said)
+
+    def test_with_hashcats_files_in_the_working_folder_there_is_nothing_left_to_say(self):
+        recover_ui.hashcat_files_are_here = lambda: True
+        self.assertNotIn("its own folders", self._wiped())
 
     def test_do_wipe_reports_a_guard_refusal(self):
         recover_ui.current_workdir = lambda: Path("/not/the/workdir")

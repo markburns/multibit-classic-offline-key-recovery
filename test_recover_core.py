@@ -574,7 +574,9 @@ class ResumeFlagsTests(unittest.TestCase):
             self.assertNotIn("--restore", recover.resume_flags(a, resumable))
 
 
-class CanResumeTests(unittest.TestCase):
+class HashcatAsked:
+    """Stands in for hashcat when the tool starts it to ask a question."""
+
     OLD_HELP = (
         "     --session                  | Str  | Define specific session name\n"
         "     --restore                  |      | Restore session from --session\n"
@@ -584,11 +586,11 @@ class CanResumeTests(unittest.TestCase):
         "     --restore-position         |      | Take only the position from the restore file\n")
 
     def setUp(self):
-        recover._CAN_RESUME = None
-        self.addCleanup(setattr, recover, "_CAN_RESUME", None)
+        recover._HELP_LISTING = None
+        self.addCleanup(setattr, recover, "_HELP_LISTING", None)
         self.asked = []
 
-    def hashcat_help_is(self, text):
+    def hashcat_answers(self, text):
         class Done:
             stdout = text
 
@@ -596,12 +598,14 @@ class CanResumeTests(unittest.TestCase):
         recover.subprocess.run = lambda cmd, **kw: self.asked.append(list(cmd)) or Done()
         self.addCleanup(setattr, recover.subprocess, "run", old)
 
+
+class CanResumeTests(HashcatAsked, unittest.TestCase):
     def test_a_hashcat_that_offers_restore_position_can_resume(self):
-        self.hashcat_help_is(self.NEW_HELP)
+        self.hashcat_answers(self.NEW_HELP)
         self.assertTrue(recover.can_resume("hashcat"))
 
     def test_an_older_hashcat_cannot(self):
-        self.hashcat_help_is(self.OLD_HELP)
+        self.hashcat_answers(self.OLD_HELP)
         self.assertFalse(recover.can_resume("hashcat"))
 
     def test_a_hashcat_that_will_not_start_cannot(self):
@@ -614,10 +618,134 @@ class CanResumeTests(unittest.TestCase):
         self.assertFalse(recover.can_resume("hashcat"))
 
     def test_hashcat_is_asked_once(self):
-        self.hashcat_help_is(self.NEW_HELP)
+        self.hashcat_answers(self.NEW_HELP)
         recover.can_resume("hashcat")
         recover.can_resume("hashcat")
         self.assertEqual(self.asked, [["hashcat", "--help"]])
+
+
+class HashcatFilesHereTests(HashcatAsked, unittest.TestCase):
+    """hashcat keeps a cache and session folders of its own, which name the
+    word lists it read. From version 8 it can be told where to keep them, and
+    the tool gives it two folders inside the working folder."""
+
+    HELP_8 = HashcatAsked.NEW_HELP + (
+        "     --cache-path               | Dir  | Specify the directory hashcat caches in\n"
+        "     --profile-dir              | Dir  | Installed layout with potfiles and sessions here\n")
+    NAMED = ["--cache-path", "hashcat-cache", "--profile-dir", "hashcat-profile"]
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(os.chdir, os.getcwd())
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+        os.chdir(self.folder)
+        self.addCleanup(setattr, recover, "_HASHCAT_FILES_HERE", False)
+        recover._BACKEND_FLAGS = []
+        self.addCleanup(setattr, recover, "_BACKEND_FLAGS", None)
+
+    def _names_both_folders(self, cmd):
+        return any(cmd[at:at + 4] == self.NAMED for at in range(len(cmd)))
+
+    def test_a_hashcat_that_lists_both_options_can_keep_its_files_here(self):
+        self.hashcat_answers(self.HELP_8)
+        self.assertTrue(recover.can_keep_its_files_here("hashcat"))
+
+    def test_an_older_hashcat_cannot(self):
+        self.hashcat_answers(self.NEW_HELP)
+        self.assertFalse(recover.can_keep_its_files_here("hashcat"))
+
+    def test_one_of_the_two_options_is_not_enough(self):
+        self.hashcat_answers(self.NEW_HELP + "     --cache-path               | Dir  |\n")
+        self.assertFalse(recover.can_keep_its_files_here("hashcat"))
+
+    def test_both_questions_are_answered_from_one_start_of_hashcat(self):
+        self.hashcat_answers(self.HELP_8)
+        recover.can_resume("hashcat")
+        recover.can_keep_its_files_here("hashcat")
+        self.assertEqual(self.asked, [["hashcat", "--help"]])
+
+    def test_no_command_names_the_folders_until_the_tool_is_told_to(self):
+        self.assertFalse(recover.hashcat_files_are_here())
+        self.assertFalse(self._names_both_folders(recover.build_cmd("hashcat", ["-a", "3", "?d"])))
+        self.assertFalse(Path("hashcat-cache").exists())
+
+    def test_every_batch_then_names_the_two_folders(self):
+        recover.keep_hashcat_files_here()
+        self.assertTrue(recover.hashcat_files_are_here())
+        self.assertTrue(self._names_both_folders(recover.build_cmd("hashcat", ["-a", "3", "?d"])))
+
+    def test_the_speed_probe_names_them_too(self):
+        # it reads the real word lists, and hashcat records each list it reads
+        recover.keep_hashcat_files_here()
+        self.hashcat_answers("Speed.#01........:   718.6 kH/s (0.08ms)")
+        recover.probe_speed("hashcat", ["-a", "0", "words.txt"])
+        self.assertTrue(self._names_both_folders(self.asked[0]))
+
+    def test_the_question_about_the_graphics_card_names_them_too(self):
+        recover._BACKEND_FLAGS = None
+        recover.keep_hashcat_files_here()
+        self.hashcat_answers("Backend Device ID #01\n")
+        recover.backend_flags("hashcat")
+        self.assertEqual(self.asked[0][:2], ["hashcat", "-I"])
+        self.assertTrue(self._names_both_folders(self.asked[0]))
+
+    def test_the_folders_are_named_without_the_path_to_them(self):
+        # hashcat starts in the working folder, and the command is shown on screen
+        recover.keep_hashcat_files_here()
+        cmd = recover.build_cmd("hashcat", ["-a", "3", "?d"])
+        self.assertFalse([word for word in cmd if self.folder in word])
+
+    def test_hashcat_needs_them_to_exist_so_they_are_made_empty(self):
+        recover.keep_hashcat_files_here()
+        for name in ("hashcat-cache", "hashcat-profile"):
+            self.assertTrue(Path(name).is_dir())
+            self.assertEqual(list(Path(name).iterdir()), [])
+
+    @unittest.skipIf(os.name == "nt", "Windows keeps no such permission bits")
+    def test_the_folders_are_for_this_user_only(self):
+        self.addCleanup(os.umask, os.umask(0o022))
+        recover.keep_hashcat_files_here()
+        for name in ("hashcat-cache", "hashcat-profile"):
+            self.assertEqual(stat.S_IMODE(Path(name).stat().st_mode), 0o700)
+
+    def test_what_was_in_them_before_is_removed(self):
+        # hashcat loads the compiled kernels it finds in its cache, and a
+        # working folder can arrive holding files this tool never wrote
+        planted = Path("hashcat-cache/kernels/m22500_a0-pure.0123.kernel")
+        planted.parent.mkdir(parents=True)
+        planted.write_bytes(b"not built by this hashcat")
+        Path("hashcat-profile/sessions/old.induct").mkdir(parents=True)
+        Path("hashcat-profile/sessions/old.induct/words").write_text("x")
+        recover.keep_hashcat_files_here()
+        for name in ("hashcat-cache", "hashcat-profile"):
+            self.assertEqual(list(Path(name).iterdir()), [])
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_a_link_under_one_of_the_names_is_removed_and_not_followed(self):
+        elsewhere = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
+        (elsewhere / "keep.txt").write_text("keep me")
+        Path("hashcat-cache").symlink_to(elsewhere, target_is_directory=True)
+        recover.keep_hashcat_files_here()
+        self.assertFalse(Path("hashcat-cache").is_symlink())
+        self.assertTrue(Path("hashcat-cache").is_dir())
+        self.assertEqual((elsewhere / "keep.txt").read_text(), "keep me")
+
+    def test_a_file_under_one_of_the_names_makes_way_for_the_folder(self):
+        Path("hashcat-profile").write_text("in the way")
+        recover.keep_hashcat_files_here()
+        self.assertTrue(Path("hashcat-profile").is_dir())
+
+    def test_a_folder_that_cannot_be_emptied_is_refused(self):
+        Path("hashcat-cache/kernels").mkdir(parents=True)
+        old = recover._shred_tree
+        recover._shred_tree = lambda root: 0
+        self.addCleanup(setattr, recover, "_shred_tree", old)
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover.keep_hashcat_files_here()
+        self.assertFalse(recover.hashcat_files_are_here())
+        self.assertFalse(self._names_both_folders(recover.build_cmd("hashcat", ["-a", "3", "?d"])))
 
 
 class Sha256Tests(unittest.TestCase):

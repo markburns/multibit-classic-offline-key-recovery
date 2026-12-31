@@ -51,6 +51,19 @@ def forge_wallet(password):
     Path("hash.txt").write_text(core.extract_hash("wallet.key") + "\n")
 
 
+def files_in_hashcats_own_folders():
+    """Every file in the folders hashcat keeps for itself when nothing tells
+    it where: one set for each user, or beside the program when it runs from
+    an unpacked archive or from Homebrew."""
+    home, program = Path.home(), Path(HASHCAT).resolve().parent
+    folders = [Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache") / "hashcat",
+               Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share") / "hashcat",
+               home / ".hashcat",
+               program / "sessions", program / "kernels", program / "cache",
+               program.parent / "share" / "hashcat" / "sessions"]
+    return {str(found) for folder in folders if folder.is_dir() for found in folder.rglob("*")}
+
+
 def sessionless(args):
     """The command for a batch that is not testing resume. Without a session of
     its own hashcat keeps hashcat.restore in its profile folder, outside the
@@ -259,6 +272,53 @@ class HashcatIntegrationTests(unittest.TestCase):
         self.assertIn("no match", blob, "the batch should run through to its end")
         self.assertIsNone(out)
         self.assertEqual(os.listdir(core.RUNS_DIR), [])
+
+    def _hashcat_keeps_its_files_here(self):
+        if not core.can_keep_its_files_here(HASHCAT):
+            self.skipTest("this hashcat cannot be told where to keep its files (new in hashcat 8)")
+        self.addCleanup(setattr, core, "_HASHCAT_FILES_HERE", False)
+        self.addCleanup(setattr, core, "_BACKEND_FLAGS", core._BACKEND_FLAGS)
+        core._BACKEND_FLAGS = None
+        core.keep_hashcat_files_here()
+
+    def test_told_to_keep_its_files_here_hashcat_leaves_none_in_its_own_folders(self):
+        # the list is new on every run, so hashcat has no entry for it anywhere
+        # and one written outside the working folder would show up as a new file
+        self._hashcat_keeps_its_files_here()
+        forge_wallet("sesame")
+        Path("words.txt").write_text(f"nope\n{os.urandom(12).hex()}\nsesame\n")
+        outside = files_in_hashcats_own_folders()
+        self._silence_ui()
+        args = ["-a", "0", "words.txt"]
+
+        core.backend_flags(HASHCAT)
+        core.probe_speed(HASHCAT, args)
+        found = ui.run_attack(HASHCAT, args, "x", count=None, confirm=False)
+
+        self.assertEqual(found, "sesame")
+        self.assertEqual(files_in_hashcats_own_folders() - outside, set())
+        kept = {str(path.relative_to(core.HASHCAT_CACHE))
+                for path in Path(core.HASHCAT_CACHE).rglob("*") if path.is_file()}
+        self.assertTrue([name for name in kept if "kernel" in name], kept)
+        self.assertTrue([name for name in kept if "wordlist" in name or "dictstat" in name], kept)
+        self.assertTrue(Path(core.HASHCAT_PROFILE, "sessions").is_dir())
+
+    def test_a_stopped_batch_is_picked_up_with_hashcats_files_kept_here(self):
+        # the two folders are named without a path, and a resumed hashcat
+        # changes into the folder its restore file names before it runs
+        self._needs_a_hashcat_that_resumes()
+        self._hashcat_keeps_its_files_here()
+        args, words = self._stopped_partway(password="zebra05000")
+        resumed = core.build_cmd(HASHCAT, args) + core.resume_flags(args, True)
+        self.assertIn("--restore-position", resumed)
+        self.assertIn(core.HASHCAT_CACHE, resumed)
+
+        words[5] = "zebra05"
+        Path("words.txt").write_text("\n".join(words) + "\n")
+        rc, _statuses, found = run_cmd(resumed)
+
+        self.assertIsNone(found, "the resumed run went back over the start of the list")
+        self.assertEqual(rc, 1, "the resumed run should reach the end of the list")
 
     def test_build_shape_chunk_symbols_common_word_cracks(self):
         # regression: "chunk + symbols + a common word" used to be rejected as

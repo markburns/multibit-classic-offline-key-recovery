@@ -35,9 +35,11 @@ and the full threat model - see the [Security audit](security-audit.md).
   folder is created private to your user (mode `0700`). The one thing outside it
   is hashcat's own cache and session files, which hashcat keeps under its cache
   and profile folders. The tool passes `--logfile-disable` so hashcat doesn't
-  log the run, and keeps hashcat's restore files in the working folder. What
-  still lands in hashcat's folders is listed under
-  [Wiping it all](everyday-use.md#wiping-it-all).
+  log the run, and keeps hashcat's restore files in the working folder. With
+  hashcat 8 or later it can keep the cache and session files there as well:
+  it does when the working folder is in RAM, and on disk when started with
+  `--hashcat-files-here`. What lands in hashcat's folders otherwise, and what
+  that option costs, is under [Wiping it all](everyday-use.md#wiping-it-all).
 - **It checks where that folder sits before using it.** Mode `0700` is a
   request, and a USB stick or SD card formatted FAT or exFAT ignores it; on
   Windows a folder outside your user folder is open to every account. In both

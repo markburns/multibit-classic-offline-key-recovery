@@ -608,9 +608,22 @@ def _names_the_hash(piece):
     return _HASH_TAG in piece or _HASH_TAG_HEX in piece.lower()
 
 
+class _NotFinished:
+    """What a batch returns when hashcat stopped before searching all of it.
+    It is no password, so it reads as false, and it is no "no match" either."""
+
+    def __bool__(self):
+        return False
+
+
+DID_NOT_FINISH = _NotFinished()
+
+
 def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                interruptible=False, skip=None, quiet=False, on_progress=None):
-    """Run one batch of password guesses. Return the cracked password or None.
+    """Run one batch of password guesses. Return the cracked password, None
+    when every guess was tried and none matched, or DID_NOT_FINISH when hashcat
+    stopped with an error.
 
     hashcat is chatty, which can look alarming. So we don't show its raw
     output. We ask it for a machine-readable status (--status-json), turn that
@@ -797,6 +810,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         show(paint(f"  hashcat stopped (code {rc}). See {DETAIL_LOG}.", YELLOW))
         log(f"    stopped, code {rc}")
         restore_path(args).unlink(missing_ok=True)
+        return DID_NOT_FINISH
     return None
 
 
@@ -1586,7 +1600,7 @@ def run_custom(argv):
     pw = run_attack(hashcat, args, "Custom attack", count=None, confirm=True)
     if pw:
         win(pw)
-    else:
+    elif pw is not DID_NOT_FINISH:
         say()
         say("  No match this time - it's recorded in runlog.txt. Try another shape.")
 
@@ -1967,7 +1981,7 @@ def multibit_nonlatin_fix(hashcat, wordlist):
     ]
     for args, suffix_len, title in attacks:
         pw = run_attack(hashcat, args, title, confirm=True)
-        if pw is not None:
+        if pw:
             return _multibit_hit(candidates, pw, suffix_len)
     rule()
     say("  No match from the non-Latin pass. If you remember more, add it")
@@ -2012,17 +2026,20 @@ def build_attempt(hashcat, frags, wordlist):
 
 
 def _run_built(hashcat, built, label, interruptible=False, quiet=False, on_progress=None):
-    """Run a compiled plan of any kind and return the cracked password or None."""
+    """Run a compiled plan of any kind and return what run_attack would: the
+    cracked password, None, or DID_NOT_FINISH if any part of it stopped."""
     if built["kind"] == "two":
         return run_attack(hashcat, built["args"], label, built["size"],
                           confirm=False, interruptible=interruptible,
                           quiet=quiet, on_progress=on_progress)
+    all_searched = True
     for plan in built["plans"]:
         pw = _run_plan(hashcat, plan, built["source"], interruptible=interruptible,
                        quiet=quiet, on_progress=on_progress)
         if pw:
             return pw
-    return None
+        all_searched = all_searched and pw is not DID_NOT_FINISH
+    return None if all_searched else DID_NOT_FINISH
 
 
 # ----------------------------------------------------------------------------
@@ -2342,6 +2359,12 @@ def _search_paused(hashcat, frontier, frags, wordlist, current=None, out_of_quic
         # unrecognised: redraw and ask again
 
 
+def _runnable(nodes, wordlist):
+    """The shapes among `nodes` that have what they read: one that takes words
+    from the list is left out when there is no list."""
+    return [node for node in nodes if wordlist or ("list",) not in node[0]]
+
+
 def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
                max_shapes=200, budget_seconds=None):
     """Search outward from the known shapes on its own: run the closest, cheapest
@@ -2358,7 +2381,7 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
     banner("Searching on its own")
     rates = dict(load_prefs().get("rates", {}))
     rates = _calibrate(hashcat, frags, wordlist, rates)
-    frontier = Frontier(seeds, shape_neighbours,
+    frontier = Frontier(seeds, lambda node: _runnable(shape_neighbours(node), wordlist),
                         lambda node: _node_seconds(node, frags, wordlist, rates),
                         ceiling=ceiling)
     resumable = can_resume(hashcat)
@@ -2397,6 +2420,14 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
             # its neighbours shouldn't be queued as if it had been fully searched.
             frontier.requeue(node)
             continue
+        if pw is DID_NOT_FINISH:
+            frontier.requeue(node)
+            _draw_coverage(frontier.snapshot(), frags, wordlist, resumable=resumable)
+            say(paint("  hashcat stopped before that shape was searched, so I have "
+                      "stopped too.", YELLOW))
+            say(f"  It is not counted as searched. {DETAIL_LOG} has what hashcat said.")
+            say("  Run me again once that is sorted and I carry on from this shape.")
+            return None
         ran += 1
         if pw:
             return pw

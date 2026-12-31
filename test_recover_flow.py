@@ -1537,6 +1537,48 @@ class HashcatIdentityTests(FlowHarness):
         self.assertEqual(self.said, [])
 
 
+class UnattendedSearchTests(FlowHarness):
+    def setUp(self):
+        super().setUp()
+        Path("frags-bases.txt").write_text("ab\n")
+        Path("frags.txt").write_text("ab\n")
+        Path("words.txt").write_text("x\ny\nz\n")
+        self.drawn = []
+        self.patch("_draw_coverage", lambda snapshot, *a, **k: self.drawn.append(
+            [entry["status"] for entry in snapshot]))
+        self.patch("_calibrate", lambda hashcat, frags, wordlist, rates: rates)
+        self.drive([])
+
+    def test_a_shape_hashcat_stopped_on_is_not_drawn_as_searched(self):
+        runs = []
+        self.patch("_run_built", lambda *a, **k: runs.append(a) or recover_ui.DID_NOT_FINISH)
+        self.assertIsNone(recover_ui.unattended("hc", "frags.txt", "words.txt"))
+        self.assertEqual(len(runs), 1)
+        self.assertNotIn("done", self.drawn[-1])
+        self.assertIn("hashcat stopped", self.prose())
+
+    def test_a_shape_that_found_nothing_is_drawn_as_searched(self):
+        self.patch("_run_built", lambda *a, **k: None)
+        recover_ui.unattended("hc", "frags.txt", "words.txt", max_shapes=1)
+        self.assertIn("done", self.drawn[-1])
+
+    def test_with_chunks_and_no_word_list_it_runs_what_it_can(self):
+        ran = []
+        self.patch("_run_built", lambda hashcat, built, *a, **k: ran.append(built))
+        self.patch("_search_paused", lambda *a, **k: ("quit", None))
+        self.assertIsNone(recover_ui.unattended("hc", "frags.txt", None, max_shapes=3))
+        self.assertTrue(ran)
+
+    def test_with_no_word_list_no_shape_that_reads_one_is_queued_or_ticked(self):
+        self.patch("_run_built", lambda *a, **k: None)
+        self.patch("_search_paused", lambda *a, **k: ("quit", None))
+        shown = []
+        self.patch("_draw_coverage", lambda snapshot, *a, **k: shown.extend(
+            entry["node"] for entry in snapshot))
+        recover_ui.unattended("hc", "frags.txt", None, max_shapes=3)
+        self.assertEqual([node for node in shown if ("list",) in node[0]], [])
+
+
 class SearchPauseTests(FlowHarness):
     class FakeFrontier:
         def __init__(self, parked=()):

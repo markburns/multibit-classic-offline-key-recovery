@@ -646,6 +646,30 @@ class SafeSecretTests(unittest.TestCase):
             lambda: recover_ui._print_wif("L1\x1b[2Jkey 2020-01-01"))
         self.assertNotIn("\x1b", printed)
 
+    REAL_KEY = "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn"
+    SHAPED_BUT_INVALID = "L4mXp2qR7sT9vWcZ3bN6dF8gH1jK5nQ4rS7tU2wX9yZ3aB6cD8eF"
+
+    def test_only_a_line_that_passes_the_key_check_is_shown_as_a_key(self):
+        printed = self._capture(lambda: recover_ui._print_wif(
+            f"{self.REAL_KEY} 2014-03-01T10:00:00Z\n"
+            f"{self.SHAPED_BUT_INVALID} 2014-03-02T10:00:00Z\n"))
+        self.assertIn(self.REAL_KEY, printed)
+        self.assertNotIn(self.SHAPED_BUT_INVALID, printed)
+        self.assertIn("1 other line in the file is not a valid key", printed)
+
+    def test_an_export_of_nothing_but_keys_gets_no_remark(self):
+        printed = self._capture(lambda: recover_ui._print_wif(f"{self.REAL_KEY} 2014-03-01\n"))
+        self.assertNotIn("not a valid key", printed)
+
+    def test_the_comment_header_is_not_printed_as_if_it_were_keys(self):
+        printed = self._capture(lambda: recover_ui._print_wif(
+            "# KEEP YOUR PRIVATE KEYS SAFE !\n"
+            f"{self.REAL_KEY} 2014-03-01T10:00:00Z\n"
+            "# End of private keys\n"))
+        key_lines = [line.strip() for line in printed.splitlines() if line.startswith("    ")]
+        self.assertEqual(key_lines, [self.REAL_KEY])
+        self.assertNotIn("not a valid key", printed)
+
 
 class FindHashcatGuardTests(unittest.TestCase):
     def setUp(self):

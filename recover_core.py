@@ -478,7 +478,7 @@ __all__ = [
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file", "_require_https", "unsafe_hashcat_args",
     "SEARCH_LONG_OPTIONS", "SEARCH_SHORT_FLAGS", "SEARCH_SHORT_VALUED",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
-    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "confirmed_wif", "decode_plain", "decrypt_best",
+    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best",
     "WS_CHARSET_HEX", "ws_trailings",
     "log", "load_prefs", "save_prefs", "_human",
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
@@ -828,17 +828,29 @@ def wif_checksum_ok(token):
     return hashlib.sha256(hashlib.sha256(body).digest()).digest()[:4] == checksum
 
 
+def wif_keys(text):
+    """The private keys in a decrypted export, in file order, and how many of
+    its other lines are not one. A line is a key only when its first word
+    passes the Base58Check test, so nothing else in the file is ever handed on
+    as a key. Blank lines and the '#' comment header MultiBit writes are
+    expected and not counted."""
+    keys, others = [], 0
+    for line in (text or "").splitlines():
+        words = line.split()
+        if not words or words[0].startswith("#"):
+            continue
+        if wif_checksum_ok(words[0]):
+            keys.append(words[0])
+        else:
+            others += 1
+    return keys, others
+
+
 def confirmed_wif(text):
-    """True if `text` holds at least one line whose first token is a checksum-valid
-    WIF key. Used at the reveal gate, so a wrong password's random output is never
-    shown as if it were the private key."""
-    if not text:
-        return False
-    for line in text.splitlines():
-        parts = line.split()
-        if parts and wif_checksum_ok(parts[0]):
-            return True
-    return False
+    """True if `text` holds at least one checksum-valid WIF key. Used at the
+    reveal gate, so a wrong password's random output is never shown as if it
+    were the private key."""
+    return bool(wif_keys(text)[0])
 
 
 def decode_plain(text):

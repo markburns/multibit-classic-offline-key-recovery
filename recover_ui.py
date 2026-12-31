@@ -774,13 +774,17 @@ def _print_wif(text_out):
     say("  Your private key(s) - WIF format, starting L/K/5.")
     say(paint("  ON SCREEN ONLY, not saved. Paste into your wallet's Sweep box:", RED))
     say()
-    for line in text_out.splitlines():
-        line = line.strip()
-        if line:
-            # A confirmed WIF is Base58Check (no control bytes), but render it
-            # through the same guard so a malformed one can never emit raw escapes.
-            shown, _ctrl = _safe_secret(line.split()[0])
-            say("    " + paint(shown, BOLD, GREEN))
+    keys, others = wif_keys(text_out)
+    for key in keys:
+        say("    " + paint(key, BOLD, GREEN))
+    if others:
+        say()
+        left_out = ("1 other line in the file is not a valid key, so it is not shown."
+                    if others == 1 else
+                    f"{others} other lines in the file are not valid keys, so they are not shown.")
+        say(paint("  " + left_out, YELLOW))
+        say("  If the sweep finds fewer coins than you expect, the file may be")
+        say("  damaged at that point.")
 
 
 SWEEP_HERE = "here"      # unlock the key and sign on this machine

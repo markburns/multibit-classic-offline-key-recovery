@@ -1831,6 +1831,32 @@ class ConfirmedWifTests(unittest.TestCase):
     def test_confirmed_wif_rejects_garbage(self):
         self.assertFalse(recover.confirmed_wif("\ufffd\x07q\x00nonsense"))
 
+    SHAPED_BUT_INVALID = "L4mXp2qR7sT9vWcZ3bN6dF8gH1jK5nQ4rS7tU2wX9yZ3aB6cD8eF"
+
+    def test_the_keys_of_an_export_come_back_in_file_order(self):
+        export = (f"{self.REAL_COMPRESSED} 2014-03-01T10:00:00Z\n"
+                  f"{self.REAL_UNCOMPRESSED} 2014-03-02T10:00:00Z\n")
+        self.assertEqual(recover.wif_keys(export),
+                         ([self.REAL_COMPRESSED, self.REAL_UNCOMPRESSED], 0))
+
+    def test_a_line_that_is_not_a_valid_key_is_counted_and_never_returned(self):
+        export = (f"{self.REAL_COMPRESSED} 2014-03-01T10:00:00Z\n"
+                  f"{self.SHAPED_BUT_INVALID} 2014-03-02T10:00:00Z\n"
+                  "something else entirely\n")
+        self.assertEqual(recover.wif_keys(export), ([self.REAL_COMPRESSED], 2))
+
+    def test_the_comment_header_multibit_writes_is_not_counted(self):
+        export = ("# KEEP YOUR PRIVATE KEYS SAFE !\n"
+                  "#\n"
+                  "\n"
+                  f"{self.REAL_COMPRESSED} 2014-03-01T10:00:00Z\n"
+                  "# End of private keys\n")
+        self.assertEqual(recover.wif_keys(export), ([self.REAL_COMPRESSED], 0))
+
+    def test_no_text_holds_no_keys(self):
+        self.assertEqual(recover.wif_keys(None), ([], 0))
+        self.assertEqual(recover.wif_keys(""), ([], 0))
+
 
 class SecureDeleteTests(unittest.TestCase):
     def setUp(self):

@@ -65,8 +65,11 @@ running when you stopped.
 
 hashcat 8 added `--restore-position`, which takes the position from its restore
 file, changes into the folder that file was written in, and runs the command
-the tool gives it. A batch therefore resumes only in the folder it was stopped
-in, and starts over if the folder has moved. Older versions can resume only
+the tool gives it. From that folder hashcat would read the wallet's hash and
+the lists, so the tool hands it a restore file only when the file names the
+folder the tool is in. A batch therefore resumes only in the folder it was
+stopped in, and starts over, with a line saying so, if the folder has been
+moved or copied. Older versions can resume only
 with `--restore`, which runs whatever command line the restore file holds. A
 file in the working folder would then choose hashcat's options, including the
 ones that write a found password to disk, and hashcat itself later fixed that

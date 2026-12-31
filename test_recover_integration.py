@@ -350,33 +350,32 @@ class HashcatIntegrationTests(unittest.TestCase):
             self.addCleanup(setattr, ui, name, old)
         return said
 
-    def test_resume_whose_files_have_moved_runs_the_batch_fresh(self):
-        # regression: hashcat's restore file pins the dir it was created in and
-        # jumps back there on resume. When state moved into ./tmp, resume looked
-        # for the word list in the OLD dir, hit 254, and the batch was lost.
-        # run_attack must notice the dead resume and run the batch from scratch.
+    def test_progress_saved_in_another_folder_is_not_picked_up(self):
+        # hashcat changes into the folder its restore file records and takes
+        # the wallet's hash, the lists and the folders for its own files from
+        # there. The file records another folder when this one was moved or
+        # copied, and when the file was planted. Here the other folder is
+        # whole, and its wallet's password lies in the part of the list still
+        # to search: a batch that went there would come back with it.
         self._needs_a_hashcat_that_resumes()
-        args, _words = self._stopped_partway()
-        base = os.getcwd()
+        args, words = self._stopped_partway()
+        stopped_in = os.getcwd()
         restore = core.restore_path(args)
 
-        # migrate state into ./tmp, exactly as the tool now does; base loses the
-        # word list, so resume (which jumps back to base) can't find it.
-        os.makedirs(os.path.join("tmp", core.RUNS_DIR), exist_ok=True)
-        shutil.copy("hash.txt", "tmp/hash.txt")
-        shutil.copy("r.rule", "tmp/r.rule")
-        shutil.move("words.txt", "tmp/words.txt")
-        shutil.copy(str(restore), os.path.join("tmp", str(restore)))
+        os.makedirs(os.path.join("tmp", core.RUNS_DIR))
+        for name in ("hash.txt", "r.rule", "words.txt", str(restore)):
+            shutil.copy(name, os.path.join("tmp", name))
+        forge_wallet(words[-1] + "000")
         os.chdir("tmp")
-        self.addCleanup(os.chdir, base)
+        self.addCleanup(os.chdir, stopped_in)
 
         said = self._silence_ui()
         out = ui.run_attack(HASHCAT, args, "x", count=None, confirm=False)
         blob = "\n".join(said)
-        self.assertIn("couldn't pick up", blob, "should notice the dead resume")
-        self.assertIn("no match", blob, "the fresh run should exhaust cleanly")
-        self.assertIsNone(out)
-        self.assertFalse(core.restore_path(args).exists(), "stale restore should be dropped")
+        self.assertIsNone(out, "the batch searched the folder its restore file named")
+        self.assertIn("belongs to another folder", blob)
+        self.assertIn("no match", blob, "run here from the start, the batch ends without a find")
+        self.assertFalse(core.restore_path(args).exists(), "the other folder's progress is dropped")
 
     def test_a_win_in_a_mask_file_can_be_shown_again_on_this_hashcat(self):
         # regression: showing the password again jumped back in with --skip,

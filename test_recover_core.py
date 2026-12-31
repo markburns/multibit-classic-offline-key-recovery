@@ -606,7 +606,71 @@ class SeenBatchTests(unittest.TestCase):
         self.assertFalse(recover._args_seen(args))
 
 
+def restore_file_recording(folder):
+    """A file laid out as hashcat lays out a restore file: a version number in
+    four bytes, the folder the batch ran in, in the next 256, and after them
+    the position reached."""
+    return (7).to_bytes(4, "little") + os.fsencode(folder).ljust(256, b"\0") + bytes(32)
+
+
 class ResumeFlagsTests(unittest.TestCase):
+    BATCH = ["-a", "3", "?d?d?d"]
+
+    def _progress_saved_in(self, folder):
+        kept = recover.restore_path(self.BATCH)
+        kept.write_bytes(restore_file_recording(folder))
+        return kept
+
+    def _another_folder(self):
+        other = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, other)
+        return other
+
+    def test_progress_saved_in_this_folder_is_picked_up(self):
+        kept = self._progress_saved_in(os.getcwd())
+        self.assertTrue(recover.recorded_in_this_folder(kept))
+        self.assertIn("--restore-position", recover.resume_flags(self.BATCH, True))
+
+    def test_progress_saved_in_another_folder_is_not_picked_up(self):
+        # on a resume hashcat changes into the folder the file records, and
+        # reads the wallet's hash, the lists and its own cache from there
+        kept = self._progress_saved_in(self._another_folder())
+        self.assertFalse(recover.recorded_in_this_folder(kept))
+        self.assertNotIn("--restore-position", recover.resume_flags(self.BATCH, True))
+        self.assertIn("--restore-file-path", recover.resume_flags(self.BATCH, True))
+
+    def test_a_folder_inside_this_one_is_another_folder_however_it_is_named(self):
+        os.mkdir("inside")
+        for named in ("inside", os.path.join(os.getcwd(), "inside")):
+            with self.subTest(named=named):
+                self.assertFalse(recover.recorded_in_this_folder(self._progress_saved_in(named)))
+
+    def test_progress_saved_in_a_folder_that_is_gone_is_not_picked_up(self):
+        kept = self._progress_saved_in(os.path.join(os.getcwd(), "gone"))
+        self.assertFalse(recover.recorded_in_this_folder(kept))
+
+    def test_a_file_too_short_to_record_a_folder_is_not_picked_up(self):
+        whole = restore_file_recording(os.getcwd())
+        kept = recover.restore_path(self.BATCH)
+        for held in (b"", b"x", whole[:259]):
+            with self.subTest(length=len(held)):
+                kept.write_bytes(held)
+                self.assertFalse(recover.recorded_in_this_folder(kept))
+
+    def test_no_file_and_a_folder_under_the_name_are_not_picked_up(self):
+        kept = recover.restore_path(self.BATCH)
+        self.assertFalse(recover.recorded_in_this_folder(kept))
+        kept.mkdir()
+        self.assertFalse(recover.recorded_in_this_folder(kept))
+
+    @unittest.skipIf(os.name == "nt", "needs a symlink to a folder")
+    def test_this_folder_by_another_of_its_names_is_this_folder(self):
+        # hashcat changes folder for any name that is not letter for letter
+        # its own, and for this one it arrives where it started
+        link = os.path.join(self._another_folder(), "link")
+        os.symlink(os.getcwd(), link)
+        self.assertTrue(recover.recorded_in_this_folder(self._progress_saved_in(link)))
+
     def setUp(self):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
@@ -631,7 +695,7 @@ class ResumeFlagsTests(unittest.TestCase):
         a = ["-a", "3", "?d?d?d"]
         self.assertNotIn("--restore-position", recover.resume_flags(a, True))
         self.assertIn("--session", recover.resume_flags(a, True))
-        recover.restore_path(a).write_text("x")       # as if a run was interrupted
+        self._progress_saved_in(os.getcwd())          # as if a run was interrupted
         self.assertIn("--restore-position", recover.resume_flags(a, True))
 
     def test_a_hashcat_that_cannot_resume_is_told_to_keep_no_restore_file(self):
@@ -642,7 +706,7 @@ class ResumeFlagsTests(unittest.TestCase):
 
     def test_the_stored_command_is_never_run(self):
         a = ["-a", "3", "?d?d?d"]
-        recover.restore_path(a).write_text("x")
+        self._progress_saved_in(os.getcwd())
         for resumable in (True, False):
             self.assertNotIn("--restore", recover.resume_flags(a, resumable))
 

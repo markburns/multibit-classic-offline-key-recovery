@@ -577,7 +577,7 @@ __all__ = [
     "record_speed", "last_speed", "human_duration",
     "_file_fingerprint", "_signature", "_batch_signature", "_args_seen", "_batch_completed",
     "_batch_cracked", "_batch_crack_position", "_amplifier",
-    "restore_path", "resume_flags", "can_resume", "_escape_literal",
+    "restore_path", "resume_flags", "recorded_in_this_folder", "can_resume", "_escape_literal",
     "can_keep_its_files_here", "keep_hashcat_files_here", "hashcat_files_are_here",
     "hashcat_files_flags",
     "describe_shape", "_length_choices", "_mask_of", "_enumerate_side", "shape_within",
@@ -1695,18 +1695,65 @@ def restore_path(args):
     return Path(RUNS_DIR) / f"{_restore_key(args)}.restore"
 
 
+# hashcat's restore file opens with a version number in four bytes. The folder
+# the batch ran in follows as a C string in the next 256, of which hashcat
+# reads 255 at most (restore_data_t in its types.h, read_restore in restore.c).
+_FOLDER_FIELD_ENDS = 260
+_FOLDER_AS_HASHCAT_READS_IT = slice(4, 259)
+
+
+def _folder_recorded_in(restore_file):
+    """The folder a restore file records, in the bytes hashcat would hand to
+    chdir(), or None for a file too short to hold one."""
+    try:
+        with open(restore_file, "rb") as f:
+            start = f.read(_FOLDER_FIELD_ENDS)
+    except OSError:
+        return None
+    if len(start) < _FOLDER_FIELD_ENDS:
+        return None
+    return start[_FOLDER_AS_HASHCAT_READS_IT].split(b"\0", 1)[0]
+
+
+def _path_as_the_system_reads_it(named):
+    """chdir() on Windows reads a path's bytes in the system's code page,
+    where Python would read them as UTF-8."""
+    return named.decode("mbcs") if os.name == "nt" else named
+
+
+def recorded_in_this_folder(restore_file):
+    """True if the restore file records the folder the tool is in now, under
+    any of that folder's names.
+
+    On a resume hashcat changes into the folder its restore file records and
+    takes everything its command line names from there: the wallet's hash,
+    the lists, and the folders for its own files. A file that records another
+    folder came here when its folder was moved or copied, or was planted.
+    Either way the position in it is not one a batch in this folder reached,
+    and with a folder planted to go with it the batch would search another
+    wallet and load compiled kernels this tool never emptied out."""
+    named = _folder_recorded_in(restore_file)
+    if named is None:
+        return False
+    try:
+        return os.path.samefile(_path_as_the_system_reads_it(named), os.curdir)
+    except (OSError, ValueError):
+        return False
+
+
 def resume_flags(args, resumable):
     """Flags that make a run resumable, and pick up where it left off if it was
     stopped before. --restore-position takes the keyspace position from the
     restore file, changes into the folder recorded there, and runs our command
     (not --restore, which in hashcat 8 just prints the stored command and
-    stops). A hashcat that cannot resume (see can_resume) is told
-    to keep no restore file at all, since nothing would ever read it."""
+    stops). So it is passed only for a file that records this folder. A
+    hashcat that cannot resume (see can_resume) is told to keep no restore
+    file at all, since nothing would ever read it."""
     if not resumable:
         return ["--restore-disable"]
     rp = restore_path(args)
     flags = ["--session", _restore_key(args), "--restore-file-path", str(rp)]
-    if rp.exists():
+    if recorded_in_this_folder(rp):
         flags.append("--restore-position")
     return flags
 

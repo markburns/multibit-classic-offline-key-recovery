@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 
 import recover_ui
+from test_recover_core import restore_file_recording
 
 
 # The private key 1 in WIF, a public test value: it passes the Base58Check test
@@ -458,7 +459,7 @@ class ResumeRetryTests(FlowHarness):
         Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
         args = ["-a", "0", "rockyou.txt", "-r", "shape.rule"]
         rp = recover_ui.restore_path(args)
-        rp.write_text("x")                       # a restore file exists -> resume tried
+        rp.write_bytes(restore_file_recording(os.getcwd()))    # a restore file -> resume tried
         self.drive([])
         self.patch("_show_progress", lambda *a, **k: None)
         self.patch("_progress_line", lambda *a, **k: "")
@@ -475,7 +476,7 @@ class ResumeRetryTests(FlowHarness):
         calls = []
         Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
         args = ["-a", "0", "rockyou.txt", "-r", "shape.rule"]
-        recover_ui.restore_path(args).write_text("x")
+        recover_ui.restore_path(args).write_bytes(restore_file_recording(os.getcwd()))
         self.drive([])
         self.patch("_show_progress", lambda *a, **k: None)
         self.patch("_progress_line", lambda *a, **k: "")
@@ -484,6 +485,25 @@ class ResumeRetryTests(FlowHarness):
         fresh = [c for c in calls if "-m" in c][1]
         self.assertEqual(fresh[fresh.index("--restore-file-path") + 1],
                          str(recover_ui.restore_path(args)))
+
+    def test_progress_saved_in_another_folder_is_set_aside_and_the_batch_runs_here(self):
+        calls = []
+        Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
+        args = ["-a", "0", "rockyou.txt", "-r", "shape.rule"]
+        elsewhere = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, elsewhere)
+        kept = recover_ui.restore_path(args)
+        kept.write_bytes(restore_file_recording(elsewhere))
+        self.drive([])
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", self._fake_popen(calls), obj=recover_ui.subprocess)
+        recover_ui.run_attack("hashcat", args, "x", count=None, confirm=False)
+        (batch,) = [c for c in calls if "-m" in c]
+        self.assertNotIn("--restore-position", batch)
+        self.assertIn("belongs to another folder", self.prose())
+        self.assertNotIn("picking up", self.prose())
+        self.assertFalse(kept.exists())
 
     def test_a_clean_run_is_not_retried(self):
         calls = []
@@ -657,7 +677,7 @@ class TypedTextReachesHashcatInAFileTests(FlowHarness):
 
     def test_a_resume_that_fails_runs_fresh_from_the_file_as_well(self):
         Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
-        recover_ui.restore_path(self.TYPED).write_text("x")
+        recover_ui.restore_path(self.TYPED).write_bytes(restore_file_recording(os.getcwd()))
         self.commands = commands = []
         self.patch("Popen", ResumeRetryTests._fake_popen(self, commands),
                    obj=recover_ui.subprocess)

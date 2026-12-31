@@ -797,6 +797,16 @@ def _guesses_tried(searched, offset, count, every_mask_ran):
     return (offset + searched) or (count or 0)
 
 
+def _set_aside_progress_saved_elsewhere(args):
+    """Remove this batch's restore file if it records another folder (see
+    recorded_in_this_folder). True if there was one."""
+    kept = restore_path(args)
+    if recorded_in_this_folder(kept) or not os.path.lexists(kept):
+        return False
+    secure_delete(kept)
+    return True
+
+
 def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                interruptible=False, skip=None, quiet=False, on_progress=None):
     """Run one batch of password guesses. Return the cracked password, None
@@ -869,6 +879,9 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         cmd = build_cmd(hashcat, given) + ["--restore-disable"]
         cmd += [] if from_the_start else ["--skip", str(skip)]
     else:
+        if resumable and _set_aside_progress_saved_elsewhere(args):
+            show(paint("  ⤸ the progress saved for this batch belongs to another folder, so the"
+                       " batch runs from its start", DIM))
         resume = resume_flags(args, resumable)
         resuming = "--restore-position" in resume
         cmd = build_cmd(hashcat, given) + resume

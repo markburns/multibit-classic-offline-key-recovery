@@ -2894,6 +2894,65 @@ class AFolderThatIsALinkTests(unittest.TestCase):
         self.assertEqual(theirs.read_text(), "keep me")
 
 
+
+class AFileWithASecondNameTests(unittest.TestCase):
+    """A file can be reached under a second name somewhere else (a hard
+    link). Both names are the one file, so overwriting it under this name
+    destroys it under the other: a word list linked into the working folder
+    to save a copy, or the wallet file itself."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        self.addCleanup(setattr, recover, "_HASHCAT_FILES_HERE", recover._HASHCAT_FILES_HERE)
+        self.work = self.d / "work"
+        self.work.mkdir()
+        self.elsewhere = self.d / "kept-elsewhere.txt"
+        self.elsewhere.write_text("the only copy")
+
+    def _also_named(self, name):
+        here = self.work / name
+        here.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.link(self.elsewhere, here)
+        except (OSError, NotImplementedError) as e:
+            self.skipTest(f"this folder takes no hard links: {e}")
+        return here
+
+    def test_removing_it_here_leaves_it_whole_under_its_other_name(self):
+        here = self._also_named("rockyou.txt")
+        self.assertTrue(recover.secure_delete(here))
+        self.assertFalse(here.exists())
+        self.assertEqual(self.elsewhere.read_text(), "the only copy")
+
+    def test_a_wipe_leaves_it_whole_under_its_other_name(self):
+        self._also_named("wallet.key")
+        (self.work / "hash.txt").write_text("x")
+        self.assertEqual(recover._shred_tree(self.work), 2)
+        self.assertFalse(self.work.exists())
+        self.assertEqual(self.elsewhere.read_text(), "the only copy")
+
+    def test_emptying_hashcats_folders_leaves_it_whole_under_its_other_name(self):
+        os.chdir(self.work)
+        self._also_named(os.path.join(recover.HASHCAT_CACHE, "kernels", "planted.kernel"))
+        recover.keep_hashcat_files_here()
+        self.assertEqual(os.listdir(recover.HASHCAT_CACHE), [])
+        self.assertEqual(self.elsewhere.read_text(), "the only copy")
+
+    def test_a_working_folder_that_holds_one_is_refused_and_told_what_to_do(self):
+        here = self._also_named("wallet.key")
+        with self.assertRaises(recover.UnsafeWorkdir) as refused:
+            recover._refuse_links_inside(self.work)
+        self.assertIn(str(here), str(refused.exception))
+        self.assertIn("copy", str(refused.exception))
+
+    def test_a_working_folder_of_files_with_one_name_each_is_accepted(self):
+        (self.work / "hash.txt").write_text("x")
+        (self.work / "runs").mkdir()
+        recover._refuse_links_inside(self.work)
+
+
 @unittest.skipUnless(os.name == "nt", "a directory junction is a Windows thing")
 class JunctionTests(unittest.TestCase):
     """On Windows a folder can be a junction: a link to another folder that

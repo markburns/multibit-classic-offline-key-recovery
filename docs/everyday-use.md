@@ -124,6 +124,12 @@ The wipe only ever touches that working folder — never the directory you launc
 from, your tool copy, or anything above it. The `--reveal` step writes nothing to
 disk, so there it has nothing to wipe and doesn't ask.
 
+A file can have a second name in another folder (a hard link). The two names
+are one file, so overwriting it in `tmp/` would destroy it under the other name
+as well. The wipe removes such a file from `tmp/` and leaves its contents
+alone, and the tool will not start in a working folder that holds one: put a
+copy there in its place.
+
 hashcat keeps files of its own as well, and where it keeps them decides whether
 the wipe reaches them.
 

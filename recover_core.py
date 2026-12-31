@@ -128,6 +128,21 @@ def _is_a_link(path):
     return bool(marked and info.st_reparse_tag & _STANDS_FOR_ANOTHER_PATH)
 
 
+def _named_twice(info):
+    return stat.S_ISREG(info.st_mode) and info.st_nlink > 1
+
+
+def _has_a_second_name(path):
+    """True for a file that can also be reached under another name (a hard
+    link). The two names are one file, so whatever is written to it here, or
+    overwritten in a wipe, changes under the other name too. No link test
+    sees one: each name is an ordinary file."""
+    try:
+        return _named_twice(os.lstat(path))
+    except OSError:
+        return False
+
+
 def _own_private_dir(d):
     """Create `d` (and parents) owned only by us, mode 0700, or raise
     UnsafeWorkdir if something already there isn't safely ours. A plain
@@ -155,9 +170,10 @@ def _own_private_dir(d):
 
 
 def _refuse_links_inside(d):
-    """Raise UnsafeWorkdir if anything under `d` is a link (_is_a_link). The
-    tool never creates one, and it writes to fixed names in here (hash.txt, the
-    logs, the downloaded list), so a link waiting under one of those names in a
+    """Raise UnsafeWorkdir if anything under `d` is a link (_is_a_link) or a
+    file with a second name somewhere else (_has_a_second_name). The tool
+    never creates either, and it writes to fixed names in here (hash.txt, the
+    logs, the downloaded list), so one waiting under one of those names in a
     folder that came with the wallet would send that write to a file somewhere
     else. A folder that is a link is refused before os.walk goes into it."""
     for root, dirs, files in os.walk(d):
@@ -166,6 +182,10 @@ def _refuse_links_inside(d):
             if _is_a_link(path):
                 raise UnsafeWorkdir(
                     f"{path} is a link to somewhere else, which I never create")
+            if _has_a_second_name(path):
+                raise UnsafeWorkdir(
+                    f"{path} has a second name somewhere else (a hard link), which "
+                    "I never create. Put a copy of the file here in its place")
 
 
 def _is_inside(folder, parent):
@@ -323,13 +343,13 @@ def secure_delete(path):
     """Overwrite a file with random bytes, then remove it. Best effort: the
     overwrite is skipped on any error, and on an SSD or USB stick it is not a
     guarantee (wear-levelling can leave the old bytes in a spare block). A
-    link is only removed: overwriting through it would destroy a file that
-    lives outside the working folder. Returns True if the file is gone
-    afterwards."""
+    link is only removed, and so is a file that has a second name somewhere
+    else: overwriting either would destroy a file that lives outside the
+    working folder. Returns True if the file is gone afterwards."""
     path = Path(path)
     try:
         info = path.lstat()
-        if stat.S_ISREG(info.st_mode):
+        if stat.S_ISREG(info.st_mode) and not _named_twice(info):
             _overwrite_with_random(path, info.st_size)
     except OSError:
         pass

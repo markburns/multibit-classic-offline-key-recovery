@@ -513,6 +513,10 @@ class MultibitHitTests(unittest.TestCase):
         hit = recover_ui._multibit_hit(cands, self._found("caf\u00e92013"), 4)
         self.assertEqual(hit, "caf\u00e92013")
 
+    def test_a_suffix_shorter_than_the_mask_is_reattached_too(self):
+        hit = recover_ui._multibit_hit(["th\u00e9", "caf\u00e9"], self._found("caf\u00e9!"), 2)
+        self.assertEqual(hit, "caf\u00e9!")
+
     def test_unreconstructable_falls_back_to_hashcats_text(self):
         hit = recover_ui._multibit_hit(["caf\u00e9"], "something-else", None)
         self.assertEqual(hit, "something-else")

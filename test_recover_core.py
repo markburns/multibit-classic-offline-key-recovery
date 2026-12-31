@@ -281,6 +281,25 @@ class FastWordmaskTests(unittest.TestCase):
         self.assertEqual(Path(recover.MASK_FILE).read_text().split(),
                          ["cat?a?a?a", "dog?a?a?a"])
 
+    def test_a_mask_that_grows_is_written_out_one_length_to_a_line(self):
+        self._dir()
+        Path("frags.txt").write_text("cat\ndog\n")
+        out = recover._fast_wordmask(["--increment", "-a", "6", "frags.txt", "?d?d?d"])
+        self.assertEqual(out, ["-a", "3", recover.MASK_FILE])
+        self.assertEqual(Path(recover.MASK_FILE).read_text().split(),
+                         ["cat?d", "cat?d?d", "cat?d?d?d", "dog?d", "dog?d?d", "dog?d?d?d"])
+
+    def test_a_growing_mask_with_limits_of_its_own_is_left_to_hashcat(self):
+        self._dir()
+        Path("frags.txt").write_text("cat\n")
+        args = ["--increment", "--increment-min", "2", "-a", "6", "frags.txt", "?d?d?d"]
+        self.assertEqual(recover._fast_wordmask(args), args)
+
+    def test_a_growing_mask_counts_every_length(self):
+        self.assertEqual(recover.growing_mask_keyspace("?d?d?d?d"), 10 + 100 + 1000 + 10000)
+        self.assertEqual(recover.growing_mask_keyspace("?s?s"), 33 + 33 * 33)
+        self.assertEqual(recover.growing_mask_keyspace("x??"), 1 + 1)
+
     def test_custom_charset_moves_into_the_mask_file(self):
         # hashcat rejects --custom-charsetX with a mask FILE, so the charset has
         # to be inlined as a leading column, not left on the command line.

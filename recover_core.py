@@ -471,7 +471,7 @@ __all__ = [
     "sync_service_for", "SYNC_FOLDER_NAMES",
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
     "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",
-    "FRAG_ENDINGS_FILE", "MASK_FILE",
+    "FRAG_ENDINGS_FILE", "MASK_FILE", "growing_mask_keyspace",
     "SMALL_BASE", "MALWARE_PHRASE", "THANKS_CONTACT", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
     "read_pinned_checksum", "resolve_tool", "_inside_workdir", "platform_label", "_wants_ignore_opencl",
@@ -1002,6 +1002,22 @@ def mask_keyspace(mask):
     return total
 
 
+def _mask_lengths(mask):
+    """The mask at every length hashcat's --increment would try: its first
+    position alone, its first two, and so on up to all of it."""
+    positions, at = [], 0
+    while at < len(mask):
+        step = 2 if mask[at] == "?" and at + 1 < len(mask) else 1
+        positions.append(mask[at:at + step])
+        at += step
+    return ["".join(positions[:length]) for length in range(1, len(positions) + 1)]
+
+
+def growing_mask_keyspace(mask):
+    """How many strings a mask matches when it runs with --increment."""
+    return sum(mask_keyspace(shorter) for shorter in _mask_lengths(mask))
+
+
 _LINE_COUNTS = {}
 
 
@@ -1301,8 +1317,10 @@ def _fast_wordmask(args):
 
     hashcat rejects --custom-charsetX (-1 ?l?u) alongside a mask FILE, so any
     custom charsets move INTO the file as leading comma columns on each line
-    (?l?u,word?1?1) instead of staying on the command line. Anything that isn't
-    this shape is returned unchanged."""
+    (?l?u,word?1?1) instead of staying on the command line. A mask that grows
+    (--increment) is written out one length to a line, so the file says what is
+    searched whatever the installed hashcat makes of --increment beside a mask
+    file. Anything that isn't this shape is returned unchanged."""
     if "-a" not in args or "--hex-charset" in args:
         return args          # a hex-charset hybrid (the whitespace pass) can't be
         #                      folded into a comma-column mask file; run it as-is
@@ -1319,9 +1337,15 @@ def _fast_wordmask(args):
         return args          # a raw-byte list (the MultiBit non-Latin one): let
         #                      hashcat read it natively instead of rewriting it
     charsets, kept = _split_custom_charsets(args[:i])
+    masks = [mask]
+    if "--increment" in kept or "-i" in kept:
+        if any(option.startswith("--increment-") for option in kept):
+            return args
+        kept = [option for option in kept if option not in ("--increment", "-i")]
+        masks = _mask_lengths(mask)
     prefix = "".join(c + "," for c in charsets)
     words = [w for w in text.splitlines() if w]
-    lines = [prefix + _mask_escape(w) + mask for w in words]
+    lines = [prefix + _mask_escape(w) + m for w in words for m in masks]
     if any(line.startswith("#") for line in lines):
         return args          # a .hcmask line starting with '#' is read as a
         #                      comment and dropped; run as -a 6 so the chunk (e.g.

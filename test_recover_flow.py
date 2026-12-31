@@ -1537,6 +1537,38 @@ class HashcatIdentityTests(FlowHarness):
         self.assertEqual(self.said, [])
 
 
+class FirstRunBatchTests(FlowHarness):
+    def setUp(self):
+        super().setUp()
+        Path("frags.txt").write_text("hunter\nHunter\nHUNTER\n")
+        Path("words.txt").write_text("dragon\n")
+        self.batches = recover_ui._first_run_batches("frags.txt", "words.txt")
+
+    def batch(self, words):
+        return next(batch for batch in self.batches if words in batch[2])
+
+    def test_up_to_four_digits_tries_one_two_three_and_four(self):
+        args, _needs_chunks, _title, count, example = self.batch("up to 4 digits")
+        recover_ui._fast_wordmask(args)
+        masks = Path(recover_ui.MASK_FILE).read_text().split()
+        for length in ("hunter?d", "hunter?d?d", "hunter?d?d?d", "hunter?d?d?d?d"):
+            self.assertIn(length, masks)
+        self.assertEqual(count, 3 * 11110)
+        self.assertIn("hunter2013, Hunter07", example)
+
+    def test_one_or_two_symbols_tries_one_and_two(self):
+        args, _needs_chunks, _title, count, example = self.batch("one or two symbols")
+        recover_ui._fast_wordmask(args)
+        masks = Path(recover_ui.MASK_FILE).read_text().split()
+        self.assertIn("hunter?s", masks)
+        self.assertIn("hunter?s?s", masks)
+        self.assertEqual(count, 3 * (33 + 33 * 33))
+
+    def test_every_first_run_batch_is_one_the_argument_check_lets_through(self):
+        for args, *_ in self.batches:
+            self.assertEqual(recover_ui.unsafe_hashcat_args(args), [], args)
+
+
 class UnattendedSearchTests(FlowHarness):
     def setUp(self):
         super().setUp()

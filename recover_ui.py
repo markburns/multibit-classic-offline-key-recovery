@@ -1463,11 +1463,11 @@ ATTACK_EXAMPLES = [
     ("a chunk you remember, then a word from the list",
      ["-a", "0", "rockyou.txt", "-r", "frags-prepend.rule"]),
     ("your chunks, then up to 4 digits (a year or PIN)",
-     ["-a", "6", "frags.txt", "?d?d?d?d"]),
+     ["--increment", "-a", "6", "frags.txt", "?d?d?d?d"]),
     ("a couple of digits, then your chunk",
      ["-a", "7", "?d?d", "frags.txt"]),
     ("your chunks, then one or two symbols",
-     ["-a", "6", "frags.txt", "?s?s"]),
+     ["--increment", "-a", "6", "frags.txt", "?s?s"]),
     ("a different wordlist you downloaded (edit the name)",
      ["-a", "0", "other-list.txt", "-r", "rules/mutations.rule"]),
     ("pure brute force: 8 lowercase letters - SLOW, narrow it first",
@@ -1924,10 +1924,11 @@ def _multibit_hit(candidates, found_pw, suffix_len):
     surrogateescape round-trip; we compare in the byte domain, where the match
     is exact."""
     found = found_pw.encode("utf-8", "surrogateescape")
-    suffix = found[-suffix_len:] if suffix_len else b""
-    for cand in candidates:
-        if multibit_truncate(cand) + suffix == found:
-            return cand + suffix.decode("latin-1")
+    for length in range(suffix_len or 0, -1, -1):
+        suffix = found[len(found) - length:]
+        for cand in candidates:
+            if multibit_truncate(cand) + suffix == found:
+                return cand + suffix.decode("latin-1")
     return found.decode("utf-8", "replace")
 
 
@@ -1976,7 +1977,7 @@ def multibit_nonlatin_fix(hashcat, wordlist):
          "your remembered text, MultiBit-encoded"),
         (["-a", "6", MULTIBIT_WORDLIST, "?d?d?d?d"], 4,
          "then 4 digits (a year or PIN)"),
-        (["-a", "6", MULTIBIT_WORDLIST, "?s?s"], 2,
+        (["--increment", "-a", "6", MULTIBIT_WORDLIST, "?s?s"], 2,
          "then one or two symbols"),
     ]
     for args, suffix_len, title in attacks:
@@ -2809,6 +2810,54 @@ def _say_how_to_read_a_batch(resumable):
     say("  a few seconds of graphics-card setup per batch is normal; the guessing is fast")
 
 
+def _first_run_batches(frags, wordlist):
+    """The first-run batches in the order they run, each as (hashcat arguments,
+    whether it needs chunks, title, how many guesses, a few examples)."""
+    n_words = count_lines(wordlist)
+    n_frags = count_lines(frags) if frags else 0
+    n_rules = rule_count(RULES)
+    c1, c2, c3 = _sample_chunks(frags)
+
+    # Ordered by what to try first. When you've given fragments we lead with the
+    # batches that USE them - the cheap, high-signal shapes you told us you
+    # remember - then fall back to the plain whole-list sweeps. With no fragments
+    # only those two plain-list batches run; needs_frags filters the rest out.
+    # Each row: args, needs_frags, title, keyspace, a few example passwords.
+    batches = [
+        (["--increment", "-a", "6", frags, "?d?d?d?d"], True,
+         "a chunk you remember, then up to 4 digits (a year or PIN).",
+         n_frags * growing_mask_keyspace("?d?d?d?d"),
+         f"{c1}2013, {c2}07, {c3}1984"),
+        (["--increment", "-a", "6", frags, "?s?s"], True,
+         "a chunk you remember, then one or two symbols.",
+         n_frags * growing_mask_keyspace("?s?s"),
+         f"{c1}!, {c2}!@, {c3}#"),
+        (["-1", WS_CHARSET_HEX, "--hex-charset", "--increment", "-a", "6", frags, "?1?1"], True,
+         "a chunk you remember, then a stray space, tab or line break\n"
+         "  (an invisible slip from pasting - MultiBit kept those bytes).",
+         n_frags * (4 + 4 * 4),
+         f"'{c1} ', '{c2}' + a line break, '{c3}' + tab"),
+        (["-a", "0", wordlist, "-r", FRAG_RULE_FILE], True,
+         "a chunk you remember, then a word from the list.",
+         n_frags * n_words,
+         f"{c1}sunshine, {c2}dragon, {c3}london"),
+        (["-a", "0", frags, "-r", FRAG_RULE_FILE], True,
+         "one chunk you remember, then another chunk.",
+         n_frags * n_frags,
+         f"{c1}{c2}, {c2}{c3}, {c3}{c1}"),
+        (["-a", "0", wordlist], False,
+         "every password in the list, as-is.",
+         n_words,
+         "sunshine, liverpool, butterfly"),
+        (["-a", "0", wordlist, "-r", str(RULES)], False,
+         "every list word, plus common tweaks\n"
+         "  (capitals, a number or symbol on the end, letter-to-number swaps).",
+         n_words * n_rules,
+         "Sunshine, sunshine1, sunshine!, sunsh1ne"),
+    ]
+    return batches
+
+
 def first_run_setup(hashcat):
     """Set up a wallet the first time: read the .key, get the word list, gather
     the chunks, then run the cheap common shapes once. Returns a cracked
@@ -2837,51 +2886,9 @@ def first_run_setup(hashcat):
     say()
     _say_how_to_read_a_batch(can_resume(hashcat))
 
-    n_words = count_lines(wordlist)
-    n_frags = count_lines(frags) if frags else 0
-    n_rules = rule_count(RULES)
     if frags:
         write_prepend_rules(frags)          # chunk-prepend rules for the chunk+word batches
-
-    c1, c2, c3 = _sample_chunks(frags)
-
-    # Ordered by what to try first. When you've given fragments we lead with the
-    # batches that USE them - the cheap, high-signal shapes you told us you
-    # remember - then fall back to the plain whole-list sweeps. With no fragments
-    # only those two plain-list batches run; needs_frags filters the rest out.
-    # Each row: args, needs_frags, title, keyspace, a few example passwords.
-    batches = [
-        (["-a", "6", frags, "?d?d?d?d"], True,
-         "a chunk you remember, then up to 4 digits (a year or PIN).",
-         n_frags * mask_keyspace("?d?d?d?d"),
-         f"{c1}2013, {c2}07, {c3}1984"),
-        (["-a", "6", frags, "?s?s"], True,
-         "a chunk you remember, then one or two symbols.",
-         n_frags * mask_keyspace("?s?s"),
-         f"{c1}!, {c2}!@, {c3}#"),
-        (["-1", WS_CHARSET_HEX, "--hex-charset", "--increment", "-a", "6", frags, "?1?1"], True,
-         "a chunk you remember, then a stray space, tab or line break\n"
-         "  (an invisible slip from pasting - MultiBit kept those bytes).",
-         n_frags * (4 + 4 * 4),
-         f"'{c1} ', '{c2}' + a line break, '{c3}' + tab"),
-        (["-a", "0", wordlist, "-r", FRAG_RULE_FILE], True,
-         "a chunk you remember, then a word from the list.",
-         n_frags * n_words,
-         f"{c1}sunshine, {c2}dragon, {c3}london"),
-        (["-a", "0", frags, "-r", FRAG_RULE_FILE], True,
-         "one chunk you remember, then another chunk.",
-         n_frags * n_frags,
-         f"{c1}{c2}, {c2}{c3}, {c3}{c1}"),
-        (["-a", "0", wordlist], False,
-         "every password in the list, as-is.",
-         n_words,
-         "sunshine, liverpool, butterfly"),
-        (["-a", "0", wordlist, "-r", str(RULES)], False,
-         "every list word, plus common tweaks\n"
-         "  (capitals, a number or symbol on the end, letter-to-number swaps).",
-         n_words * n_rules,
-         "Sunshine, sunshine1, sunshine!, sunsh1ne"),
-    ]
+    batches = _first_run_batches(frags, wordlist)
 
     # a batch whose args reference a missing word list (None) can't run; skip it
     runnable = [b for b in batches if (frags or not b[1]) and None not in b[0]]

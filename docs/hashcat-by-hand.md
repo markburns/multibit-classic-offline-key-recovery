@@ -55,7 +55,7 @@ hashcat -m 22500 hash.txt -a 0 rockyou.txt -r rules/mutations.rule --potfile-dis
 hashcat -m 22500 hash.txt -a 0 rockyou.txt -r frags-prepend.rule --potfile-disable --logfile-disable
 
 # your chunks, then up to 4 digits (a year or a PIN)
-hashcat -m 22500 hash.txt -a 6 frags.txt '?d?d?d?d' --potfile-disable --logfile-disable
+hashcat -m 22500 hash.txt -a 6 frags.txt '?d?d?d?d' --increment --potfile-disable --logfile-disable
 
 # a couple of digits, then your chunk
 hashcat -m 22500 hash.txt -a 7 '?d?d' frags.txt --potfile-disable --logfile-disable

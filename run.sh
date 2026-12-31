@@ -4,6 +4,10 @@
 #
 # Run it from this folder with:   sh run.sh
 
+# With CDPATH set, cd looks for a relative folder in the places it lists before
+# the current one, and would land in another folder of the same name.
+unset CDPATH
+
 case "$0" in
     */*) DIR=${0%/*} ;;
     *) DIR=. ;;
@@ -32,10 +36,14 @@ IFS=$old_ifs
 PATH=${elsewhere:-/usr/bin:/bin}
 export PATH
 
+# -E -s -S on every Python started here, the version check included: no
+# PYTHON* variables and no installed package. A bad package leaves startup code
+# (a .pth file, a sitecustomize) that every Python process runs, and here it
+# would run inside this folder a moment before the tool does.
 PY=""
 for candidate in python3 python; do
     if command -v "$candidate" >/dev/null 2>&1 &&
-       "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info[0] == 3 else 1)' 2>/dev/null
+       "$candidate" -E -s -S -c 'import sys; raise SystemExit(0 if sys.version_info[0] == 3 else 1)' 2>/dev/null
     then
         PY="$candidate"
         break
@@ -61,7 +69,4 @@ if [ -z "$PY" ]; then
     exit 1
 fi
 
-# -E -s -S: start Python without the PYTHON* variables and without any
-# installed package. A bad package leaves startup code (a .pth file, a
-# sitecustomize) that every Python process runs; this one never loads it.
 exec "$PY" -E -s -S recover.py "$@"

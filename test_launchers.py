@@ -72,6 +72,28 @@ class ShellLauncherTests(LauncherCase):
                 self.assertNotIn("PLANTED", out)
                 self.assertIn(RAN_AS_THE_LAUNCHERS_PROMISE, out)
 
+    def test_start_up_code_a_package_left_behind_runs_at_no_point_of_the_launch(self):
+        packages = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, packages, True)
+        (packages / "sitecustomize.py").write_text(
+            "open('START-UP CODE RAN', 'w').close()\n", encoding="utf-8")
+        out = self.run_it(["sh", "run.sh", "--reveal"], cwd=self.folder,
+                          env=dict(os.environ, PATH=WHERE_PYTHON_IS, PYTHONPATH=str(packages)))
+        self.assertIn(RAN_AS_THE_LAUNCHERS_PROMISE, out)
+        self.assertFalse((self.folder / "START-UP CODE RAN").exists())
+
+    def test_a_folder_of_the_same_name_on_cdpath_is_not_the_one_started(self):
+        decoys = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, decoys, True)
+        decoy = decoys / self.folder.name
+        decoy.mkdir()
+        (decoy / "recover.py").write_text("print('PLANTED')\n", encoding="utf-8")
+        out = self.run_it(["sh", f"{self.folder.name}/run.sh", "--reveal"],
+                          cwd=self.folder.parent,
+                          env=dict(os.environ, PATH=WHERE_PYTHON_IS, CDPATH=str(decoys)))
+        self.assertNotIn("PLANTED", out)
+        self.assertIn(RAN_AS_THE_LAUNCHERS_PROMISE, out)
+
     def test_a_program_planted_beside_it_is_not_what_finds_its_folder(self):
         for name in ("dirname", "pwd", "uname"):
             self.plant(name)

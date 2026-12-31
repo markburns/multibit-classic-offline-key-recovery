@@ -300,6 +300,20 @@ class FastWordmaskTests(unittest.TestCase):
         self.assertEqual(recover.growing_mask_keyspace("?s?s"), 33 + 33 * 33)
         self.assertEqual(recover.growing_mask_keyspace("x??"), 1 + 1)
 
+    def test_a_comma_or_backslash_in_the_mask_is_escaped_for_the_file(self):
+        # on the command line both are plain characters; in a mask file a comma
+        # ends a character-set column and a backslash escapes what follows
+        self._dir()
+        Path("frags.txt").write_text("tiger\n")
+        recover._fast_wordmask(["-a", "6", "frags.txt", ",?d\\?d"])
+        self.assertEqual(Path(recover.MASK_FILE).read_text().split(), ["tiger\\,?d\\\\?d"])
+
+    def test_a_comma_or_backslash_in_a_character_set_is_escaped_for_the_file(self):
+        self._dir()
+        Path("frags.txt").write_text("tiger\n")
+        recover._fast_wordmask(["-1", "!,\\", "-a", "6", "frags.txt", "?1"])
+        self.assertEqual(Path(recover.MASK_FILE).read_text().split(), ["!\\,\\\\,tiger?1"])
+
     def test_custom_charset_moves_into_the_mask_file(self):
         # hashcat rejects --custom-charsetX with a mask FILE, so the charset has
         # to be inlined as a leading column, not left on the command line.

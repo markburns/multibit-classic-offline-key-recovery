@@ -1289,10 +1289,18 @@ def write_prepend_rules(words_path, out_path=FRAG_RULE_FILE):
     return len(rules)
 
 
+def _in_mask_file(mask):
+    """A command-line mask or character set, written so that a mask file reads
+    it the same. On the command line a comma and a backslash are plain
+    characters. In a mask file a comma ends a character-set column and a
+    backslash escapes what follows."""
+    return mask.replace("\\", "\\\\").replace(",", "\\,")
+
+
 def _mask_escape(text):
-    """Make literal text safe inside a hashcat mask: '?' -> '??', and escape
-    backslash and comma (comma separates custom charsets in a mask file)."""
-    return text.replace("\\", "\\\\").replace("?", "??").replace(",", "\\,")
+    """Literal text as part of a mask-file line: '?' -> '??', then the comma
+    and backslash as _in_mask_file writes them."""
+    return _in_mask_file(text.replace("?", "??"))
 
 
 _CHARSET_FLAG = {"-1": 0, "-2": 1, "-3": 2, "-4": 3}
@@ -1343,9 +1351,9 @@ def _fast_wordmask(args):
             return args
         kept = [option for option in kept if option not in ("--increment", "-i")]
         masks = _mask_lengths(mask)
-    prefix = "".join(c + "," for c in charsets)
+    prefix = "".join(_in_mask_file(c) + "," for c in charsets)
     words = [w for w in text.splitlines() if w]
-    lines = [prefix + _mask_escape(w) + m for w in words for m in masks]
+    lines = [prefix + _mask_escape(w) + _in_mask_file(m) for w in words for m in masks]
     if any(line.startswith("#") for line in lines):
         return args          # a .hcmask line starting with '#' is read as a
         #                      comment and dropped; run as -a 6 so the chunk (e.g.

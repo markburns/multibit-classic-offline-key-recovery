@@ -54,13 +54,15 @@ def forge_wallet(password):
 def files_in_hashcats_own_folders():
     """Every file in the folders hashcat keeps for itself when nothing tells
     it where: one set for each user, or beside the program when it runs from
-    an unpacked archive or from Homebrew."""
+    Homebrew, or the whole folder it was unpacked into when it runs from the
+    hashcat.net download."""
     home, program = Path.home(), Path(HASHCAT).resolve().parent
     folders = [Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache") / "hashcat",
                Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share") / "hashcat",
                home / ".hashcat",
-               program / "sessions", program / "kernels", program / "cache",
                program.parent / "share" / "hashcat" / "sessions"]
+    if (program / "modules").is_dir():
+        folders.append(program)
     return {str(found) for folder in folders if folder.is_dir() for found in folder.rglob("*")}
 
 
@@ -477,3 +479,32 @@ class HashcatIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HASHCAT, "needs hashcat on PATH")
+class WhichHashcatIsRunTests(unittest.TestCase):
+    """The tool runs hashcat 8 or later and refuses an older one. It tells
+    them apart, and tells both from a program that will not start, by what the
+    real program lists as its options."""
+
+    def setUp(self):
+        self.said = []
+        for name, stand_in in (("say", lambda msg="": self.said.append(str(msg))),
+                               ("rule", lambda: None)):
+            self.addCleanup(setattr, ui, name, getattr(ui, name))
+            setattr(ui, name, stand_in)
+
+    def test_a_hashcat_that_can_resume_is_run_with_nothing_said(self):
+        if not core.can_resume(HASHCAT):
+            self.skipTest("this hashcat is older than version 8")
+        ui.refuse_a_hashcat_i_cannot_use(HASHCAT)
+        self.assertEqual(self.said, [])
+
+    def test_an_older_hashcat_is_refused_as_old_and_not_as_broken(self):
+        if core.can_resume(HASHCAT):
+            self.skipTest("this hashcat is version 8 or later")
+        with self.assertRaises(SystemExit):
+            ui.refuse_a_hashcat_i_cannot_use(HASHCAT)
+        screen = " ".join(self.said)
+        self.assertIn("older than version 8", screen)
+        self.assertNotIn("would not start", screen)

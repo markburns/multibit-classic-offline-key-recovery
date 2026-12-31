@@ -44,9 +44,15 @@ jobs:
   # above that is always, so there they test nothing. This job installs hashcat
   # and runs them for real.
   #
-  # hashcat before version 8 cannot resume a stopped batch safely, and the tool
-  # takes a different path for each kind, so both kinds need a real run. The
-  # two Ubuntu releases package versions 6 and 7. Homebrew has the current one.
+  # The tool runs no hashcat older than version 8, and what Ubuntu packages is
+  # older. So hashcat comes from where the README sends a Linux user, the
+  # binaries hashcat.net publishes, by the commands the README gives. It runs
+  # from the folder it was unpacked into and keeps its own files there.
+  # Homebrew's build of the same version is installed under a prefix and keeps
+  # them per user, so both layouts get a real run.
+  #
+  # Ubuntu 24.04's own package is hashcat 6.2.6. One run installs it to see the
+  # tool refuse it as too old, which is what most Linux users meet first.
   #
   # Homebrew's is installed on Linux because GitHub's macOS runners cannot be
   # relied on to run it: the one device hashcat finds there is a virtual GPU,
@@ -60,20 +66,42 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: ubuntu-24.04
+          - name: hashcat.net on ubuntu-24.04
             os: ubuntu-24.04
-            hashcat-from: apt
-          - name: ubuntu-latest
+            hashcat-from: hashcat.net
+            tests: test_recover_integration
+          - name: hashcat.net on ubuntu-latest
             os: ubuntu-latest
-            hashcat-from: apt
+            hashcat-from: hashcat.net
+            tests: test_recover_integration
           - name: homebrew on ubuntu-latest
             os: ubuntu-latest
             hashcat-from: homebrew
+            tests: test_recover_integration
+          - name: ubuntu-24.04's own package is refused
+            os: ubuntu-24.04
+            hashcat-from: apt
+            tests: test_recover_integration.WhichHashcatIsRunTests
+    env:
+      HASHCAT_RELEASE: hashcat-8.1.0
+      # Of the file whose PGP signature verified against hashcat's signing key,
+      # A708 3322 9D04 0B41 99CC 0052 3C17 DA8B 8A16 544F, on 2026-12-31.
+      HASHCAT_SHA256: 876b8f03c980580a5293334476ddf9ebf5781c4f730c87373c1b4d44eeea97a0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
+      - name: Install hashcat from hashcat.net and a CPU OpenCL runtime from Ubuntu
+        if: matrix.hashcat-from == 'hashcat.net'
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y 7zip pocl-opencl-icd ocl-icd-libopencl1 openssl
+          curl --fail --silent --show-error --location --retry 3 --remote-name "https://hashcat.net/files/$HASHCAT_RELEASE.7z"
+          echo "$HASHCAT_SHA256  $HASHCAT_RELEASE.7z" | sha256sum --check
+          7z x "$HASHCAT_RELEASE.7z" > /dev/null
+          sudo ln -s "$PWD/$HASHCAT_RELEASE/hashcat.bin" /usr/local/bin/hashcat
       - name: Install hashcat and a CPU OpenCL runtime from Ubuntu
         if: matrix.hashcat-from == 'apt'
         run: |
@@ -99,4 +127,11 @@ jobs:
       - name: Run the real-hashcat tests
         env:
           SHOW_HASHCAT_OUTPUT: "1"
-        run: python -m unittest -v test_recover_integration
+        run: python -m unittest -v ${{ matrix.tests }}
+      # The guide says where a hashcat run from its unpacked folder keeps its
+      # own files. This puts on record what it kept there.
+      - name: Show what hashcat kept beside itself
+        if: matrix.hashcat-from == 'hashcat.net'
+        working-directory: ${{ runner.temp }}
+        run: |
+          find "$HASHCAT_RELEASE" -newer "$HASHCAT_RELEASE.7z" | sed -E 's/[0-9a-f]{8,}/<id>/g' | sort | uniq -c

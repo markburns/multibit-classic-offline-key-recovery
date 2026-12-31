@@ -7,7 +7,7 @@ does the rest with the free tool [hashcat](https://hashcat.net/hashcat/).
 It runs offline, shows you every command before it runs, and never sends your
 wallet, key, or password anywhere.
 
-**On this machine** - crack the password, reveal the key, and sweep, all offline:
+**On this machine** - crack the password, reveal the key and sign the sweep, all offline:
 
 ![A full run on one machine: reading the .key file, trying batches of guesses,
 finding the password, then revealing the key and walking through the sweep.](docs/demo.gif)
@@ -41,20 +41,20 @@ helper). Install hashcat first; the launcher in step 3 sorts out Python.
 
 **1. Install hashcat:**
 
-| System | Command |
-|--------|---------|
-| Mac | `brew install hashcat` (first get [Homebrew](https://brew.sh)) |
-| Linux | `sudo apt install hashcat` |
+| System  | Command                                                                        |
+|---------|--------------------------------------------------------------------------------|
+| Mac     | `brew install hashcat` (first get [Homebrew](https://brew.sh))                 |
+| Linux   | `sudo apt install hashcat`                                                     |
 | Windows | download the zip from [hashcat.net](https://hashcat.net/hashcat/) and unzip it |
 
 **2. Download this folder** (green "Code" button → Download ZIP, then unzip).
 
 **3. Run the helper:**
 
-| System | How to start it |
-|--------|-----------------|
+| System      | How to start it                                    |
+|-------------|----------------------------------------------------|
 | Mac / Linux | open Terminal in this folder, then run `sh run.sh` |
-| Windows | double-click `run.bat` |
+| Windows     | double-click `run.bat`                             |
 
 The launcher finds Python 3 for you. If Python isn't installed yet, it prints the
 one command to get it; install it, then start the launcher again. (Prefer to do
@@ -71,19 +71,19 @@ from where you left off; just start the launcher again any time.
 
 The guide is split so you only read the part you need:
 
-| Doc | What's in it |
-|-----|--------------|
-| [How it works, in plain words](docs/how-it-works.md) | the four steps, how it builds its guesses, and a full example run |
-| [Running on an offline computer](docs/offline.md) | the air-gapped setup, and broadcasting a sweep without putting the machine online |
-| [Finding the password on a separate machine](docs/separate-machine.md) | let a faster or spare machine do the grinding while your `.key` stays put |
-| [If it finds your password](docs/moving-your-coins.md) | the sweep, step by step, and how to set the fee on an old wallet |
-| [The home screen and the files it makes](docs/everyday-use.md) | what every run lands on once you're set up, and what it writes to disk |
-| [Non-Latin and accented passwords](docs/non-latin-passwords.md) | the MultiBit bug that mangles Japanese, Cyrillic, accents, and the pass that works around it |
-| [Choosing a wordlist](docs/wordlists.md) | when rockyou isn't enough, and which lists to try next |
-| [Running hashcat by hand](docs/hashcat-by-hand.md) | drive hashcat yourself, with the attack modes and mask tokens explained |
-| [How to trust this](docs/trust.md) | the safety claims, the few functions to read, verifying the download, and the tests |
-| [Security audit](docs/security-audit.md) | a source-level review: findings, what's already hardened, the threat model, and how to re-verify it yourself |
-| [How it compares to btcrecover](docs/vs-btcrecover.md) | why a dedicated hashcat run is far faster for this one wallet format |
+| Doc                                                                    | What's in it                                                                                                 |
+|------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------|
+| [How it works, in plain words](docs/how-it-works.md)                   | the four steps, how it builds its guesses, and a full example run                                            |
+| [Running on an offline computer](docs/offline.md)                      | the air-gapped setup, and signing a sweep without putting the machine online                                 |
+| [Finding the password on a separate machine](docs/separate-machine.md) | let a faster or spare machine do the grinding while your `.key` stays put                                    |
+| [If it finds your password](docs/moving-your-coins.md)                 | the sweep, step by step, and how to set the fee on an old wallet                                             |
+| [The home screen and the files it makes](docs/everyday-use.md)         | what every run lands on once you're set up, and what it writes to disk                                       |
+| [Non-Latin and accented passwords](docs/non-latin-passwords.md)        | the MultiBit bug that mangles Japanese, Cyrillic, accents, and the pass that works around it                 |
+| [Choosing a wordlist](docs/wordlists.md)                               | when rockyou isn't enough, and which lists to try next                                                       |
+| [Running hashcat by hand](docs/hashcat-by-hand.md)                     | drive hashcat yourself, with the attack modes and mask tokens explained                                      |
+| [How to trust this](docs/trust.md)                                     | the safety claims, the few functions to read, verifying the download, and the tests                          |
+| [Security audit](docs/security-audit.md)                               | a source-level review: findings, what's already hardened, the threat model, and how to re-verify it yourself |
+| [How it compares to btcrecover](docs/vs-btcrecover.md)                 | why a dedicated hashcat run is far faster for this one wallet format                                         |
 
 ## Credits
 

@@ -39,8 +39,35 @@ needs the internet, so it cannot come after "go offline." Correct order:
 
 1. **Plan + prep — online.** Read the plan, set up the destination, get the tools.
 2. **Commit — go offline.** Turn off wifi only once prep is done.
-3. **Sign — offline.** Reveal the key, sweep, sign, verify, save the signed tx.
-4. **Broadcast — back online.** The signed tx holds no key, so it's safe to send.
+3. **Sign — offline.** Reveal the key and put it in an offline wallet. An online
+   device that knows only the address writes the transaction; the offline
+   wallet verifies it, signs it and saves the signed tx.
+4. **Broadcast — from the online device.** The signed tx holds no key, so it's
+   safe to send.
+
+## Why offline signing and not a wallet's Sweep
+
+The first version of this note, and the walkthrough built from it, had the
+person run Electrum's `Wallet ▸ Private keys ▸ Sweep` on the offline machine.
+That cannot work. Sweep asks a server which coins the key holds (its code calls
+`network.listunspent_for_scripthash`), so offline it has nothing to spend, and the person's next move is to put the machine with the
+key back online. Finding 45 in the [security audit](security-audit.md).
+
+The lookup needs the address and the network. The signature needs the key. So
+they are done on different machines, which is Electrum's documented cold-storage
+flow with one substitution: the two wallets are made from an imported private
+key and an imported address, where Electrum's page uses a seed and its master
+public key. Three details of that flow are fixed by how Electrum behaves and are
+worth keeping in the walkthrough:
+
+- The unsigned transaction travels as a file. Electrum's QR code drops the full
+  previous transactions, and for the legacy inputs a MultiBit wallet has, the
+  signer then cannot verify the fee.
+- The destination and the fee are checked on the machine that signs. The online
+  device wrote the transaction and may be compromised.
+- The key is needed on screen only until it is in the offline wallet, so the
+  screen is wiped before the signing steps begin. The offline wallet's file now
+  holds the key, so it gets a password and is deleted once the coins confirm.
 
 ## The plan screen (shown before anything sensitive)
 
@@ -63,7 +90,8 @@ only then disconnect. Before the password is even revealed, show one screen that
   (finding 33 in the [security audit](security-audit.md)). So the machine that
   holds it stays offline from the moment the password is found until the coins
   have moved.
-- Reveal and sweep the key only in a clean, offline environment.
+- Reveal the key and sign only in a clean, offline environment. Whatever needs
+  the network is done by a device that never sees the key.
 - Verify the destination address before signing. Check the TOTAL fee, in BTC and
   your own currency, before sending — a mistyped fee is gone for good.
 - The signed transaction holds no key; broadcasting it is safe.
@@ -82,12 +110,14 @@ Tails' own instructions, not a script of ours that could be blamed.
 
 ## First-party docs to link
 
-- Electrum — sweep a private key (Wallet ▸ Private keys ▸ Sweep):
+- Electrum — cold storage, signing offline:
+  https://electrum.readthedocs.io/en/latest/coldstorage.html
+- Electrum — a wallet made from private keys, or from addresses to watch (FAQ):
   https://electrum.readthedocs.io/en/latest/faq.html
-- Electrum on Tails (the bundled Electrum is old; this covers current):
+- Electrum on Tails (running the current version there):
   https://electrum.readthedocs.io/en/latest/tails.html
-- Tails — Electrum guide (open it, Persistent Storage, back up the seed outside
-  Tails): https://tails.net/doc/anonymous_internet/electrum/
+- Tails — Electrum guide (open it; signing in an offline session):
+  https://tails.net/doc/anonymous_internet/electrum/
 - Tails — download, verify, install to USB: https://tails.net/
 
 ## Build plan
@@ -103,6 +133,10 @@ Small changes, test-first against `test_recover_flow.py`:
 
 ## Deliberately out of scope (write "see the linked guide" instead)
 
-Animated/multi-part QR for many-input transactions, exact Electrum/Sparrow menu
-paths, Tor-vs-USB-vs-QR broadcast mechanics, two-stick logistics. If people
+Animated/multi-part QR for many-input transactions, Electrum's button labels
+beyond the three names that read the same in releases 4.3.4 and 4.5.8 and on
+the development branch at the end of 2026 (the wallet type "Import Bitcoin
+addresses or private keys", `Tools ▸ Load transaction ▸ From file`, `File ▸
+Delete`), other wallets, Tor-vs-USB-vs-QR broadcast mechanics, two-stick
+logistics. If people
 actually get stuck on one of these, revisit it then — not pre-emptively.

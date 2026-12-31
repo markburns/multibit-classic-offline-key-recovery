@@ -774,7 +774,7 @@ def _safe_secret(value):
 def _print_wif(text_out):
     say()
     say("  Your private key(s) - WIF format, starting L/K/5.")
-    say(paint("  ON SCREEN ONLY, not saved. Paste into your wallet's Sweep box:", RED))
+    say(paint("  ON SCREEN ONLY, not saved. It goes into a wallet on this offline machine:", RED))
     say()
     keys, others = wif_keys(text_out)
     for key in keys:
@@ -924,17 +924,20 @@ class _SecretOnScreen:
 
 
 def _show_key_and_guide(wif, pw=None):
-    """Show the WIF once, walk the sweep one step at a time, wipe it, then the
-    broadcast step. Sweep, sign and broadcast are the person's to run; we only
-    produce the key and talk them through it. When pw is given (path A, where the
-    search found it and they've never seen it), show the password too, behind the
-    same gate - the menu promises it and it's theirs to see."""
+    """Show the WIF for as long as it takes to put it into an offline wallet,
+    wipe it, then walk the signing and the broadcast one step at a time. Those
+    later steps need only the address and files that hold no secret, so the key
+    is off the screen before they start. Importing, signing and broadcasting
+    are the person's to run; we only produce the key and talk them through it.
+    When pw is given (path A, where the search found it and they've never seen
+    it), show the password too, behind the same gate - the menu promises it and
+    it's theirs to see."""
     with _SecretOnScreen():
         if pw:
             _print_password(pw)
         _print_wif(wif)
-        sign_walkthrough()
-        pause("  Done with the key on screen? Press Enter to wipe it. ")
+        import_walkthrough()
+    sign_walkthrough()
     broadcast_step()
     closing_note()
     _offer_wipe(default_yes=True,
@@ -949,61 +952,89 @@ def _must_confirm(question, *advice):
             say("     " + paint(line, YELLOW))
 
 
-def sign_walkthrough():
-    """Guide the sweep one action at a time, still offline, pausing after each so
-    nothing is rushed. The destination address and the fee are the two places a
-    mistake loses the coins, so those are gates: they ask, and won't move on
-    until you confirm them."""
+def import_walkthrough():
+    """Get the key off the screen and into a wallet on this machine, the one
+    place it is needed. It ends on the prompt that wipes the screen."""
     rule()
-    say(paint("  SIGN - you do this in your wallet, still offline. One step at a time.", BOLD))
+    say(paint("  IMPORT - put the key into a wallet on this offline machine.", BOLD))
     say()
-    say("  1. Open your wallet's sweep tool:")
-    say("       Electrum:  Wallet ▸ Private keys ▸ Sweep")
-    say("         " + paint("https://electrum.readthedocs.io/en/latest/faq.html", CYAN))
-    say("       Sparrow:   Tools ▸ Sweep Private Key")
-    say("         " + paint("https://sparrowwallet.com/docs/", CYAN))
-    pause("     Sweep tool open? Press Enter. ")
-    say("  2. Paste the private key shown above into the sweep box.")
-    pause("     Pasted? Press Enter. ")
+    say("  1. Open Electrum here and start a new wallet. Pick the kind that imports")
+    say("     Bitcoin addresses or private keys.")
+    say("       " + paint("https://electrum.readthedocs.io/en/latest/faq.html", CYAN))
+    pause("     At the box that takes the keys? Press Enter. ")
+    say("  2. Paste every private key shown above into it, one per line, and finish")
+    say("     the wallet. Set a password when it asks: that encrypts the wallet file,")
+    say("     which now holds the key.")
+    pause("     Wallet made? Press Enter. ")
     say("     Now copy any ordinary word, so the key is off the clipboard.")
     pause("     Copied something else? Press Enter. ")
-    say("  3. Set the destination to your OWN receive address, then check it.")
+    pause("  Key in the wallet? Press Enter to wipe it off this screen. ")
+
+
+def sign_walkthrough():
+    """Guide the signing one action at a time, pausing after each so nothing is
+    rushed. The key is in the offline wallet by now and off the screen. A second
+    device, online, finds the coins and writes the transaction, because a
+    wallet's sweep command does that lookup itself and so cannot run offline.
+    That device may be compromised, so what it wrote is checked on this machine
+    before it is signed: the destination address and the fee are the two places
+    a mistake loses the coins, and those are gates that ask and won't move on
+    until confirmed."""
+    rule()
+    say(paint("  SIGN - the key stays on this machine. One step at a time.", BOLD))
+    say()
+    say("  A wallet's Sweep command looks your coins up on the network, so it only")
+    say("  works online. Here the work is split instead: an online device finds the")
+    say("  coins and writes the transaction, and this machine signs it. Electrum's")
+    say("  own guide to it:")
+    say("    " + paint("https://electrum.readthedocs.io/en/latest/coldstorage.html", CYAN))
+    say()
+    say("  1. The wallet you just made shows your old address, one for each key.")
+    say("     Write it down. It is public, so paper or a USB stick is fine.")
+    pause("     Address written down? Press Enter. ")
+    say("  2. On the ONLINE device, start another new wallet of the same kind and")
+    say("     give it that address instead of a key. It can see the coins and cannot")
+    say("     spend them.")
+    pause("     Does it show your balance? Press Enter. ")
+    say("  3. There, send the whole balance to your OWN receive address and set the")
+    say("     fee. Preview it instead of sending, and save it as a file on a USB")
+    say("     stick. A QR code leaves out what this machine needs to check the fee.")
+    pause("     Unsigned transaction saved to the stick? Press Enter. ")
+    say("  4. Bring the stick here and load the file into the offline wallet")
+    say("     (Electrum: Tools ▸ Load transaction ▸ From file).")
+    pause("     Transaction open on this machine? Press Enter. ")
+    say("  5. Check it here. What this machine shows is what you sign.")
     _must_confirm("  Destination matches your address, character for character?",
-                  "Don't sign yet. Address-swapping malware rewrites it. Fix the",
-                  "address - a hardware wallet confirms it on its own screen - then yes.")
-    say("  4. Read the TOTAL fee, in BTC and in your own currency.")
-    _must_confirm("  Fee read and it looks right?",
-                  "Check the number, don't just accept what's prefilled. Too low only",
-                  "waits; too high is gone for good. Old wallets sit in many pieces, so",
-                  "the fee can look large - read it, don't guess.")
-    say("  5. Create the transaction - but DON'T send it yet.")
-    pause("     Transaction created, and NOT sent? Press Enter. ")
+                  "Don't sign. The online device wrote this, and address-swapping",
+                  "malware there rewrites it. Make the transaction again - a hardware",
+                  "wallet confirms its address on its own screen - then yes.")
+    say("  6. Read the TOTAL fee, in BTC and in your own currency.")
+    _must_confirm("  Fee read on this machine, and it looks right?",
+                  "Don't sign. Too low only waits; too high is gone for good. Old",
+                  "wallets sit in many pieces, so the fee can look large - read it,",
+                  "don't guess. If the wallet says it could not verify the fee, the",
+                  "file is missing data: save it again as a file, not a QR code.")
+    say("  7. Sign it, and save the signed transaction back to the stick.")
+    pause("     Signed and saved? Press Enter. ")
 
 
 def broadcast_step():
-    """The last step, paced. The signed transaction carries no key, so sending it
-    is safe - but broadcasting from THIS machine means putting it, with the key
-    and password having been on it, back online. If they pick this machine, make
-    them say they understand that before they reconnect."""
+    """The last step, paced. The signed transaction carries no key, so the
+    online device that wrote it can send it. This machine stays offline until
+    the coins have confirmed, and the wallet made from the key is deleted
+    before it reconnects, because that wallet's file still holds the key."""
     rule()
     say(paint("  BROADCAST - the signed transaction holds no key, so this part is safe.", BOLD))
-    here = yesno("  Broadcast from THIS machine, rather than your phone or another computer?",
-                 default_yes=False)
-    if here:
-        rule()
-        say(paint("  Careful: this machine had your key and password on it.", YELLOW))
-        say("  To broadcast here you turn its wifi back on - the one risky moment.")
-        if not yesno("  Understand that, and still broadcast from here?", default_yes=False):
-            here = False
-            say("  Safer. Keep this machine offline; use your phone or another computer.")
-    else:
-        say("  Good. Send it from your phone or another computer.")
+    say("  Take the stick back to the online device, load the signed file into the")
+    say("  wallet there and press Broadcast.")
     rule()
     pause("  Broadcast it now. Sent? Press Enter. ")
     pause("  Find it by your receive address on a block explorer. Showing up? Press Enter. ")
     pause("  Wait for about six confirmations. There yet? Press Enter. ")
-    if not here:
-        pause("  Safe to turn wifi back on here now. Done? Press Enter. ")
+    say("  Now delete the wallet you made from the key on this machine (Electrum:")
+    say("  File ▸ Delete). Its file still holds the key.")
+    pause("  Wallet deleted? Press Enter. ")
+    pause("  Safe to turn wifi back on here now. Done? Press Enter. ")
 
 
 def reveal_standalone():
@@ -1012,8 +1043,8 @@ def reveal_standalone():
     type the password you wrote down."""
     _enable_utf8()
     banner("Reveal your key and sweep")
-    say("  This turns your .key file plus the password into the private key your")
-    say("  wallet sweeps. Do it on a clean, offline machine - Tails is ideal.")
+    say("  This turns your .key file plus the password into the private key that")
+    say("  moves your coins. Do it on a clean, offline machine - Tails is ideal.")
     confirm_offline("Revealing your private key")
     rule()
     path_hint()
@@ -1038,11 +1069,13 @@ def reveal_standalone():
 
 
 SWEEP_DOCS = [
-    ("Sweep a private key in Electrum  (Wallet > Private keys > Sweep)",
+    ("Electrum: signing offline, its 'cold storage' guide  (the way this tool walks you through)",
+     "https://electrum.readthedocs.io/en/latest/coldstorage.html"),
+    ("Electrum: a wallet made from private keys, or from addresses to watch  (FAQ)",
      "https://electrum.readthedocs.io/en/latest/faq.html"),
-    ("Electrum on Tails  (the built-in one is old; this covers the current one)",
+    ("Electrum on Tails  (running the current version there)",
      "https://electrum.readthedocs.io/en/latest/tails.html"),
-    ("Tails: the Electrum guide  (opening it, backing up your seed outside Tails)",
+    ("Tails: the Electrum guide  (opening it; signing in an offline session)",
      "https://tails.net/doc/anonymous_internet/electrum/"),
     ("Tails: download, verify, and install to a USB stick",
      "https://tails.net/"),
@@ -1059,12 +1092,18 @@ def prep_before_offline():
     say("  the internet NOW, while you still have it:")
     rule()
     say(paint("   • Open the guide pages below", BOLD) + " and leave them open, or save them.")
-    say("     Offline, these links are dead - you'll want them during the sweep:")
+    say("     Offline, these links are dead - you'll want them when you move the coins:")
     for label, url in SWEEP_DOCS:
         say("       - " + label)
         say("         " + paint(url, CYAN))
-    say(paint("   • Install your sweep wallet", BOLD) + " (Electrum), and make a Tails USB if")
-    say("     you'll use one.")
+    say(paint("   • Get Electrum onto two machines.", BOLD) + " The one that will hold the key")
+    say("     signs, and is offline for as long as it does: this machine, or Tails,")
+    say("     which has Electrum built in. A second one stays online. It finds your")
+    say("     coins and sends the finished transaction, and never sees the key.")
+    say("     Only one computer? Its everyday system can be the online one and Tails")
+    say("     the offline one. You restart between them.")
+    say(paint("   • Have a USB stick ready", BOLD) + " to carry the transaction between the two,")
+    say("     and make a Tails USB if you'll use one.")
     say(paint("   • Write down a receive ADDRESS you control.", BOLD) + " A hardware wallet is")
     say("     the safest place for the coins to land.")
     rule()
@@ -1080,12 +1119,15 @@ def choose_sweep_location():
     say(paint("  When the password turns up, you unlock the private key and sign -", BOLD))
     say(paint("  the one sensitive part. Where do you want to do that?", BOLD))
     say()
-    say("   " + paint("1", BOLD) + "  Here on this machine. Simplest. You go offline now and do it")
-    say("      all here. Fine if you accept that if this machine ever had malware,")
-    say("      your key and password were on it.")
+    say("   " + paint("1", BOLD) + "  Here on this machine. Simplest. You go offline now, and unlock")
+    say("      and sign here. Fine if you accept that if this machine ever had")
+    say("      malware, your key and password were on it.")
     say("   " + paint("2", BOLD) + "  On a clean Tails machine. Safest. You still crack here (Tails")
     say("      can't - no GPU), then carry the password on paper and your .key on a")
     say("      USB to Tails, and run " + paint("sh run.sh --reveal", CYAN) + " there.")
+    say()
+    say("  Either way a second device, online, looks your coins up and sends the")
+    say("  finished transaction. It never sees the key.")
     say()
     choice = ask("  1 (here) or 2 (clean machine)?  [1] ").strip()
     where = SWEEP_TAILS if choice == "2" else SWEEP_HERE
@@ -1327,7 +1369,7 @@ def go_offline_now():
         pause("  Ready to start the search? Press Enter. ")
         warn_if_online("The search needs no network, so disconnecting costs you nothing.")
         return
-    say(paint("  You'll do everything on this machine, so it stays offline from here.", BOLD))
+    say(paint("  You'll unlock and sign on this machine, so it stays offline from here.", BOLD))
     say(paint("  Switch Wi-Fi off now, and unplug any network cable.", BOLD, RED))
     say("  I'll re-check you're still offline before anything secret shows.")
     pause("  Offline? Press Enter. ")

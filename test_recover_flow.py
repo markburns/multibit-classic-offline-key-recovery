@@ -710,6 +710,14 @@ class PrepBeforeOfflineTests(FlowHarness):
         self.assertIn("tails.net", screen)
         self.assertIn("address", screen.lower())
 
+    def test_prep_lists_what_signing_offline_needs(self):
+        self.drive([])
+        recover_ui.prep_before_offline()
+        prose = self.prose()
+        self.assertIn("coldstorage.html", prose)
+        self.assertIn("stays online", prose)
+        self.assertIn("USB stick", prose)
+
     def test_prep_does_not_tell_you_to_stay_online(self):
         # the old wording ("don't disconnect until done") was the contradiction:
         # by the time we reach a secret, they're already offline
@@ -734,6 +742,31 @@ class ChooseSweepLocationTests(FlowHarness):
         self.drive([""])
         self.assertEqual(recover_ui.choose_sweep_location(), recover_ui.SWEEP_HERE)
 
+    def test_neither_choice_promises_that_one_machine_does_everything(self):
+        self.drive(["1"])
+        recover_ui.choose_sweep_location()
+        self.assertNotIn("do it all here", self.prose())
+        self.assertIn("second device", self.prose())
+
+
+class ImportWalkthroughTests(FlowHarness):
+    def test_the_key_goes_into_a_wallet_on_this_machine(self):
+        self.drive([])
+        recover_ui.import_walkthrough()
+        prose = self.prose()
+        self.assertIn("on this offline machine", prose)
+        self.assertIn("imports Bitcoin addresses or private keys", prose)
+
+    def test_the_wallet_file_that_now_holds_the_key_gets_a_password(self):
+        self.drive([])
+        recover_ui.import_walkthrough()
+        self.assertIn("encrypts the wallet file", self.prose())
+
+    def test_the_key_is_taken_off_the_clipboard_after_pasting(self):
+        self.drive([])
+        recover_ui.import_walkthrough()
+        self.assertIn("off the clipboard", self.prose())
+
 
 class SignWalkthroughTests(FlowHarness):
     def test_walkthrough_gates_the_address_and_the_fee(self):
@@ -742,12 +775,36 @@ class SignWalkthroughTests(FlowHarness):
         screen = self.screen().lower()
         self.assertIn("destination matches your address", screen)
         self.assertIn("fee", screen)
-        self.assertIn("don't send it yet", screen)
 
-    def test_walkthrough_has_the_key_taken_off_the_clipboard_after_pasting(self):
+    def test_it_says_why_a_sweep_command_cannot_do_this_offline(self):
         self.drive(["y", "y"])
         recover_ui.sign_walkthrough()
-        self.assertIn("off the clipboard", self.screen().lower())
+        prose = self.prose()
+        self.assertIn("only works online", prose)
+        self.assertIn("electrum.readthedocs.io/en/latest/coldstorage.html", prose)
+
+    def test_an_online_device_writes_the_transaction_from_the_address_alone(self):
+        self.drive(["y", "y"])
+        recover_ui.sign_walkthrough()
+        prose = self.prose()
+        self.assertIn("that address instead of a key", prose)
+        self.assertIn("can see the coins and cannot spend them", prose)
+
+    def test_the_unsigned_transaction_travels_as_a_file(self):
+        self.drive(["y", "y"])
+        recover_ui.sign_walkthrough()
+        self.assertIn("A QR code leaves out", self.prose())
+
+    def test_the_checks_are_made_on_the_machine_that_signs(self):
+        self.drive(["y", "y"])
+        recover_ui.sign_walkthrough()
+        self.assertIn("What this machine shows is what you sign", self.prose())
+
+    def test_nothing_in_it_needs_the_key_back_on_screen(self):
+        self.drive(["y", "y"])
+        recover_ui.sign_walkthrough()
+        self.assertNotIn("shown above", self.prose())
+        self.assertNotIn("Sweep box", self.prose())
 
     def test_a_no_on_the_address_keeps_asking_before_moving_on(self):
         asked = []
@@ -756,36 +813,42 @@ class SignWalkthroughTests(FlowHarness):
         self.patch("yesno", lambda q, default_yes=True: asked.append(q) or next(answers) == "y")
         self.drive([])
         recover_ui.sign_walkthrough()
-        screen = self.screen().lower()
-        self.assertIn("address-swapping malware", screen)   # the warning showed
+        self.assertIn("address-swapping malware", self.prose())   # the warning showed
         # address asked 3 times (two no's + a yes), then the fee once
         self.assertEqual(asked.count(asked[0]), 3)
 
-    def _broadcast(self, answers):
-        self.drive(answers)
+    def test_a_no_on_the_fee_says_what_an_unverified_fee_means(self):
+        answers = iter(["y", "n", "y"])
+        self.patch("yesno", lambda q, default_yes=True: next(answers) == "y")
+        self.drive([])
+        recover_ui.sign_walkthrough()
+        self.assertIn("could not verify the fee", self.prose())
+
+    def _broadcast(self):
+        self.drive([])
         self.patch("pause", lambda prompt="": self.said.append(prompt))  # capture the step prompts
         recover_ui.broadcast_step()
-        return self.screen().lower()
+        return self.prose().lower()
 
-    def test_broadcast_default_sends_elsewhere_then_walks_send_and_wait(self):
-        s = self._broadcast([""])                     # blank -> not this machine
-        self.assertIn("phone or another computer", s)
+    def test_the_online_device_sends_it_and_each_step_is_confirmed(self):
+        s = self._broadcast()
+        self.assertIn("back to the online device", s)
         self.assertIn("sent?", s)                     # each step is its own confirmation
         self.assertIn("block explorer", s)
         self.assertIn("confirmations", s)
 
-    def test_another_device_holds_off_reconnecting_until_confirmed(self):
-        s = self._broadcast([""])
-        self.assertIn("safe to turn wifi back on here", s)
+    def test_this_machine_stays_offline_until_the_sweep_has_confirmed(self):
+        s = self._broadcast()
+        self.assertLess(s.index("confirmations"), s.index("safe to turn wifi back on here"))
 
-    def test_broadcasting_here_warns_and_skips_the_holdoff(self):
-        s = self._broadcast(["y", "y"])               # this machine, understand + proceed
-        self.assertIn("one risky moment", s)          # the up-front warning
-        self.assertNotIn("safe to turn wifi back on here", s)  # already online
+    def test_the_wallet_made_from_the_key_is_deleted_before_reconnecting(self):
+        s = self._broadcast()
+        self.assertIn("delete the wallet you made from the key", s)
+        self.assertLess(s.index("delete the wallet you made from the key"),
+                        s.index("safe to turn wifi back on here"))
 
-    def test_broadcasting_here_can_be_talked_out_of(self):
-        s = self._broadcast(["y", "n"])               # this machine, then no
-        self.assertIn("keep this machine offline", s)
+    def test_broadcasting_no_longer_offers_to_put_this_machine_online(self):
+        self.assertNotIn("broadcast from this machine", self._broadcast())
 
 
 class WinRevealTests(FlowHarness):
@@ -866,9 +929,9 @@ class SecretLeavesTheScreenTests(FlowHarness):
     def _stop(self, *a, **k):
         raise SystemExit(0)
 
-    def test_stopping_part_way_through_the_sweep_wipes_the_key_off_the_screen(self):
+    def test_stopping_part_way_through_the_import_wipes_the_key_off_the_screen(self):
         self.drive([])
-        self.patch("sign_walkthrough", self._stop)
+        self.patch("import_walkthrough", self._stop)
         with self.assertRaises(SystemExit):
             recover_ui._show_key_and_guide(FORGED_KEY + " 2020-01-01", "SECRETPW123")
         self.assertEqual(len(self.cleared), 1)
@@ -879,7 +942,7 @@ class SecretLeavesTheScreenTests(FlowHarness):
 
         def interrupted():
             raise KeyboardInterrupt
-        self.patch("sign_walkthrough", interrupted)
+        self.patch("import_walkthrough", interrupted)
         with self.assertRaises(KeyboardInterrupt):
             recover_ui._show_key_and_guide(FORGED_KEY + " 2020-01-01", "SECRETPW123")
         self.assertEqual(len(self.cleared), 1)
@@ -890,6 +953,15 @@ class SecretLeavesTheScreenTests(FlowHarness):
         self.patch("broadcast_step", lambda: None)
         recover_ui._show_key_and_guide(FORGED_KEY + " 2020-01-01", "SECRETPW123")
         self.assertEqual(len(self.cleared), 1)
+
+    def test_the_key_is_off_the_screen_before_the_signing_steps_start(self):
+        wiped_by_then = []
+        self.drive([])
+        self.patch("sign_walkthrough", lambda: wiped_by_then.append(len(self.cleared)))
+        self.patch("broadcast_step", lambda: None)
+        recover_ui._show_key_and_guide(FORGED_KEY + " 2020-01-01", "SECRETPW123")
+        self.assertEqual(wiped_by_then, [1])
+        self.assertIn(FORGED_KEY, self.cleared[0])
 
     def test_stopping_while_the_password_is_up_for_copying_wipes_it(self):
         self.patch("camera_warning", lambda what: True)

@@ -73,8 +73,18 @@ in that folder (finding 46), and text typed into a shape reaches hashcat in a
 file (finding 47). The search on its own starts with the quick chunk shapes,
 and the history says what each batch tried. Six faults turned up on the way.
 Two were in the new code. One was older and lost the spaces at the end of a
-found password on hashcat 6.2.6, and CI caught it. No reviewer outside that
-session has read these changes.
+found password on hashcat 6.2.6, and CI caught it.
+
+A [ninth review](#ninth-review) was a second independent read, this time of
+the eighth pass's commits. It reported six findings and four doubts. The new
+check of the paper copy passed a paper that `--reveal` could not open the
+wallet with. On Windows the wipe followed a directory junction out of the
+working folder and destroyed what it led to. Checking the doubts showed that a
+restore file planted in the working folder sent hashcat to another folder for
+the wallet's hash and for its compiled kernels, which finding 75 and the
+eighth pass had both said it could not do. Those are fixed, with eight more.
+Two things stay open: the stray-space batch finds nothing on hashcat 6.2.6,
+and nothing stops two copies of the tool from sharing a working folder.
 
 ## Findings
 
@@ -666,7 +676,9 @@ the right name could point a batch at another folder's `hash.txt`, and the
 batch would be logged as no match. Whoever can write that file can replace
 `hash.txt` itself. Nothing changed in the tool, whose restore files are written
 in the working folder. The guide now says a batch resumes only in the folder it
-was stopped in.
+was stopped in. This read the fault too lightly. Finding 91 shows what such a
+file could do, and the tool now reads the folder out of the file before it
+resumes from it.
 
 **76, an older hashcat on Windows.** hashcat's notes for 8.0 list two fixes
 under Windows: "Fixed hashcat locating shared files from the working directory
@@ -780,7 +792,10 @@ and two came from the notes under [Left as it is](#left-as-it-is). The pass
 built them test first and then read its own changes back. Findings 78 to 83
 came up on the way. Findings 81 and 82 are faults in code this pass had just
 written, and CI found 83 when the pull request was opened. Nobody outside the
-session has reviewed any of it, and it is not a paid human audit either.
+session had reviewed any of it when this section was written. The
+[ninth review](#ninth-review) has since, and the two claims of this section
+that it showed to be too strong are marked where they stand. It is not a paid
+human audit either.
 
 ### Closed in the eighth pass
 
@@ -812,7 +827,10 @@ A find now ends with the folder gone. Once the password has been shown and the
 screen cleared, the tool asks for it to be typed back from the paper, hidden
 as it is typed. The copy counts as right when the found password's bytes are
 among those `--reveal` would try for what was typed, so a paper that passes
-here opens the wallet there. A copy that is off can be compared with the
+here opens the wallet there. That was too strong for a password the non-Latin
+pass found, and finding 84 changed the rule: every byte string the found
+password may open the wallet with has to be among them. A copy that is off can
+be compared with the
 password, which is shown again and cleared again. With the paper checked, the
 offer to wipe the folder defaults to yes: straight away when the password
 travels to a clean machine, and after the broadcast when the key is unlocked
@@ -864,7 +882,9 @@ run. A working folder can arrive holding files the tool never wrote,
 which is the case findings 19, 20 and 64 deal with, and a cache that came with
 the folder could hand hashcat a kernel that hashcat did not build. So the tool
 empties both folders every time it starts, before hashcat is given them, and
-stops over a working folder where either cannot be emptied. hashcat then
+stops over a working folder where either cannot be emptied. That was not
+enough by itself: until finding 91 was fixed, a planted restore file had
+hashcat use two other folders. hashcat then
 compiles its kernels again on each start of the tool. On an Apple-chip Mac
 that was about half a second for the first batch of each kind. Nothing else
 has been measured.
@@ -913,14 +933,14 @@ final mask only, which is how 399,960 guesses came to be logged as
 
 ### Found in the eighth pass
 
-| #  | Raised                                                                                                                                                                                                                          | Status                                                                    |
-|----|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------|
-| 78 | A found password that is raw bytes, the non-Latin MultiBit case, crashed the reveal as soon as one attempt to decrypt failed. A wrong `.key` file was enough.                                                                   | **Fixed** in `71aa238`.                                                   |
-| 79 | The search on its own queued "up to N typos" after every shape with a chunk in it. Only a chunk wrapped around a list word is widened to its typos, so any other shape was ticked as searched with typos that were never tried. | **Fixed** in `4c49692`.                                                   |
-| 80 | The notes for a hashcat older than 8, finding 58 among them, were printed just before a screen that clears the terminal. They are said once, so nobody could read them.                                                         | **Fixed** in `afc55ea`. Not run with an older hashcat.                    |
-| 81 | In this pass's change for finding 47, a custom-set flag given last with no value after it ended the tool with a traceback: `sh run.sh --run -- -1`.                                                                             | **Fixed** in `9aefa29`.                                                   |
-| 82 | In this pass's change to the search, a shape lying within a starting shape was left out even when the starting shape was parked as too long and searched nothing.                                                               | **Fixed** in `9aefa29`.                                                   |
-| 83 | The tool trimmed each line of hashcat's output before reading the password off it. hashcat 6.2.6 prints a password that ends in spaces as it is, so the password shown was those spaces short.                                  | **Fixed** in the commit that adds this row. Found by CI on hashcat 6.2.6. |
+| #  | Raised                                                                                                                                                                                                                          | Status                                                 |
+|----|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------|
+| 78 | A found password that is raw bytes, the non-Latin MultiBit case, crashed the reveal as soon as one attempt to decrypt failed. A wrong `.key` file was enough.                                                                   | **Fixed** in `71aa238`.                                |
+| 79 | The search on its own queued "up to N typos" after every shape with a chunk in it. Only a chunk wrapped around a list word is widened to its typos, so any other shape was ticked as searched with typos that were never tried. | **Fixed** in `4c49692`.                                |
+| 80 | The notes for a hashcat older than 8, finding 58 among them, were printed just before a screen that clears the terminal. They are said once, so nobody could read them.                                                         | **Fixed** in `afc55ea`. Not run with an older hashcat. |
+| 81 | In this pass's change for finding 47, a custom-set flag given last with no value after it ended the tool with a traceback: `sh run.sh --run -- -1`.                                                                             | **Fixed** in `9aefa29`.                                |
+| 82 | In this pass's change to the search, a shape lying within a starting shape was left out even when the starting shape was parked as too long and searched nothing.                                                               | **Fixed** in `9aefa29`.                                |
+| 83 | The tool trimmed each line of hashcat's output before reading the password off it. hashcat 6.2.6 prints a password that ends in spaces as it is, so the password shown was those spaces short.                                  | **Fixed** in `d9b970b`. Found by CI on hashcat 6.2.6.  |
 
 **78, raw bytes in the reveal.** A password MultiBit stored in a way that is
 not valid text is carried through the tool as raw bytes. The reveal tries
@@ -1025,7 +1045,8 @@ hashcat 8.1.0.
   only in unit tests. The options themselves ran on the Mac.
 - What recompiling the kernels costs on anything but an Apple-chip Mac.
 - The notes for an older hashcat, with a real one (finding 80).
-- No reviewer outside the session has read this pass.
+- No reviewer outside the session had read this pass. The
+  [ninth review](#ninth-review) has since.
 
 ### Open after the eighth pass
 
@@ -1041,6 +1062,272 @@ Three notes under [Left as it is](#left-as-it-is) stand as they were: a stored
 batch with no fingerprint of its lists is accepted, a batch that hashcat stops
 on with an error loses its resume point, and the search on its own rebuilds
 the capped pool each time it prices a shape with three or more typos.
+
+## Ninth review
+
+An independent reviewer read the eighth pass's commits, `533cbf3` to
+`b68af64`, on 2026-12-31. Like the seventh it was a separate AI session, given
+the repository and none of the notes of the session that wrote the code. It
+worked in scratch copies with forged wallets, ran no hashcat and had no
+Windows machine. It reported six findings, 84 to 89 below, a list of crashes
+it met in older code (90), and four doubts it could not settle without a real
+hashcat or a Windows console. Each finding was reproduced here before its fix
+went in. Each doubt was then checked, with hashcat 8.1.0 where hashcat's
+behaviour was the question. Two of the four were faults, 91 and 92, and 93
+turned up beside them. It is not a paid human audit either.
+
+### Found in the ninth review
+
+| #  | Raised                                                                                                                                                                                                                                                                                         | Status                                                 |
+|----|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------|
+| 84 | The check of the paper copy passed a paper that `--reveal` could not open the wallet with. It asked whether the bytes hashcat matched were among those `--reveal` tries for what was typed. A password the non-Latin pass found opens the wallet with other bytes, the ones MultiBit kept.     | **Fixed** in `750ee2e`.                                |
+| 85 | On Windows the wipe, and the emptying of hashcat's two folders at each start, followed a directory junction out of the working folder and destroyed the files it led to. Python reports a junction as an ordinary folder.                                                                      | **Fixed** in `fb7690e`. Reproduced on Windows in CI.   |
+| 86 | The search on its own drew a shape as searched when the shape could not be built, as when a chunk is wrapped in more ways than a rule file is allowed to hold.                                                                                                                                 | **Fixed** in `beb0b69`.                                |
+| 87 | A `tried=` or `pos=` number cut short in `runlog.txt` ended the tool with a traceback before the menu, on every start.                                                                                                                                                                         | **Fixed** in `3f518f5`.                                |
+| 88 | Text typed into a shape was read back from the run log as the start of another batch when it held ` RUN `, a line break, or another character Python splits lines at. The batch it belonged to stopped counting as searched.                                                                   | **Fixed** in `3f518f5`.                                |
+| 89 | After a wipe the tool went by the present start alone when it said whether hashcat's own folders still held anything. A folder that had run batches with those files outside, and later with them inside, was wiped without a word about the earlier ones.                                     | **Fixed** in `6e2be1b`.                                |
+| 90 | Four inputs ended the tool with a traceback, all in code older than the eighth pass: a superscript digit at a numbered prompt, a `--run` mask holding a byte that is not UTF-8, a word of a batch longer than 255 bytes on Python 3.9, and a prefs file holding something other than settings. | **Fixed** in `7e6f0d4`.                                |
+| 91 | A restore file that records another folder sent hashcat 8 to that folder for everything its command line names: the wallet's hash, the lists and the two folders for its own files. The reviewer's first doubt. Finding 75 and the eighth pass had both made less of it.                       | **Fixed** in `b72bed6`. Reproduced with hashcat 8.1.0. |
+| 92 | On Windows a character outside the first 65,536, an emoji for one, reached both hidden prompts in two halves, and the tool could not turn such text into bytes. The reviewer's second doubt.                                                                                                   | **Fixed** in `64449e5`. Not run at a Windows console.  |
+| 93 | Between hashcat finding the password and the screen that shows it, the tool wrote four notes. An error from any of them, a full disk for one, ended the tool with the password not yet shown.                                                                                                  | **Fixed** in `2261c43`.                                |
+| 94 | Two guides said things the code does not do: that a typed mask always reaches hashcat in a file, and that the reveal cannot use MultiBit's bytes on Windows.                                                                                                                                   | **Fixed** in `9ca7511` and `4126587`.                  |
+| 95 | On Windows, text with non-ASCII characters typed into a shape now reaches hashcat as UTF-8. Before the eighth pass it went in the system's code page. The run log names the batch the same way before and after. The reviewer's third doubt.                                                   | **Stated** here. Not run on Windows.                   |
+| 96 | Nothing stops a second copy of the tool from starting in a working folder that a first copy is using. The reviewer's fourth doubt.                                                                                                                                                             | **Stated** in the guide in `4126587`. Open.            |
+| 97 | The stray-space batch finds nothing on hashcat 6.2.6. Found by CI.                                                                                                                                                                                                                             | **Open.**                                              |
+
+**84, a paper that passed and did not open the wallet.** The non-Latin pass
+hands on the password as the text the person remembers, and the wallet opens
+with what MultiBit kept of that text. The check compared the typed copy with
+the bytes of the text. Where the screen had written part of the password as
+`\x` and two characters, for a character that shows as nothing or a space at
+the end, a paper copied from the screen passed the check. `--reveal` then read
+those four characters as the byte they stand for and had no way from there to
+what MultiBit kept. With three forged wallets the check accepted the paper and
+`--reveal` refused it, which is the one outcome the check exists to prevent,
+since the wipe follows it. The check now wants every byte string the found
+password may open the wallet with, as found and as MultiBit kept it, to be
+among those `--reveal` tries for what was typed. `--reveal` gained the reading
+it lacked: the text that written-out bytes spell, as MultiBit kept it. Across
+six forged wallets and three ways of typing each, no paper passes that
+`--reveal` cannot use. One spelling fails the check although `--reveal` opens
+the wallet with it, the password typed as raw bytes. That errs towards keeping
+the folder.
+
+**85, a junction on Windows.** A directory junction points one folder at
+another and takes no administrator rights to make. `os.path.islink` and
+`Path.is_symlink` both answer no for one, and `os.walk` goes into it, on
+Python 3.9 and 3.15 alike, as the standard library's source shows. The tool
+refuses a working folder with a link in it, and its shredder removes a link
+without following it. Both relied on those calls, so a junction passed as a
+folder. The wipe overwrote and deleted what it led to, and so did the emptying
+of `hashcat-cache` and `hashcat-profile` at each start, which the eighth pass
+added. Four tests that build a real junction were pushed without the fix, in
+`8f0a47f`, and all four failed on both Windows jobs in CI: in two the files
+outside were gone, and in two the working folder was accepted. The tool now
+reads the reparse tag itself and treats any entry that stands for another path
+as a link, and the shredder no longer uses `os.walk`. A folder kept by
+OneDrive carries a reparse tag without that meaning and is still a folder.
+Both Windows jobs pass with the fix.
+
+**86, ticks for shapes that never ran.** A chunk wrapped around a list word is
+baked into a rule file of at most 100,000 rules. The search priced such a
+shape without building it, and a shape over the cap failed only when its turn
+came. It was then drawn as searched and its neighbours were queued. With the
+chunks `hunter` and `Tiger`, 93 shapes were drawn as searched and 85 had been
+built. It is the fault of findings 66 to 69 and 79 once more. A shape that
+cannot be built is now found out when it is priced and never queued, and a
+shape that fails later is set aside without a tick. The search was replayed without hashcat for
+four chunk lists, before and after. The shapes that reach hashcat are the same
+ones, and what is drawn as searched now equals what was built. In three of the
+four lists no shape with typos in a chunk could be built at all, which is
+noted under [Left as it is in the ninth review](#left-as-it-is-in-the-ninth-review).
+
+**87 and 88, reading the run log back.** The run log is written a line at a
+time and read back to decide what has been searched. A number cut short by a
+full disk or a killed process raised an error that every later start hit
+before the menu. A batch's entry was found by looking for ` RUN ` anywhere in
+a line, and lines were split wherever Python splits them, which includes
+characters that can sit inside typed text, the line separator among them. Text
+typed into a shape could therefore read back as the start of another batch,
+and the batch it belonged to lost its result and was searched again. The log
+is now read by the rules it is written by. An entry starts at the start of a
+line, a line ends at a line feed only, and a carriage return or a line feed
+inside a word is written out. A number that cannot be read counts as missing.
+The author's own run log was checked by count alone, with none of it shown:
+every line in it that holds ` RUN ` starts a batch.
+
+**89, what earlier runs left outside.** With hashcat's files kept in the
+working folder a wipe reaches them, and the tool said nothing more. A folder
+can have run its first batches with those files in hashcat's own folders and
+been switched over later. The prefs now record that hashcat has kept files
+outside, from the first batch that does. The wipe and the switch both say that
+the earlier files are still there, and name the guide that tells how to clear
+them.
+
+**90, four crashes.** `"²".isdigit()` is true and `int("²")` raises, which
+four prompts ran into. A byte that is not UTF-8 in a `--run` mask is how the
+byte MultiBit kept of an accented letter is typed by hand. The run log, the
+detail log and the name of the restore file encoded it strictly, and now carry
+it as it was typed. A real-hashcat test finds a forged wallet's password
+through such a mask. On Python 3.9 `Path.is_file()` raises for a name too long
+to be a file, where later versions answer no. The prefs file is read back from
+the working folder, so a list where the record of hashcat belongs, or text
+where a rate does, is now read as no setting. A record of hashcat that is no
+record gets the warning a changed hashcat gets.
+
+**91, a restore file that points elsewhere.** On a resume hashcat 8 changes
+into the folder its restore file records and sets its own folders up again
+from there (`check_restore_cwd` in `src/restore.c` at 8.1.0). The tool passed
+`--restore-position` for any file under the batch's name. Finding 75 recorded
+this as a way to have a batch logged as no match and changed nothing. The
+eighth pass then gave hashcat two folders by bare name and wrote that nothing
+found in them is handed to hashcat. Both made too little of it.
+
+With hashcat 8.1.0 and forged wallets, a restore file was edited to name a
+folder inside the working folder, by that folder's bare name. Run with the
+options the tool passes, hashcat used that folder's `hashcat-cache`: it wrote
+its compiled kernels there and left the working folder's own alone. Kernels
+planted there would have been loaded. In a second run, through the tool, the
+batch came back with the password of the wallet in the other folder and the
+tool showed it as found. A working folder that arrives with such a file needs
+to know nothing about the machine it lands on.
+
+The tool now reads the folder out of the restore file, the 256 bytes after its
+version number, and passes `--restore-position` only when that names the
+folder it is in, under any of that folder's names. Any other file is removed,
+the batch runs from its start, and a line says so. A working folder that was
+moved or copied gets the same treatment, where it used to search the old
+folder if that still existed. The real-hashcat test that covered a moved
+folder now leaves the old one whole, with a wallet whose password lies in the
+part still to search, and fails without the fix. The two folders are still
+named without their path. A whole path would have to survive the code page on
+Windows, and hashcat no longer leaves the folder.
+
+**92, an emoji typed blind on Windows.** `getpass` on Windows reads the
+keyboard through `msvcrt.getwch()`, one UTF-16 unit at a time, and adds each
+unit to the text as a character. A character outside the first 65,536 is two
+units, so it arrived as two halves that Python will not encode. Both prompts
+that hide typing use `getpass`: the check of the paper copy and `--reveal`.
+The halves are now joined where the text is read. This was read in the
+standard library at 3.9 and 3.15 and reproduced by handing the prompts such
+text. No Windows console was at hand.
+
+**93, a find lost to its own notes.** hashcat prints the password once and the
+tool keeps it in memory. Before the screen that shows it, the tool closed the
+detail log, saved the measured rate, saved which batch had won, and wrote the
+find to the run log. An error from any of the four ended the tool. Nothing had
+recorded the batch as finished, so the way back was to search it again from
+its start, which for a parked shape can be days. The find is now noted in one
+place, which reports a note it could not write and lets the password through,
+and the detail log drops a line it cannot write. This came out of the
+reviewer's remark that a folder, or a file that cannot be written, under a
+name the tool writes to raises an error nobody catches. For a write that
+happens before hashcat starts that is still so, and is listed below.
+
+**94, two guides.** [Running hashcat by hand](hashcat-by-hand.md) said the
+helper hands a typed mask to hashcat in a file. It does for a batch laid out
+as its own are: the mode, the mask and the list, with custom sets in front at
+most. With any other option the mask is on hashcat's command line as well, and
+the guide now says which. [Non-Latin and accented passwords](non-latin-passwords.md)
+sent Windows users to another machine for the reveal, which has not been
+needed since the tool got its own AES.
+
+**95, typed text on Windows.** hashcat takes its arguments as bytes, and a
+Windows program built that way is handed them in the system's code page. Until
+the eighth pass a typed part of a shape was one of those arguments. It is now
+a line of a UTF-8 file, the bytes macOS and Linux always gave it. The run log
+names the batch by the shape as it was built, so a batch logged before the
+change reads as searched although the bytes tried then were other ones.
+Neither form is what MultiBit kept of such text, except where the code page
+happens to agree with it, as 1252 does for an accented Latin letter. The
+non-Latin pass is the part of the tool that searches what MultiBit kept.
+Nothing here was run on Windows.
+
+**96, two copies in one folder.** A second copy started in the same working
+folder shares the first one's run log and restore files. A result is matched
+to its batch by where it stands in the log, so two copies writing at once can
+put a result under the wrong batch. Since the eighth pass a start also empties
+`hashcat-cache` and `hashcat-profile` when hashcat's files are kept there,
+under a hashcat the first copy is running. That hashcat has loaded its kernels
+by then. What it loses is the file hashcat uses to refuse a second run of the
+same session. The guide now says to run one copy at a time. A lock would
+enforce it, and needs one more module on the list of what the tool may import,
+a different one on Windows.
+
+**97, the stray-space batch on hashcat 6.2.6.** The batch appends one or two
+characters from a set given in hex: a space, a tab, a carriage return and a
+line feed. In CI on hashcat 6.2.6 it runs both lengths to the end and finds
+nothing against a forged wallet whose password is `sesame` and a space. On
+7.1.2 and 8.1.0 it finds it. hashcat reports no error, and the cause is not
+known. A password that ends in a stray space is therefore not found by that
+batch on the hashcat Ubuntu 24.04 packages, and the tool does not say so.
+
+### Left as it is in the ninth review
+
+- The search on its own queues typos in a chunk only for a chunk wrapped
+  around a list word, and such a shape is over the rule cap for all but the
+  smallest chunk lists. Of the four lists replayed for finding 86, only the one
+  holding the single chunk `a` had a typo shape that could be built. For an
+  ordinary chunk list the search on its own tries no typos inside a chunk, and
+  since finding 86 it no longer shows that it did. Searching the pool of typos
+  as a word list of its own would lift this. It has not been built.
+- A folder, or a file that cannot be written, under a name the tool writes to
+  stops the tool with Python's own error. Where that happens before hashcat
+  starts, nothing is lost. `typed-mask.hcmask` is one more such name since the
+  eighth pass.
+- A restore file that names this folder and holds a position near the end of
+  its batch still makes the batch resume there, and a planted run log can
+  still say a batch was searched. A working folder that arrives from somewhere
+  else can say what it likes about what has been searched. "Start over", under
+  "what I've tried" on the home screen, clears both.
+- A lone half of a character at a hidden prompt, which no keyboard sends,
+  still raises an error.
+
+### What ran in the ninth review
+
+The unit suite ran on Python 3.9 and 3.15 at each commit: 967 tests at
+`2261c43`, 76 more than when the eighth pass ended. Each new test was seen to
+fail before its fix. At `2261c43` the whole suite also ran once with hashcat
+8.1.0 in reach, on an Apple-chip Mac's GPU. That is 18 real-hashcat tests, of
+which the one for a hashcat that cannot resume is skipped there. One is new, a
+typed mask with a byte that is not UTF-8, and the test of a moved working
+folder was rewritten for finding 91.
+
+One run with hashcat 8.1.0 was by hand, in a scratch folder with a forged
+wallet and hashcat's per-user folders pointed at empty scratch folders: a
+batch stopped partway, its restore file edited to record another folder, and
+the batch resumed. What each folder held afterwards is under finding 91.
+
+CI ran on each push. `8f0a47f`, the junction tests without their fix, failed
+on both Windows jobs, on those four tests and on nothing else. At `4126587`,
+the last commit before this section was written, the unit suite passed on
+Linux and on both Windows jobs, and the real-hashcat tests passed on hashcat
+7.1.2 and 8.1.0. On 6.2.6 the stray-space test failed and nothing else did,
+which is finding 97. The macOS job passed at `fb7690e` and was still waiting
+for a runner at `4126587`.
+
+### Not checked in the ninth review
+
+- Anything on Windows by hand. Findings 85, 92 and 95 rest on CI, on Python's
+  source and on hashcat's source. How hashcat for Windows spells the folder in
+  its restore file is taken from its source to be the system's code page. If
+  that is wrong, a batch on Windows starts over where it could have resumed,
+  and says its progress belongs to another folder.
+- Finding 97 on a real hashcat 6.2.6, other than in CI.
+- hashcat's behaviour as the reviewer read it, beyond the points a finding or
+  a doubt turned on. The reviewer ran no hashcat.
+- The demos have not been recorded again. What they show is unchanged. The new
+  lines appear only for a folder whose progress was saved elsewhere, or whose
+  earlier batches left hashcat's files outside.
+
+### Open after the ninth review
+
+| #  | What                                                  | Why                                                                                                                                                  |
+|----|-------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
+| 96 | Two copies of the tool can share a working folder.    | A lock needs a module the tool does not import today. The guide says to run one copy.                                                                |
+| 97 | The stray-space batch finds nothing on hashcat 6.2.6. | The cause is not known. Requiring hashcat 8 on Linux, as the tool already does on Windows, would retire the question, and that is the author's call. |
+
+The open list of the eighth pass stands as well: 23, 29, 42, 46 and 47.
 
 ## What the review confirmed is already correct
 

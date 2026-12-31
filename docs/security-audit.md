@@ -385,12 +385,13 @@ beside `run.bat` was executed, and a `where.bat` there stopped the tool from
 starting at all. On other systems it takes a PATH that names the current
 folder, which no shell has by default. `run.bat` now sets
 `NoDefaultCurrentDirectoryInExePath`, which makes cmd leave the current folder
-out of that search, and no longer calls `where`. `run.sh` finds its folder with
-the shell's own `cd` and `pwd`, and drops every PATH entry that leads back into
-it before it looks anything up. Tests now run both launchers for real, the
-Windows ones in CI only. Unlike the files of finding 56, a planted program
-shows in `git status`. Like them, it would run before any check of the tool's
-own.
+out of that search, and no longer calls `where`. It does not look at PATH
+itself, so a PATH that names the tool's folder outright is still followed
+there. `run.sh` finds its folder with the shell's own `cd` and `pwd`, and
+before it looks anything up it drops every PATH entry that is relative or
+leads to that folder. Tests now run both launchers for real, the Windows ones
+in CI only. Unlike the files of finding 56, a planted program shows in
+`git status`. Like them, it would run before any check of the tool's own.
 
 ### What ran
 

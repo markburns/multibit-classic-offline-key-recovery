@@ -82,10 +82,19 @@ class ShellLauncherTests(LauncherCase):
     def test_the_tool_is_started_with_no_relative_entry_left_on_its_path(self):
         (self.folder / "recover.py").write_text(
             "import os\nprint('PATH IS', os.environ['PATH'].split(os.pathsep))\n", encoding="utf-8")
-        (self.folder / "bin").mkdir()
         out = self.launch_with_path(os.pathsep.join(
-            [".", "", "bin", str(self.folder / "bin"), WHERE_PYTHON_IS, ""]))
+            [".", "", "bin", str(self.folder), WHERE_PYTHON_IS, ""]))
         self.assertEqual(out.strip(), f"PATH IS {WHERE_PYTHON_IS.split(os.pathsep)}")
+
+    def test_a_folder_inside_the_tools_stays_on_the_path(self):
+        # someone who unpacked the tool into a folder that also holds their
+        # Python must still be able to start it
+        inside = self.folder / "python" / "bin"
+        inside.mkdir(parents=True)
+        (self.folder / "recover.py").write_text(
+            "import os\nprint('PATH IS', os.environ['PATH'].split(os.pathsep))\n", encoding="utf-8")
+        out = self.launch_with_path(os.pathsep.join([str(inside), WHERE_PYTHON_IS]))
+        self.assertEqual(out.strip(), f"PATH IS {[str(inside)] + WHERE_PYTHON_IS.split(os.pathsep)}")
 
     def test_it_says_how_to_get_python_where_there_is_none(self):
         bare = tempfile.mkdtemp()

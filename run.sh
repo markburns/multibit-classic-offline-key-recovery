@@ -24,7 +24,7 @@ set -f
 for entry in $PATH; do
     case "$entry" in /*) ;; *) continue ;; esac
     real=$(cd "$entry" 2>/dev/null && pwd -P) || continue
-    case "$real" in "$DIR" | "$DIR"/*) continue ;; esac
+    case "$real" in "$DIR") continue ;; esac
     elsewhere="${elsewhere:+$elsewhere:}$entry"
 done
 set +f

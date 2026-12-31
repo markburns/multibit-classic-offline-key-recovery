@@ -528,7 +528,22 @@ def _rebuild_frags(bases, endings):
     Path("frags.txt").write_text("\n".join(frags) + "\n", encoding="utf-8")
     Path(FRAG_BASES_FILE).write_text("\n".join(bases) + "\n", encoding="utf-8")
     Path(FRAG_ENDINGS_FILE).write_text(json.dumps(endings), encoding="utf-8")
+    _say_which_chunks_no_rule_can_carry(frags)
     return frags
+
+
+def _say_which_chunks_no_rule_can_carry(frags):
+    too_long = sum(1 for chunk in frags if len(chunk) > RULE_FUNCTIONS_MAX)
+    if not too_long:
+        return
+    which = ("One variation of your chunks is" if too_long == 1 else
+             f"{too_long} variations of your chunks are")
+    say()
+    say(paint(f"  {which} longer than {RULE_FUNCTIONS_MAX} characters.", YELLOW))
+    say("  hashcat cannot put one that long beside a list word or another chunk,")
+    say("  so the batches that do that leave those out. The batches that add")
+    say("  digits or symbols to a chunk still try them. To have a long chunk")
+    say("  tried everywhere, give it as two chunks.")
 
 
 def _load_bases():
@@ -2821,6 +2836,7 @@ def _first_run_batches(frags, wordlist):
     whether it needs chunks, title, how many guesses, a few examples)."""
     n_words = count_lines(wordlist)
     n_frags = count_lines(frags) if frags else 0
+    n_carried = len(chunks_a_rule_can_carry(frags)) if frags else 0
     n_rules = rule_count(RULES)
     c1, c2, c3 = _sample_chunks(frags)
 
@@ -2845,11 +2861,11 @@ def _first_run_batches(frags, wordlist):
          f"'{c1} ', '{c2}' + a line break, '{c3}' + tab"),
         (["-a", "0", wordlist, "-r", FRAG_RULE_FILE], True,
          "a chunk you remember, then a word from the list.",
-         n_frags * n_words,
+         n_carried * n_words,
          f"{c1}sunshine, {c2}dragon, {c3}london"),
         (["-a", "0", frags, "-r", FRAG_RULE_FILE], True,
          "one chunk you remember, then another chunk.",
-         n_frags * n_frags,
+         n_carried * n_frags,
          f"{c1}{c2}, {c2}{c3}, {c3}{c1}"),
         (["-a", "0", wordlist], False,
          "every password in the list, as-is.",

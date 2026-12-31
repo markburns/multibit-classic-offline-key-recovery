@@ -472,6 +472,7 @@ __all__ = [
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
     "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",
     "FRAG_ENDINGS_FILE", "MASK_FILE", "growing_mask_keyspace",
+    "RULE_FUNCTIONS_MAX", "chunks_a_rule_can_carry",
     "SMALL_BASE", "MALWARE_PHRASE", "THANKS_CONTACT", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
     "read_pinned_checksum", "resolve_tool", "_inside_workdir", "platform_label", "_wants_ignore_opencl",
@@ -1040,6 +1041,17 @@ def rule_count(path):
     return max(n, 1)
 
 
+# hashcat drops a rule with more functions than this from a rule file and
+# carries on with the rest, and a chunk costs one function a character.
+RULE_FUNCTIONS_MAX = 31
+
+
+def chunks_a_rule_can_carry(words_path):
+    """The chunks in a file that fit in one hashcat rule."""
+    chunks = Path(words_path).read_text(encoding="utf-8").splitlines()
+    return [chunk for chunk in chunks if chunk and len(chunk) <= RULE_FUNCTIONS_MAX]
+
+
 def _prepend_rule(word):
     """A hashcat rule that prepends `word` to each candidate (insert each
     character at the front, last first, so the order comes out right)."""
@@ -1283,8 +1295,9 @@ def _sample_chunks(frags, n=3):
 
 
 def write_prepend_rules(words_path, out_path=FRAG_RULE_FILE):
-    """Turn a list of chunks into a rule file that prepends each one."""
-    rules = [_prepend_rule(w) for w in Path(words_path).read_text(encoding="utf-8").splitlines() if w]
+    """Turn a list of chunks into a rule file that prepends each one hashcat
+    would accept, and return how many that is."""
+    rules = [_prepend_rule(chunk) for chunk in chunks_a_rule_can_carry(words_path)]
     Path(out_path).write_text("\n".join(rules) + "\n", encoding="utf-8")
     return len(rules)
 

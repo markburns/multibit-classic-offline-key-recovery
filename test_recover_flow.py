@@ -1564,9 +1564,38 @@ class FirstRunBatchTests(FlowHarness):
         self.assertIn("hunter?s?s", masks)
         self.assertEqual(count, 3 * (33 + 33 * 33))
 
+    def test_a_chunk_too_long_for_a_rule_is_not_counted_where_a_rule_would_carry_it(self):
+        Path("frags.txt").write_text("hunter\n" + "x" * 32 + "\n")
+        batches = recover_ui._first_run_batches("frags.txt", "words.txt")
+        counts = {title: count for _args, _needs, title, count, _example in batches}
+        self.assertEqual(counts["a chunk you remember, then a word from the list."], 1 * 1)
+        self.assertEqual(counts["one chunk you remember, then another chunk."], 1 * 2)
+        self.assertEqual(counts["a chunk you remember, then one or two symbols."], 2 * (33 + 33 * 33))
+
     def test_every_first_run_batch_is_one_the_argument_check_lets_through(self):
         for args, *_ in self.batches:
             self.assertEqual(recover_ui.unsafe_hashcat_args(args), [], args)
+
+
+class LongChunkTests(FlowHarness):
+    def setUp(self):
+        super().setUp()
+        self.drive([])
+
+    def test_a_chunk_no_rule_can_carry_is_pointed_out_when_it_is_given(self):
+        recover_ui._rebuild_frags(["hunter", "correcthorsebatterystaple1234567"], [""])
+        self.assertIn("longer than 31 characters", self.prose())
+        self.assertIn("two chunks", self.prose())
+
+    def test_chunks_a_rule_can_carry_bring_no_such_note(self):
+        recover_ui._rebuild_frags(["hunter", "correcthorsebatterystaple123456"], [""])
+        self.assertNotIn("longer than", self.prose())
+
+    def test_the_rule_file_holds_only_the_chunks_a_rule_can_carry(self):
+        Path("frags.txt").write_text("hunter\n" + "x" * 32 + "\n" + "y" * 31 + "\n")
+        self.assertEqual(recover_ui.write_prepend_rules("frags.txt"), 2)
+        rules = Path(recover_ui.FRAG_RULE_FILE).read_text().split()
+        self.assertEqual([len(rule) // 2 for rule in rules], [6, 31])
 
 
 class UnattendedSearchTests(FlowHarness):

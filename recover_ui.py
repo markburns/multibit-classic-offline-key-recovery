@@ -52,6 +52,16 @@ def paint(text, *codes):
     return "\033[" + ";".join(codes) + "m" + text + "\033[0m"
 
 
+def _launch(args="", windows=None):
+    """The command that starts this tool, for hints on screen. It names the
+    launcher because the launcher starts Python with -E -s -S. Started with a
+    bare `python3`, the tool would load whatever packages are installed for
+    this user alongside itself."""
+    if windows is None:
+        windows = os.name == "nt"
+    return " ".join(part for part in ("run.bat" if windows else "sh run.sh", args) if part)
+
+
 _OWN_COLOUR = re.compile(r"\033\[(?:[012]|3[1-6])(?:;(?:[012]|3[1-6]))*m")
 
 
@@ -1067,7 +1077,7 @@ def choose_sweep_location():
     say("      your key and password were on it.")
     say("   " + paint("2", BOLD) + "  On a clean Tails machine. Safest. You still crack here (Tails")
     say("      can't - no GPU), then carry the password on paper and your .key on a")
-    say("      USB to Tails, and run " + paint("python3 recover.py --reveal", CYAN) + " there.")
+    say("      USB to Tails, and run " + paint("sh run.sh --reveal", CYAN) + " there.")
     say()
     choice = ask("  1 (here) or 2 (clean machine)?  [1] ").strip()
     where = SWEEP_TAILS if choice == "2" else SWEEP_HERE
@@ -1137,7 +1147,7 @@ def handoff_to_tails(pw):
     say("   1. Put your .key file on a USB stick.")
     say("   2. Boot Tails on the other computer, and keep it offline.")
     say("   3. Copy this tool and your .key onto it, then run:")
-    say("        " + paint("python3 recover.py --reveal", CYAN))
+    say("        " + paint("sh run.sh --reveal", CYAN))
     say("   4. Give it the .key and the password you just wrote down. It reveals")
     say("      the private key offline and guides the sweep from there.")
     say()
@@ -1354,7 +1364,7 @@ def write_attack_kit():
         "#",
         "# Prefer it logged to runlog.txt (and skipped if already tried)? Run the",
         "# same attack through the helper instead, e.g.:",
-        "#     python3 recover.py --run -- -a 6 frags.txt '?d?d?d?d'",
+        "#     sh run.sh --run -- -a 6 frags.txt '?d?d?d?d'",
         "#",
         "# Files here: hash.txt (your wallet), frags.txt (your chunks, expanded),",
         "# rockyou.txt (the list, if you downloaded it).",
@@ -1373,7 +1383,7 @@ def write_attack_kit():
         "@echo off",
         "rem Your personal hashcat attack kit for this wallet. Edit it freely.",
         "rem Each block is one attack; delete the 'rem' to run its command.",
-        "rem Prefer it logged? Run it through:  py -3 recover.py --run -- <args>",
+        "rem Prefer it logged? Run it through:  run.bat --run -- <args>",
         "rem Files here: hash.txt, frags.txt, rockyou.txt",
         "",
         'cd /d "%~dp0"',
@@ -1397,7 +1407,7 @@ def graduate(hashcat, frags):
     say("  from easiest to most free:")
     say()
     say(paint("  1. Run any attack, keep the log.", BOLD))
-    say("     " + paint("python3 recover.py --run -- -a 6 frags.txt '?d?d?d?d'", CYAN))
+    say("     " + paint(_launch("--run -- -a 6 frags.txt '?d?d?d?d'"), CYAN))
     say("     Whatever you put after -- goes straight to hashcat. The helper adds")
     say("     the safe flags, records it in runlog.txt, and skips ones you've run.")
     say()
@@ -1423,7 +1433,7 @@ def _hashcat_args_from_argv(argv):
 
 
 def run_custom(argv):
-    """`python3 recover.py --run -- <hashcat args>`: run any attack with the
+    """`sh run.sh --run -- <hashcat args>`: run any attack with the
     safe defaults and the attempt log, no wizard."""
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -1433,7 +1443,7 @@ def run_custom(argv):
     banner("Custom hashcat attack")
     if not args:
         say("  Pass the hashcat args after --, for example:")
-        say("    " + paint("python3 recover.py --run -- -a 6 frags.txt '?d?d?d?d'", CYAN))
+        say("    " + paint(_launch("--run -- -a 6 frags.txt '?d?d?d?d'"), CYAN))
         say("  See \"Running hashcat by hand\" in the README for more shapes.")
         return
     refused = unsafe_hashcat_args(args)
@@ -1448,7 +1458,7 @@ def run_custom(argv):
         say("  refused ones out and the password still shows here, on screen only.")
         return
     if not Path("hash.txt").is_file():
-        say("  There's no hash.txt here yet. Run " + paint("python3 recover.py", CYAN))
+        say("  There's no hash.txt here yet. Run " + paint(_launch(), CYAN))
         say("  first to make one from your .key file, then come back to --run.")
         return
     hashcat = find_hashcat()
@@ -2418,7 +2428,7 @@ def _history_menu():
     elif choice == "w":
         if _offer_wipe(default_yes=False,
                        reason=paint("  Wipe everything the tool wrote on this computer.", BOLD)):
-            say("  Done. Run " + paint("python3 recover.py", CYAN) + " to start over.")
+            say("  Done. Run " + paint(_launch(), CYAN) + " to start over.")
             sys.exit(0)
 
 
@@ -2541,10 +2551,10 @@ def home(hashcat):
         choice = int(raw)
         if choice == 0:
             if _offer_wipe(default_yes=False, reason=paint("  Stopping for now.", BOLD)):
-                say("  All clear. Run " + paint("python3 recover.py", CYAN)
+                say("  All clear. Run " + paint(_launch(), CYAN)
                     + " to start fresh.")
             else:
-                say("  Stopped for now. Run " + paint("python3 recover.py", CYAN)
+                say("  Stopped for now. Run " + paint(_launch(), CYAN)
                     + " to pick up where you left off.")
             return
         pw = None
@@ -2728,7 +2738,7 @@ def main():
     if not Path("hash.txt").is_file():
         if "--workshop" in sys.argv[1:]:
             rule()
-            say("  No wallet set up yet. Run " + paint("python3 recover.py", CYAN)
+            say("  No wallet set up yet. Run " + paint(_launch(), CYAN)
                 + " to read your .key file first.")
             return
         pw = first_run_setup(hashcat)
@@ -2739,7 +2749,7 @@ def main():
         home(hashcat)
     except KeyboardInterrupt:
         say()
-        say("  Stopped for now. Run " + paint("python3 recover.py", CYAN)
+        say("  Stopped for now. Run " + paint(_launch(), CYAN)
             + " to pick up where you left off.")
 
 

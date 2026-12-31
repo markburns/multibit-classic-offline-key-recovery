@@ -7,13 +7,15 @@ cd /d "%~dp0"
 
 where py >nul 2>nul
 if %errorlevel%==0 (
-    py -3 recover.py %*
+    REM -E -s -S: no PYTHON* variables and no installed package gets loaded
+    REM alongside the helper (a bad package's startup code would otherwise run).
+    py -3 -E -s -S recover.py %*
     goto done
 )
 
 where python >nul 2>nul
 if %errorlevel%==0 (
-    python recover.py %*
+    python -E -s -S recover.py %*
     goto done
 )
 

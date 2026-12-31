@@ -10,7 +10,8 @@ so a match prints to screen instead of being quietly cached to a file, plus
 
 Two ways to run these:
 
-- **Through the helper, keeping the log**: `python3 recover.py --run -- <args>`.
+- **Through the helper, keeping the log**: `sh run.sh --run -- <args>`
+  (on Windows, `run.bat --run -- <args>`).
   It adds `-m 22500 hash.txt --potfile-disable --logfile-disable` and the right
   backend flags, records the attempt in `runlog.txt`, and skips ones you've
   already run. Your arguments are still recorded in `runlog.txt` and

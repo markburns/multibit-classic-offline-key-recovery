@@ -36,4 +36,7 @@ if [ -z "$PY" ]; then
     exit 1
 fi
 
-exec "$PY" recover.py "$@"
+# -E -s -S: start Python without the PYTHON* variables and without any
+# installed package. A bad package leaves startup code (a .pth file, a
+# sitecustomize) that every Python process runs; this one never loads it.
+exec "$PY" -E -s -S recover.py "$@"

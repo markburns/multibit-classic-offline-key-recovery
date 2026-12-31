@@ -23,7 +23,7 @@ bigger generic one. Only download wordlists from sources you trust. Point hashca
 at any list you have:
 
 ```
-python3 recover.py --run -- -a 0 /path/to/list.txt -r rules/mutations.rule
+sh run.sh --run -- -a 0 /path/to/list.txt -r rules/mutations.rule
 ```
 
 Bigger lists take proportionally longer. On this M4 Pro (~300 M guesses/sec),

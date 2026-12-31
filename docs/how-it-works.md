@@ -72,7 +72,7 @@ path, the hash, the fragment, the password, and the private key are all invented
 for this example. Yours will differ.
 
 ```
-$ python3 recover.py
+$ sh run.sh
 
 ================================================================
 MultiBit .key password recovery

@@ -783,6 +783,26 @@ class WordlistMemoryTests(unittest.TestCase):
         recover_ui._remember_wordlist("--outfile=leak.txt")
         self.assertIsNone(recover_ui._current_wordlist())
 
+class LaunchHintTests(unittest.TestCase):
+    def test_the_hint_names_the_launcher_for_this_system(self):
+        self.assertEqual(recover_ui._launch(windows=False), "sh run.sh")
+        self.assertEqual(recover_ui._launch(windows=True), "run.bat")
+
+    def test_arguments_follow_the_launcher(self):
+        self.assertEqual(recover_ui._launch("--run -- -a 3 ?d", windows=False),
+                         "sh run.sh --run -- -a 3 ?d")
+
+    def test_the_attack_kit_points_at_each_systems_own_launcher(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        here = os.getcwd()
+        os.chdir(folder)
+        self.addCleanup(os.chdir, here)
+        recover_ui.write_attack_kit()
+        self.assertIn("sh run.sh --run -- ", Path("my-attacks.sh").read_text(encoding="utf-8"))
+        self.assertIn("run.bat --run -- ", Path("my-attacks.bat").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
 

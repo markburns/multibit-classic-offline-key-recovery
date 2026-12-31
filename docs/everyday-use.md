@@ -45,7 +45,7 @@ Other things that help, any time:
 - Open `frags.txt` in a text editor and add exact spellings you recall.
 - Try other password lists: see [Choosing a wordlist](wordlists.md).
 - For full control, run any hashcat attack while still keeping the log:
-  `python3 recover.py --run -- <args>`, explained in
+  `sh run.sh --run -- <args>`, explained in
   [Running hashcat by hand](hashcat-by-hand.md).
 
 ## The files it makes

@@ -40,6 +40,12 @@ and the full threat model - see the [Security audit](security-audit.md).
   [Wiping it all](everyday-use.md#wiping-it-all).
 - **Standard library only.** Nothing to `pip install`, nothing hidden in
   dependencies.
+- **The launchers start Python on its own.** `run.sh` and `run.bat` pass
+  `-E -s -S`, so Python ignores the `PYTHON*` variables and loads no installed
+  package. A bad package can leave startup code (a `.pth` file, a
+  `sitecustomize`) that every Python process on your account runs; started
+  through the launcher, this tool never loads it. Starting it as plain
+  `python3 recover.py` skips that protection.
 
 ## What ends up on disk, and what doesn't
 

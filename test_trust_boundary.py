@@ -11,6 +11,8 @@ commit that wanted to hide something could also edit this file. Reading the
 diff of the commit you run is what covers that."""
 
 import ast
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -264,6 +266,30 @@ class ProcessConfinementTests(unittest.TestCase):
                              if not line.lstrip().lower().startswith(("#", "rem", "echo")))
             for tool in NETWORK_TOOLS:
                 self.assertNotIn(tool.lower(), code.lower(), f"{name} mentions {tool}")
+
+    def test_the_launchers_start_python_without_installed_packages(self):
+        # -E -s -S: no PYTHON* variables, no user site-packages, no site-packages.
+        # A bad package leaves a .pth file or a sitecustomize there, and every
+        # Python process that loads them runs its code, this tool included.
+        for name in ("run.sh", "run.bat"):
+            starts = [line.strip() for line in (HERE / name).read_text(encoding="utf-8").splitlines()
+                      if "recover.py" in line
+                      and not line.lstrip().lower().startswith(("#", "rem", "echo"))]
+            self.assertTrue(starts, f"{name} never starts recover.py")
+            for line in starts:
+                self.assertIn(" -E -s -S recover.py", line, f"{name}: {line}")
+
+    def test_the_tool_starts_the_way_the_launchers_start_it(self):
+        started = subprocess.run([sys.executable, "-E", "-s", "-S", "-c", "import recover"],
+                                 cwd=str(HERE), capture_output=True, text=True)
+        self.assertEqual(started.returncode, 0, started.stderr)
+
+    def test_nothing_the_tool_shows_names_a_start_that_skips_those_flags(self):
+        shown = [HERE / "recover_ui.py"] + sorted((HERE / "messages").glob("*"))
+        for path in shown:
+            text = path.read_text(encoding="utf-8")
+            for bare in ("python3 recover.py", "python recover.py", "py -3 recover.py"):
+                self.assertFalse(bare in text, f"{path.name} tells people to run {bare}")
 
 
 class TheChecksCatchTests(unittest.TestCase):

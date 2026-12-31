@@ -58,12 +58,14 @@ helper). Install hashcat first; the launcher in step 3 sorts out Python.
 
 The launcher finds Python 3 for you. If Python isn't installed yet, it prints the
 one command to get it; install it, then start the launcher again. (Prefer to do
-it by hand? `python3 recover.py` does exactly the same thing.)
+it by hand? `python3 -E -s -S recover.py` is what the launcher runs. The three
+flags start Python without any package you have installed, so nothing else
+loads alongside the helper.)
 
 That's it. The first time, it sets up once: reads your `.key`, gets the word
 list, asks for the bits you remember, then tries the cheap common shapes. After
 that, every run picks up from a [home screen](docs/everyday-use.md) that continues
-from where you left off; just run `python3 recover.py` again any time.
+from where you left off; just start the launcher again any time.
 
 ## Documentation
 

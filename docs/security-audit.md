@@ -480,27 +480,28 @@ findings, 61 to 73 below, and the first four were holes in things this document
 recorded as fixed. Each was reproduced here before its fix went in. Where
 hashcat's behaviour was the question a real hashcat was used, with the
 exceptions listed under
-[Not checked in this review](#not-checked-in-this-review). Findings 74 to 76
+[Not checked in this review](#not-checked-in-this-review). Findings 74 to 77
 came up while doing that. It is not a paid human audit either.
 
-| #  | Raised                                                                                                                                                                                                                                                                                    | Status                                                            |
-|----|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------|
-| 61 | A file planted in the tool's folder still ran inside the tool when it was named after a module that Python asks for and the system lacks. `subprocess` asks for `msvcrt` at every start and only Windows has one. A `msvcrt.pyc` with no source worked too.                               | **Fixed** in `9c87956`.                                           |
-| 62 | The wipe emptied the scrollback and then cleared the screen. tmux and GNOME's terminals clear a screen by moving its lines into the scrollback, so the key was left one screen above the prompt.                                                                                          | **Fixed** in `1e0041f`. Checked in tmux, not on a GNOME terminal. |
-| 63 | `run.sh` checked the Python version with a plain `python3 -c` inside the tool's folder, so start-up code left by an installed package ran there before every start.                                                                                                                       | **Fixed** in `e236c15`.                                           |
-| 64 | The check on hashcat arguments looked at option names and not at the value of `-a`. hashcat 8's attack mode 8 loads the word after the hash file as a library, so a `recover-prefs.json` that came with the folder could have "show your password again" start hashcat on a planted file. | **Fixed** in `e345002`.                                           |
-| 65 | [How to trust this](trust.md) offered `git status` as the check on a folder carried from another computer. That folder's own `.git` can hide a changed file and can run a program when git is used.                                                                                       | **Fixed in the guidance** in `775844d`.                           |
-| 66 | The search on its own drew a batch that hashcat had stopped on as searched and queued its neighbours. Nothing on screen mentioned the failure.                                                                                                                                            | **Fixed** in `4386b66` and `04ff59e`.                             |
-| 67 | With chunks and no word list, the search on its own crashed at its second shape, and at once on every later start.                                                                                                                                                                        | **Fixed** in `4386b66`.                                           |
-| 68 | "Then up to 4 digits" ran exactly four digits and "then one or two symbols" exactly two, so each batch showed an example it never tried.                                                                                                                                                  | **Fixed** in `a8a4a9d`.                                           |
-| 69 | A comma or backslash in a shape went into hashcat's mask file unescaped. There a comma ends a character-set column, so `tiger,?d?d` was read as the set `tiger` and the mask `?d?d`, and the batch was logged as no match.                                                                | **Fixed** in `c3e344b`.                                           |
-| 70 | With `CDPATH` exported, `run.sh` could change into another folder of the same name and start the `recover.py` there. The fix for finding 60 opened this.                                                                                                                                  | **Fixed** in `e236c15`.                                           |
-| 71 | "Show your password again" jumps into the winning batch with `--skip`, which hashcat before version 8 refuses beside a mask file or `--increment`.                                                                                                                                        | **Fixed** in `5797e11`.                                           |
-| 72 | A chunk of 32 characters or more dropped out of the batches that join a chunk to a list word or to another chunk, and was still counted. hashcat takes at most 31 functions in a rule.                                                                                                    | **Fixed** in `23334d0`.                                           |
-| 73 | A found password that starts with a space, or ends in three or more, could not be carried to `--reveal`. The screen did not show the spaces and `--reveal` trims what is typed.                                                                                                           | **Fixed** in `0b28aef`.                                           |
-| 74 | The pool of typo variants around a chunk was built in full before its size was checked. Three typos around a short chunk is tens of millions of strings, and the search sat silent for minutes.                                                                                           | **Fixed** in `3d4ba1a`.                                           |
-| 75 | The guides and two comments said `--restore-position` takes only the position from hashcat's restore file. It also changes into the folder that file records.                                                                                                                             | **Stated** in `fb6b900`.                                          |
-| 76 | On Windows, hashcat before version 8 looks for its own files in the folder it is started from, the library for each hash type among them. The tool starts hashcat in its working folder.                                                                                                  | **Fixed** in `7ce5d8d`. Not run on Windows.                       |
+| #  | Raised                                                                                                                                                                                                                                                                                    | Status                                                                              |
+|----|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|
+| 61 | A file planted in the tool's folder still ran inside the tool when it was named after a module that Python asks for and the system lacks. `subprocess` asks for `msvcrt` at every start and only Windows has one. A `msvcrt.pyc` with no source worked too.                               | **Fixed** in `9c87956`.                                                             |
+| 62 | The wipe emptied the scrollback and then cleared the screen. tmux and GNOME's terminals clear a screen by moving its lines into the scrollback, so the key was left one screen above the prompt.                                                                                          | **Fixed** in `1e0041f`. Checked in tmux, not on a GNOME terminal.                   |
+| 63 | `run.sh` checked the Python version with a plain `python3 -c` inside the tool's folder, so start-up code left by an installed package ran there before every start.                                                                                                                       | **Fixed** in `e236c15`.                                                             |
+| 64 | The check on hashcat arguments looked at option names and not at the value of `-a`. hashcat 8's attack mode 8 loads the word after the hash file as a library, so a `recover-prefs.json` that came with the folder could have "show your password again" start hashcat on a planted file. | **Fixed** in `e345002`.                                                             |
+| 65 | [How to trust this](trust.md) offered `git status` as the check on a folder carried from another computer. That folder's own `.git` can hide a changed file and can run a program when git is used.                                                                                       | **Fixed in the guidance** in `775844d`.                                             |
+| 66 | The search on its own drew a batch that hashcat had stopped on as searched and queued its neighbours. Nothing on screen mentioned the failure.                                                                                                                                            | **Fixed** in `4386b66` and `04ff59e`.                                               |
+| 67 | With chunks and no word list, the search on its own crashed at its second shape, and at once on every later start.                                                                                                                                                                        | **Fixed** in `4386b66`.                                                             |
+| 68 | "Then up to 4 digits" ran exactly four digits and "then one or two symbols" exactly two, so each batch showed an example it never tried.                                                                                                                                                  | **Fixed** in `a8a4a9d`.                                                             |
+| 69 | A comma or backslash in a shape went into hashcat's mask file unescaped. There a comma ends a character-set column, so `tiger,?d?d` was read as the set `tiger` and the mask `?d?d`, and the batch was logged as no match.                                                                | **Fixed** in `c3e344b`.                                                             |
+| 70 | With `CDPATH` exported, `run.sh` could change into another folder of the same name and start the `recover.py` there. The fix for finding 60 opened this.                                                                                                                                  | **Fixed** in `e236c15`.                                                             |
+| 71 | "Show your password again" jumps into the winning batch with `--skip`, which hashcat before version 8 refuses beside a mask file or `--increment`.                                                                                                                                        | **Fixed** in `5797e11`.                                                             |
+| 72 | A chunk of 32 characters or more dropped out of the batches that join a chunk to a list word or to another chunk, and was still counted. hashcat takes at most 31 functions in a rule.                                                                                                    | **Fixed** in `23334d0`.                                                             |
+| 73 | A found password that starts with a space, or ends in three or more, could not be carried to `--reveal`. The screen did not show the spaces and `--reveal` trims what is typed.                                                                                                           | **Fixed** in `0b28aef`.                                                             |
+| 74 | The pool of typo variants around a chunk was built in full before its size was checked. Three typos around a short chunk is tens of millions of strings, and the search sat silent for minutes.                                                                                           | **Fixed** in `3d4ba1a`.                                                             |
+| 75 | The guides and two comments said `--restore-position` takes only the position from hashcat's restore file. It also changes into the folder that file records.                                                                                                                             | **Stated** in `fb6b900`.                                                            |
+| 76 | On Windows, hashcat before version 8 looks for its own files in the folder it is started from, the library for each hash type among them. The tool starts hashcat in its working folder.                                                                                                  | **Fixed** in `7ce5d8d`. Not run on Windows.                                         |
+| 77 | "What I've tried" read an option's value as the batch's word list, so the stray-space batch showed as "every word in 20090d0a, then the character 'f'" and on through the letters of `frags.txt`. It ignored `--increment` too.                                                           | **Fixed** in `e4f3f37`. A chunk batch run from a mask file is still worded loosely. |
 
 **61 and 63, code that is not the tool's.** Finding 56 moved the tool's folder
 to the end of Python's search path. That stops a planted `json.py`, because the
@@ -667,6 +668,15 @@ that is not hashcat's. On Windows the tool now refuses a hashcat that does not
 list `--restore-position`, once its fingerprint has been shown, and says where
 to get the current one. The README says Windows needs version 8.
 
+**77, the history did not say what a batch tried.** The history view words each
+logged run from its hashcat arguments. It took any word that did not start with
+a dash for a file or a mask, so the value of `-1` in the stray-space batch was
+read as the word list and `frags.txt` as the mask. Everyone with chunks had that
+line in their history. It also ignored `--increment`, so the fixed digits batch
+of finding 68 would have read "then 4 digits" for a chunk list of more than
+100,000 lines. The view now reads the arguments the way the rest of the tool
+does and says "up to 4 digits" and "up to 2 spaces, tabs or line breaks".
+
 ### What the reviewer found sound
 
 It checked these and reported nothing against them. The list of options the
@@ -681,7 +691,7 @@ workflow and the recorder. `run.bat`, by reading.
 ### What ran in this review
 
 Locally the unit suite ran on Python 3.9 and 3.15 at every commit of this
-review: 735 tests at commit `7ce5d8d`. At that code the whole suite also ran
+review: 735 tests at commit `7ce5d8d`, and 742 with finding 77. At that code the whole suite also ran
 once with hashcat 8.1.0 in reach, which adds the real-hashcat tests on an
 Apple-chip Mac's GPU. The other runs with hashcat 8.1.0 named above were on the
 same Mac, with forged wallets in scratch folders.
@@ -713,6 +723,33 @@ where the missing modules are other ones.
 - The search on its own still rebuilds the capped pool each time it prices a
   shape with three or more typos. On this Mac that is 1.7 seconds a shape, with
   nothing on screen to show for it.
+- A working folder that ran the first batches before finding 68 was fixed is
+  not caught up. Those batches run once, when the wallet is first read, and the
+  search on its own starts from shapes that hold a word, so a chunk followed
+  only by digits is never among them. The chunk and list-word batch covered an
+  ending only where the list holds it as a word of its own: `rockyou.txt` holds
+  331 of the 1,110 endings of one to three digits and 6 of the 33 single
+  symbols. Until the tool does this itself, build two shapes by hand from the
+  home screen (2, "build an attempt myself"): one of your chunks then `1-3`
+  digits, and one of your chunks then `1` symbol. With hashcat 8.1.0 the first
+  of those found two forged passwords, `hunter62` and `Hunter534`, that the old
+  batch missed and whose endings the list does not hold.
+- The history view words every chunk batch that ran from a mask file the same
+  way: "each of your chunks, then every possible short ending". That is how any
+  list of up to 100,000 lines followed by a mask runs, so the line covers the
+  digits batch, the symbols batch and every such shape built by hand, and it
+  claims more than any of them tried. The log keeps the mask file's name and
+  fingerprint and not what its masks were. Saying more means recording that
+  with each run.
+- None of the first batches tries a chunk on its own, and the search on its
+  own does not either. With `rockyou.txt` it is tried all the same, because
+  line 4751 of that list is blank and the chunk and list-word batch puts each
+  chunk in front of it: a forged wallet whose password was a capitalised chunk
+  fell to that batch. With another list, or none, a chunk with nothing after
+  it is tried only if built by hand.
+- The run log counts the last mask only of a batch that ran from a mask file.
+  The digits batch for 36 chunk variations tried 399,960 guesses and logged
+  `tried=10000`, so "guesses tried" on the home screen reads low.
 - The open list of the sixth pass stands: 23, 29, 42, 46 and 47.
 
 ## What the review confirmed is already correct

@@ -282,6 +282,18 @@ class HashcatIntegrationTests(unittest.TestCase):
         self.assertIsNone(out)
         self.assertFalse(core.restore_path(args).exists(), "stale restore should be dropped")
 
+    def test_a_win_in_a_mask_file_can_be_shown_again_on_this_hashcat(self):
+        # regression: showing the password again jumped back in with --skip,
+        # which hashcat before version 8 refuses beside a mask file
+        forge_wallet("bravo7")
+        Path("masks.hcmask").write_text("alpha?d\nbravo?d\n")
+        self._silence_ui()
+        found = ui.run_attack(HASHCAT, ["-a", "3", "masks.hcmask"], "x", count=None, confirm=False)
+        self.assertEqual(found, "bravo7")
+        self.addCleanup(setattr, ui, "WINNER_SKIP_MARGIN", ui.WINNER_SKIP_MARGIN)
+        ui.WINNER_SKIP_MARGIN = 0       # so that the replay asks for a jump at all
+        self.assertEqual(ui._reshow_password(HASHCAT), "bravo7")
+
     def test_multi_mask_progress_only_climbs(self):
         # regression: on a mask FILE hashcat reports per-mask progress that
         # resets each mask, so the bar jumped backward. _progress_line folds it

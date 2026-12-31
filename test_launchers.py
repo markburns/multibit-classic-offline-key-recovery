@@ -2,6 +2,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +13,10 @@ STAND_IN = ("import sys\n"
             "print('THE TOOL RAN', sys.argv[1:], sys.flags.ignore_environment,"
             " sys.flags.no_user_site, sys.flags.no_site)\n")
 RAN_AS_THE_LAUNCHERS_PROMISE = "THE TOOL RAN ['--reveal'] 1 1 1"
+
+# A PATH of this suite's own making, so a failure prints nothing of the PATH
+# of whoever ran it.
+WHERE_PYTHON_IS = os.pathsep.join([os.path.dirname(sys.executable), "/usr/bin", "/bin"])
 
 
 class LauncherCase(unittest.TestCase):
@@ -38,6 +43,58 @@ class ShellLauncherTests(LauncherCase):
         self.addCleanup(shutil.rmtree, elsewhere, True)
         out = self.run_it(["sh", str(self.folder / "run.sh"), "--reveal"], cwd=elsewhere)
         self.assertIn(RAN_AS_THE_LAUNCHERS_PROMISE, out)
+
+    def plant(self, name):
+        planted = self.folder / name
+        planted.write_text("#!/bin/sh\necho PLANTED\n", encoding="utf-8")
+        planted.chmod(0o755)
+
+    def launch_with_path(self, path):
+        return self.run_it(["sh", "run.sh", "--reveal"], cwd=self.folder,
+                           env=dict(os.environ, PATH=path))
+
+    def test_a_python_planted_beside_it_is_not_run_when_the_path_names_the_current_folder(self):
+        # the launcher has just made the tool's folder the current one, so a
+        # PATH with "." or an empty entry in it now points into that folder
+        for name in ("python3", "python"):
+            self.plant(name)
+        for current_folder in (".", ""):
+            with self.subTest(entry=current_folder):
+                out = self.launch_with_path(current_folder + os.pathsep + WHERE_PYTHON_IS)
+                self.assertNotIn("PLANTED", out)
+                self.assertIn(RAN_AS_THE_LAUNCHERS_PROMISE, out)
+
+    def test_a_python_planted_beside_it_is_not_run_when_the_path_names_the_tools_folder(self):
+        self.plant("python3")
+        for spelling in (str(self.folder), os.path.realpath(self.folder), f"{self.folder}/."):
+            with self.subTest(entry=spelling):
+                out = self.launch_with_path(spelling + os.pathsep + WHERE_PYTHON_IS)
+                self.assertNotIn("PLANTED", out)
+                self.assertIn(RAN_AS_THE_LAUNCHERS_PROMISE, out)
+
+    def test_a_program_planted_beside_it_is_not_what_finds_its_folder(self):
+        for name in ("dirname", "pwd", "uname"):
+            self.plant(name)
+        out = self.launch_with_path("." + os.pathsep + WHERE_PYTHON_IS)
+        self.assertNotIn("PLANTED", out)
+        self.assertIn(RAN_AS_THE_LAUNCHERS_PROMISE, out)
+
+    def test_the_tool_is_started_with_no_relative_entry_left_on_its_path(self):
+        (self.folder / "recover.py").write_text(
+            "import os\nprint('PATH IS', os.environ['PATH'].split(os.pathsep))\n", encoding="utf-8")
+        (self.folder / "bin").mkdir()
+        out = self.launch_with_path(os.pathsep.join(
+            [".", "", "bin", str(self.folder / "bin"), WHERE_PYTHON_IS, ""]))
+        self.assertEqual(out.strip(), f"PATH IS {WHERE_PYTHON_IS.split(os.pathsep)}")
+
+    def test_it_says_how_to_get_python_where_there_is_none(self):
+        bare = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, bare, True)
+        for program in ("sh", "uname"):
+            os.symlink(shutil.which(program), os.path.join(bare, program))
+        out = self.launch_with_path(bare)
+        self.assertIn("needs Python 3", out)
+        self.assertNotIn("THE TOOL RAN", out)
 
 
 @unittest.skipUnless(os.name == "nt", "run.bat is the Windows launcher")

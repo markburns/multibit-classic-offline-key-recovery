@@ -4,8 +4,33 @@
 #
 # Run it from this folder with:   sh run.sh
 
-DIR=$(cd "$(dirname "$0")" && pwd)
-cd "$DIR" || exit 1
+case "$0" in
+    */*) DIR=${0%/*} ;;
+    *) DIR=. ;;
+esac
+cd "${DIR:-/}" || exit 1
+DIR=$(pwd -P)
+
+# This folder may have come from a download or a USB stick, and it is now the
+# current one. A PATH entry that leads back into it (".", an empty or relative
+# entry, or the folder by name) would let a python3 dropped in here run in
+# place of the real one. Such entries are dropped before anything is looked up
+# by name: every command down to "export PATH" is one the shell finds without
+# searching PATH.
+elsewhere=""
+old_ifs=$IFS
+IFS=:
+set -f
+for entry in $PATH; do
+    case "$entry" in /*) ;; *) continue ;; esac
+    real=$(cd "$entry" 2>/dev/null && pwd -P) || continue
+    case "$real" in "$DIR" | "$DIR"/*) continue ;; esac
+    elsewhere="${elsewhere:+$elsewhere:}$entry"
+done
+set +f
+IFS=$old_ifs
+PATH=${elsewhere:-/usr/bin:/bin}
+export PATH
 
 PY=""
 for candidate in python3 python; do

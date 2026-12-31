@@ -806,6 +806,49 @@ def _guesses_tried(searched, offset, count, every_mask_ran):
     return (offset + searched) or (count or 0)
 
 
+class _DetailLog:
+    """hashcat's own words for a batch, kept for whoever wants to look. A
+    line that cannot be written is let go: a full disk shows here first, and
+    it must not stop a batch or cost a password hashcat has just handed over.
+    Not being able to open the log at all is still an error, raised before
+    hashcat starts."""
+
+    def __init__(self):
+        self._file = open(DETAIL_LOG, "a", **AS_TYPED)
+
+    def write(self, text):
+        try:
+            self._file.write(text)
+        except OSError:
+            pass
+
+    def close(self):
+        try:
+            self._file.close()
+        except OSError:
+            pass
+
+
+def _note_the_find(args, tried, near, as_the_winner):
+    """Put on record which batch found the password and where in it, so the
+    password can be shown again without a search from the start. The password
+    is in memory only and may have taken days to find, so a note that cannot
+    be written is reported and the find goes on to the screen."""
+    try:
+        if as_the_winner:
+            prefs = load_prefs()
+            prefs["winner"] = {"args": args, "near": near,
+                               "signature": _batch_signature(args)}
+            save_prefs(prefs)
+        log(f"    CRACKED (password kept in memory only, never written) "
+            f"tried={tried} pos={near}")
+    except OSError as e:
+        say(paint(f"  ⚠  I couldn't note which batch found it ({e.strerror or e}).", YELLOW))
+        say("  The password is not lost: it is in memory, and the next screens lead to")
+        say("  it. Write it down when it is shown. To show it again later I would have")
+        say("  to search again.")
+
+
 def _set_aside_progress_saved_elsewhere(args):
     """Remove this batch's restore file if it records another folder (see
     recorded_in_this_folder). True if there was one."""
@@ -917,7 +960,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         searched = 0
         base_pos = 0
         measured = 0.0
-        detail = open(DETAIL_LOG, "a", **AS_TYPED)
+        detail = _DetailLog()
         detail.write(f"\n===== {stamp}  hashcat {' '.join(args)} =====\n")
         try:
             proc = subprocess.Popen(
@@ -1002,21 +1045,15 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     if sys.stdout.isatty() and not quiet:
         print()          # finish the in-place progress line
 
-    if measured:         # learn this machine's real rate for the batch's class
-        save_prefs(remember_rate(load_prefs(), args, measured))
-
     every_mask_ran = rc == 1 and skip is None and _runs_several_masks(given)
     tried = _guesses_tried(searched, offset, count, every_mask_ran)
     if password:
         show(paint("  🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌", BOLD, GREEN))
-        if skip is None:          # remember which batch won, and the base-keyspace
-            prefs = load_prefs()  # position (--skip unit), so it re-runs fast if lost
-            prefs["winner"] = {"args": args, "near": int(base_pos),
-                               "signature": _batch_signature(args)}
-            save_prefs(prefs)
-        log(f"    CRACKED (password kept in memory only, never written) "
-            f"tried={tried} pos={int(base_pos)}")
+        _note_the_find(args, tried, int(base_pos), as_the_winner=skip is None)
         return password
+
+    if measured:         # learn this machine's real rate for the batch's class
+        save_prefs(remember_rate(load_prefs(), args, measured))
     if rc == 1:
         show(paint("  no match - next", DIM))
         log(f"    no match tried={tried}")

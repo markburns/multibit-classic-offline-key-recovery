@@ -8,6 +8,7 @@ the tests replace those with a scripted queue and a capture, and stub the heavy
 actions (search, build, sweep) to record that they were reached.
 """
 
+import builtins
 import json
 import os
 import re
@@ -2524,6 +2525,83 @@ class UnattendedSearchTests(FlowHarness):
         self.patch("_search_paused", lambda *a, **k: ("stopped", None))
         self.assertIsNone(recover_ui.unattended("hc", "frags.txt", "words.txt", max_shapes=3))
         self.assertEqual(len(runs), 1)
+
+
+class AFindOutlivesItsNotesTests(FlowHarness):
+    """hashcat hands the password over once and the tool holds it in memory
+    only, possibly after days of search. A note that cannot be written at
+    that moment (a full disk, a file that has become a folder) must not cost
+    the password."""
+
+    BATCH = ["-a", "3", "?d?d?d?d?d?d?d?d"]
+    HASHCAT_FINDS_IT = ('{"progress":[6000000,100000000],"restore_point":5,'
+                        '"devices":[{"speed":7000000}]}\n',
+                        "$multibit$1*aa*bb:sesame\n",
+                        "Status...........: Cracked\n")
+
+    def setUp(self):
+        super().setUp()
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.drive([])
+        said, ran = self.HASHCAT_FINDS_IT, []
+        self.hashcat_has_run = ran
+
+        class Popen:
+            def __init__(self, cmd, **kw):
+                self.returncode = None
+                self.stdout = iter(said)
+
+            def wait(self, timeout=None):
+                ran.append(True)
+                self.returncode = 0
+
+            def terminate(self):
+                pass
+
+            def kill(self):
+                pass
+        self.patch("Popen", Popen, obj=recover_ui.subprocess)
+
+    @staticmethod
+    def _disk_full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    def _found(self):
+        return recover_ui.run_attack("hashcat", self.BATCH, "x", confirm=False)
+
+    def test_it_comes_back_when_the_prefs_cannot_be_saved(self):
+        save = recover_ui.save_prefs
+        self.patch("save_prefs",
+                   lambda prefs: self._disk_full() if self.hashcat_has_run else save(prefs))
+        self.assertEqual(self._found(), "sesame")
+        self.assertIn("No space left on device", self.prose())
+        self.assertIn("search again", self.prose())
+
+    def test_it_comes_back_when_the_find_cannot_go_in_the_run_log(self):
+        keep = recover_ui.log
+        self.patch("log", lambda line: self._disk_full() if "CRACKED" in line else keep(line))
+        self.assertEqual(self._found(), "sesame")
+        self.assertIn("No space left on device", self.prose())
+
+    def test_it_comes_back_when_the_detail_log_cannot_be_written_or_closed(self):
+        # a full disk shows when the lines held back are written out
+        opened = builtins.open
+
+        def open_with_a_full_disk(path, *a, **k):
+            f = opened(path, *a, **k)
+            if path == recover_ui.DETAIL_LOG:
+                self.addCleanup(f.close)
+                f.write = f.close = self._disk_full
+            return f
+        self.patch("open", open_with_a_full_disk, obj=builtins)
+        self.assertEqual(self._found(), "sesame")
+
+    def test_a_find_whose_notes_were_kept_says_nothing_of_them(self):
+        self.assertEqual(self._found(), "sesame")
+        self.assertNotIn("search again", self.prose())
+        self.assertTrue(recover_ui._batch_cracked(self.BATCH))
 
 
 class SettingsOfTheWrongKindTests(FlowHarness):

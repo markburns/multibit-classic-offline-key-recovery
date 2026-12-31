@@ -418,7 +418,11 @@ class HashcatIntegrationTests(unittest.TestCase):
         args = next(batch[0] for batch in ui._first_run_batches("frags.txt", "words.txt")
                     if "stray space" in batch[2])
         found = ui.run_attack(HASHCAT, args, "x", count=None, confirm=False)
-        self.assertEqual(found, "sesame ")
+        self.assertEqual(found, "sesame ", self._what_hashcat_printed())
+
+    def _what_hashcat_printed(self):
+        printed = Path(ui.DETAIL_LOG).read_text(encoding="utf-8", errors="replace")
+        return "hashcat printed:\n" + printed[-4000:]
 
     def _shown_again_from(self, position):
         # a batch this small is stored as won at position 0, and a replay from

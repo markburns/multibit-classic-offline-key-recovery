@@ -71,9 +71,10 @@ paper and then wipes its working folder, so the folder stops being a second
 way to the password (finding 23). hashcat 8 can be told to keep its own files
 in that folder (finding 46), and text typed into a shape reaches hashcat in a
 file (finding 47). The search on its own starts with the quick chunk shapes,
-and the history says what each batch tried. Five faults turned up on the way,
-two of them in the new code. No reviewer outside that session has read these
-changes.
+and the history says what each batch tried. Six faults turned up on the way.
+Two were in the new code. One was older and lost the spaces at the end of a
+found password on hashcat 6.2.6, and CI caught it. No reviewer outside that
+session has read these changes.
 
 ## Findings
 
@@ -776,10 +777,10 @@ The session that fixed the seventh review's findings carried on from commit
 `533cbf3` on 2026-12-31, once that work had been merged. The author asked for
 five changes. Three were findings this document listed as open, 23, 46 and 47,
 and two came from the notes under [Left as it is](#left-as-it-is). The pass
-built them test first and then read its own changes back. Findings 78 to 82
-came up on the way, and the last two are faults in code this pass had just
-written. Nobody outside the session has reviewed any of it, and it is not a
-paid human audit either.
+built them test first and then read its own changes back. Findings 78 to 83
+came up on the way. Findings 81 and 82 are faults in code this pass had just
+written, and CI found 83 when the pull request was opened. Nobody outside the
+session has reviewed any of it, and it is not a paid human audit either.
 
 ### Closed in the eighth pass
 
@@ -912,13 +913,14 @@ final mask only, which is how 399,960 guesses came to be logged as
 
 ### Found in the eighth pass
 
-| #  | Raised                                                                                                                                                                                                                          | Status                                                 |
-|----|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------|
-| 78 | A found password that is raw bytes, the non-Latin MultiBit case, crashed the reveal as soon as one attempt to decrypt failed. A wrong `.key` file was enough.                                                                   | **Fixed** in `71aa238`.                                |
-| 79 | The search on its own queued "up to N typos" after every shape with a chunk in it. Only a chunk wrapped around a list word is widened to its typos, so any other shape was ticked as searched with typos that were never tried. | **Fixed** in `4c49692`.                                |
-| 80 | The notes for a hashcat older than 8, finding 58 among them, were printed just before a screen that clears the terminal. They are said once, so nobody could read them.                                                         | **Fixed** in `afc55ea`. Not run with an older hashcat. |
-| 81 | In this pass's change for finding 47, a custom-set flag given last with no value after it ended the tool with a traceback: `sh run.sh --run -- -1`.                                                                             | **Fixed** in `9aefa29`.                                |
-| 82 | In this pass's change to the search, a shape lying within a starting shape was left out even when the starting shape was parked as too long and searched nothing.                                                               | **Fixed** in `9aefa29`.                                |
+| #  | Raised                                                                                                                                                                                                                          | Status                                                                    |
+|----|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------|
+| 78 | A found password that is raw bytes, the non-Latin MultiBit case, crashed the reveal as soon as one attempt to decrypt failed. A wrong `.key` file was enough.                                                                   | **Fixed** in `71aa238`.                                                   |
+| 79 | The search on its own queued "up to N typos" after every shape with a chunk in it. Only a chunk wrapped around a list word is widened to its typos, so any other shape was ticked as searched with typos that were never tried. | **Fixed** in `4c49692`.                                                   |
+| 80 | The notes for a hashcat older than 8, finding 58 among them, were printed just before a screen that clears the terminal. They are said once, so nobody could read them.                                                         | **Fixed** in `afc55ea`. Not run with an older hashcat.                    |
+| 81 | In this pass's change for finding 47, a custom-set flag given last with no value after it ended the tool with a traceback: `sh run.sh --run -- -1`.                                                                             | **Fixed** in `9aefa29`.                                                   |
+| 82 | In this pass's change to the search, a shape lying within a starting shape was left out even when the starting shape was parked as too long and searched nothing.                                                               | **Fixed** in `9aefa29`.                                                   |
+| 83 | The tool trimmed each line of hashcat's output before reading the password off it. hashcat 6.2.6 prints a password that ends in spaces as it is, so the password shown was those spaces short.                                  | **Fixed** in the commit that adds this row. Found by CI on hashcat 6.2.6. |
 
 **78, raw bytes in the reveal.** A password MultiBit stored in a way that is
 not valid text is carried through the tool as raw bytes. The reveal tries
@@ -955,6 +957,21 @@ many chunks, or a slow machine, a chunk and up to four digits could be parked,
 and a chunk and one or two digits was then never tried. Only the starting
 shapes the search is set to run count now.
 
+**83, spaces at the end, on hashcat 6.2.6.** The tool trimmed every line of
+hashcat's output before it looked for the one that reports a find. hashcat
+7.1.2 and 8.1.0 print a password that ends in a space as `$HEX[...]`, so the
+trim cost nothing there. hashcat 6.2.6, which Ubuntu 24.04 packages, prints
+such a password as it is, and the trim cut its spaces off. The password shown
+was then one or more spaces short. Both reveals try one and two spaces on the
+end of what they are given, so a wallet whose password ended in one or two
+still opened, from a paper copy that was not the password. With three or more
+it did not open. The stray-space batch exists to find these passwords. The
+fault is older than this pass: finding 73 fixed how such a password is shown,
+and was checked against hashcat 8.1.0 only. CI caught it on the first run of
+this pass's commits, in a new real-hashcat test whose password ends in a
+space. The line is now read with its end as it came, and a real-hashcat test
+runs the stray-space batch itself against a forged wallet.
+
 Two smaller things in the same reading. The new first batch showed the same
 chunk three times as its examples, and now shows lines of the list it
 searches. The screen that says the paper will be the only copy said the
@@ -988,15 +1005,19 @@ The three demos were recorded again in `efaa1ef`, by the script. The first
 batch, a chunk on its own, finds the demo wallet's `hunter2`, because the
 chunk list holds each chunk with each common ending.
 
-CI runs on a pull request and on `main`. No pull request has been opened for
-this pass, so no CI run covers these commits. Nothing in this pass has run on
-Linux, on Windows, or with hashcat 6.2.6 or 7.1.2.
+CI first ran on this pass at `b68af64`, when the pull request was opened. The
+unit suite passed on Linux and on Windows. The real-hashcat tests passed on
+hashcat 7.1.2 and 8.1.0. On 6.2.6 every password with typed text was found
+from its mask file, and the one that ends in a space came back without it,
+which is finding 83. The macOS job was still waiting for a runner when this
+was written. With the fix for finding 83 the suite is 891 tests on both
+Pythons, and the new real-hashcat test of the stray-space batch passed on
+hashcat 8.1.0.
 
 ### Not checked in the eighth pass
 
-- Typed text in a mask file on hashcat 6.2.6 and 7.1.2. That a file of one
-  mask passes those versions' check on `--skip` was read in their source. The
-  test of it runs on both in CI.
+- Finding 83 on a real hashcat 6.2.6, other than in CI. No such hashcat is
+  installed where this pass was written.
 - Anything on Windows by hand: typed text with non-ASCII characters going
   through a file, and the two folder options.
 - The working files in memory with hashcat 8, on Linux or on Tails. A Mac has

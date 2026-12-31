@@ -80,9 +80,10 @@ def run_cmd(cmd, interrupt_when=None):
     progress, cracked, fired = [], None, False
     for raw in proc.stdout:
         for piece in raw.replace("\r", "\n").split("\n"):
+            found = ui._plain_hashcat_found(piece)
             piece = piece.strip()
-            if piece.startswith("$multibit$") and ":" in piece:
-                cracked = piece.split(":", 1)[1]
+            if found is not None:
+                cracked = found
             elif piece.startswith("{") and '"progress"' in piece:
                 try:
                     obj = json.loads(piece)
@@ -406,6 +407,18 @@ class HashcatIntegrationTests(unittest.TestCase):
         found = ui.run_attack(HASHCAT, args, "x", count=None, confirm=False)
         self.assertEqual(found, "bravosesame4")
         self.assertEqual(self._shown_again_from(1), "bravosesame4")
+
+    def test_the_stray_space_batch_keeps_the_space_on_the_password_it_finds(self):
+        # hashcat 6.2.6 prints a password that ends in a space as it is, where
+        # 7.1.2 and 8.1.0 wrap it as $HEX[...]
+        forge_wallet("sesame ")
+        Path("frags.txt").write_text("sesame\n")
+        Path("words.txt").write_text("alpha\n")
+        self._silence_ui()
+        args = next(batch[0] for batch in ui._first_run_batches("frags.txt", "words.txt")
+                    if "stray space" in batch[2])
+        found = ui.run_attack(HASHCAT, args, "x", count=None, confirm=False)
+        self.assertEqual(found, "sesame ")
 
     def _shown_again_from(self, position):
         # a batch this small is stored as won at position 0, and a replay from

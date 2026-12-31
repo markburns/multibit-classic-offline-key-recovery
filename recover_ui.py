@@ -696,6 +696,17 @@ def _names_the_hash(piece):
     return _HASH_TAG in piece or _HASH_TAG_HEX in piece.lower()
 
 
+def _plain_hashcat_found(piece):
+    """What hashcat printed after the hash on the line that reports a find, or
+    None for any other line. The end of the line is kept as it came: hashcat
+    6.2.6 prints a password that ends in spaces as it is, where 7.1.2 and 8.1.0
+    wrap it as $HEX[...], so trimming the line cuts those spaces off."""
+    line = piece.lstrip()
+    if not (line.startswith(_HASH_TAG) and ":" in line):
+        return None
+    return line.split(":", 1)[1]
+
+
 def _masks_read_from(mask_file):
     """How many masks hashcat takes from a mask file: its lines, less the empty
     ones and the comments. None for a file that cannot be read."""
@@ -863,14 +874,12 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         try:
             for raw in proc.stdout:
                 for piece in raw.replace("\r", "\n").split("\n"):
+                    found = _plain_hashcat_found(piece)   # memory only, never logged
+                    if found is not None:
+                        password = decode_plain(found).decode("utf-8", "surrogateescape")
+                        continue
                     piece = piece.strip()
                     if not piece:
-                        continue
-                    if piece.startswith(_HASH_TAG) and ":" in piece:
-                        raw_plain = piece.split(":", 1)[1]   # memory only, never logged
-                        # hashcat wraps a plain with awkward bytes (a trailing
-                        # space, non-ASCII) as $HEX[...]; decode to the exact bytes
-                        password = decode_plain(raw_plain).decode("utf-8", "surrogateescape")
                         continue
                     obj = None
                     if piece.startswith("{") and '"progress"' in piece:

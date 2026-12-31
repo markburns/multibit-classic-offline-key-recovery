@@ -915,6 +915,39 @@ class CrackedBatchRerunTests(FlowHarness):
         detail = Path(recover_ui.DETAIL_LOG).read_text(encoding="utf-8")
         self.assertNotIn("FOUNDPW", detail)
 
+    def _found_when_hashcat_prints(self, *output):
+        Path("rockyou.txt").write_text("a\n")
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+
+        class Printing(self._CrackPopen):
+            def __init__(self, cmd, **kw):
+                super().__init__(cmd, **kw)
+                self.stdout = iter(output)
+
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", lambda cmd, **kw: Printing(cmd), obj=recover_ui.subprocess)
+        self.drive([])
+        return recover_ui.run_attack("hashcat", ["-a", "0", "rockyou.txt"], "x", confirm=False)
+
+    def test_a_found_password_keeps_the_spaces_hashcat_printed_at_its_end(self):
+        # hashcat 6.2.6 prints a password that ends in spaces as it is, where
+        # 7.1.2 and 8.1.0 wrap it as $HEX[...]
+        self.assertEqual(self._found_when_hashcat_prints("$multibit$1*s*c:hunter2  \n"), "hunter2  ")
+
+    def test_a_found_password_keeps_its_end_when_the_line_ends_as_windows_ends_one(self):
+        self.assertEqual(self._found_when_hashcat_prints("$multibit$1*s*c:hunter2 \r\n"), "hunter2 ")
+
+    def test_a_found_password_keeps_a_space_at_its_start(self):
+        self.assertEqual(self._found_when_hashcat_prints("$multibit$1*s*c: hunter2\n"), " hunter2")
+
+    def test_the_cracked_line_is_read_after_the_prompt_hashcat_blanks_out(self):
+        blanked = "\r" + " " * 60 + "\r"
+        self.assertEqual(self._found_when_hashcat_prints(blanked + "$multibit$1*s*c:hunter2\n"), "hunter2")
+
+    def test_a_wrapped_password_is_unwrapped_to_the_bytes_it_stands_for(self):
+        self.assertEqual(self._found_when_hashcat_prints("$multibit$1*s*c:$HEX[68756e7465723220]\n"), "hunter2 ")
+
     def _detail_log_after_hashcat_prints(self, *lines):
         Path("rockyou.txt").write_text("a\n")
         Path("hash.txt").write_text("$multibit$1*aa*bb")

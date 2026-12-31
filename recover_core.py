@@ -947,9 +947,10 @@ def confirmed_wif(text):
 
 def decode_plain(text):
     """The raw password bytes behind one of hashcat's cracked plains. hashcat
-    wraps any plain that holds awkward bytes - a trailing space, a control byte,
-    anything non-printable - as $HEX[...], so the literal string is not the
-    password. Unwrap that to the exact bytes; a plain token is just its UTF-8."""
+    wraps a plain that holds awkward bytes - a control byte, anything
+    non-printable, and from version 7 a space at the end - as $HEX[...], so
+    the literal string is not the password. Unwrap that to the exact bytes; a
+    plain token is just its UTF-8."""
     if text.startswith("$HEX[") and text.endswith("]"):
         try:
             return bytes.fromhex(text[5:-1])

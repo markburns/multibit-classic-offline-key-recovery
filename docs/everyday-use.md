@@ -174,10 +174,10 @@ are depends on where hashcat came from:
 | Homebrew                 | `~/.cache/hashcat/cache`           | `$(brew --prefix)/Cellar/hashcat/<version>/share/hashcat/sessions` |
 | a Linux package          | `~/.cache/hashcat/cache`           | `~/.local/share/hashcat/sessions`                                  |
 
-The first row is what the download left behind on Linux in this project's
-automated tests, and the second is from runs on a Mac. The download on
-Windows, and a Linux package of hashcat 8, are read from hashcat's source and
-have not been run.
+The download's cache is what it left behind on Linux in this project's
+automated tests, and Homebrew's row is from runs on a Mac. Where the download
+keeps its session files, what it does on Windows, and the row for a Linux
+package of hashcat 8 are read from hashcat's source and have not been seen.
 
 hashcat keeps three things there that describe your search:
 

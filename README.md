@@ -52,6 +52,11 @@ A Linux package is often older than hashcat 8 (Ubuntu 24.04 has 6.2.6, Ubuntu
 from its beginning. For a search that runs for hours, the hashcat.net release
 resumes. [Why](docs/everyday-use.md#stopping-and-carrying-on).
 
+On Windows it has to be hashcat 8 or later, which is what hashcat.net offers
+today. An older zip looks for its own files in the folder it is started from,
+and the helper starts it somewhere else.
+[Why that matters](docs/trust.md#hashcat-is-the-part-you-have-to-check-yourself).
+
 **2. Download this folder** (green "Code" button → Download ZIP, then unzip).
 
 **3. Run the helper:**

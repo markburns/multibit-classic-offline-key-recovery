@@ -317,6 +317,28 @@ def _confirm_hashcat_identity(hashcat):
             say(line)
 
 
+def _hashcat_is_a_windows_program():
+    return os.name == "nt" or sys.platform in ("cygwin", "msys")
+
+
+def refuse_a_hashcat_that_reads_its_files_from_here(hashcat):
+    """Before version 8, hashcat for Windows took the folder it was started in
+    as the place its own files live, the library for each hash type among
+    them. Here that is the working folder: either the files are missing and
+    every batch fails, or they are there and are not hashcat's."""
+    if not _hashcat_is_a_windows_program() or can_resume(hashcat):
+        return
+    rule()
+    say(paint("  ⚠  This hashcat is older than version 8. On Windows I can't use it.",
+              BOLD, RED))
+    say("  Before version 8, hashcat for Windows looks for its own files in the")
+    say("  folder it is started from. I start it in my working folder, where it")
+    say("  would find none of them, or find files that are not its own.")
+    say("  Download the current hashcat from https://hashcat.net/hashcat/ and")
+    say("  run me again with that one.")
+    sys.exit(1)
+
+
 def _running_as_root():
     return hasattr(os, "geteuid") and os.geteuid() == 0
 
@@ -1639,6 +1661,7 @@ def run_custom(argv):
         return
     hashcat = find_hashcat()
     _confirm_hashcat_identity(hashcat)
+    refuse_a_hashcat_that_reads_its_files_from_here(hashcat)
     say("  I'll add the safe defaults (" + paint(COMMON_FLAGS, DIM) + ")")
     say("  and log this to runlog.txt. Everything else is exactly what you passed.")
     pw = run_attack(hashcat, args, "Custom attack", count=None, confirm=True)
@@ -3054,6 +3077,7 @@ def main():
         return run_custom(sys.argv[1:])
     hashcat = find_hashcat()
     _confirm_hashcat_identity(hashcat)
+    refuse_a_hashcat_that_reads_its_files_from_here(hashcat)
     if not Path("hash.txt").is_file():
         if "--workshop" in sys.argv[1:]:
             rule()

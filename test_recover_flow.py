@@ -1537,6 +1537,60 @@ class HashcatIdentityTests(FlowHarness):
         self.assertEqual(self.said, [])
 
 
+class OlderHashcatOnWindowsTests(FlowHarness):
+    """Before version 8, hashcat on Windows looks for its own files in the
+    folder it is started from, the library for each hash type among them. Here
+    that is the working folder: either they are missing and hashcat cannot
+    work, or they are there and are not hashcat's."""
+
+    def test_on_windows_a_hashcat_older_than_8_is_not_run(self):
+        self.patch("_hashcat_is_a_windows_program", lambda: True)
+        self.patch("can_resume", lambda hashcat: False)
+        self.drive([])
+        with self.assertRaises(SystemExit):
+            recover_ui.refuse_a_hashcat_that_reads_its_files_from_here("hc")
+        self.assertIn("older than version 8", self.prose())
+        self.assertIn("https://hashcat.net/hashcat/", self.prose())
+
+    def test_on_windows_hashcat_8_is_run_with_nothing_said(self):
+        self.patch("_hashcat_is_a_windows_program", lambda: True)
+        self.drive([])
+        recover_ui.refuse_a_hashcat_that_reads_its_files_from_here("hc")
+        self.assertEqual(self.said, [])
+
+    def test_elsewhere_an_older_hashcat_is_run_with_nothing_said(self):
+        self.patch("_hashcat_is_a_windows_program", lambda: False)
+        self.patch("can_resume", lambda hashcat: False)
+        self.drive([])
+        recover_ui.refuse_a_hashcat_that_reads_its_files_from_here("hc")
+        self.assertEqual(self.said, [])
+
+    def _order_of_checks(self):
+        order = []
+        self.patch("find_hashcat", lambda: "hc")
+        self.patch("_confirm_hashcat_identity", lambda hc: order.append("fingerprint read"))
+        self.patch("refuse_a_hashcat_that_reads_its_files_from_here",
+                   lambda hc: order.append("version asked"))
+        Path("hash.txt").write_text("$multibit$1*a*b")
+        self.drive([])
+        return order
+
+    def test_the_main_flow_asks_only_after_the_fingerprint_has_been_read(self):
+        # asking runs hashcat, which must not happen before the person has
+        # seen which file that is
+        order = self._order_of_checks()
+        self.patch("home", lambda hc: None)
+        self.patch("argv", ["recover.py"], obj=sys)
+        recover_ui.main()
+        self.assertEqual(order, ["fingerprint read", "version asked"])
+
+    def test_a_scripted_batch_asks_only_after_the_fingerprint_has_been_read(self):
+        order = self._order_of_checks()
+        self.patch("run_attack", lambda *a, **k: order.append("batch run"))
+        recover_ui.run_custom(["--run", "--", "-a", "3", "?d?d"])
+        self.assertEqual(order, ["fingerprint read", "version asked", "batch run"])
+
+
 class FirstRunBatchTests(FlowHarness):
     def setUp(self):
         super().setUp()

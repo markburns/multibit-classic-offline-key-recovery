@@ -133,6 +133,14 @@ and 7.1.2 in 26.04, and whether it has patched them is for Ubuntu to say.
 Homebrew and hashcat.net carry version 8. The tool tells you, the first time it
 shows you hashcat, when the one it found is older.
 
+On Windows the tool will not run a hashcat older than 8 at all. Up to 7.1.2,
+hashcat for Windows takes the folder it is started in as the place its own
+files live, and one of those files is the library it loads for each kind of
+hash. The tool starts hashcat in its working folder. An older hashcat would
+find none of its files there and fail, or find a set that someone else put
+there and load it. This is from hashcat's source and its notes for 8.0, where
+it is listed as fixed. It has not been tried on a Windows machine.
+
 For a wallet that matters, do the search on a machine with the cable out and
 Wi-Fi off. A hashcat that cannot reach a network cannot send anything.
 

@@ -2823,12 +2823,12 @@ def _parse_runlog(body):
     of (time_text, signature, outcome_text), oldest first. Where the log also
     says what was asked for, that is the signature given."""
     entries, current = [], None
-    for ln in body.splitlines():
-        marker = ln.find("] RUN ")
-        if marker != -1:
-            stamp = ln[ln.find("[") + 1:ln.find("]")]
+    for ln in run_log_lines(body):
+        started = batch_started_on(ln)
+        if started:
+            stamp, signature = started
             when = stamp.split(" ", 1)[1] if " " in stamp else stamp
-            current = [when, ln[marker + len("] RUN "):].strip(), "ran"]
+            current = [when, signature, "ran"]
             entries.append(current)
         elif current is not None and ln.strip().startswith(_ASKED):
             current[1] = ln.strip()[len(_ASKED):]
@@ -2869,7 +2869,7 @@ def _show_history():
 
 def _clear_history():
     rule()
-    runs = sum(1 for ln in _runlog_text().splitlines() if "] RUN " in ln)
+    runs = sum(1 for ln in run_log_lines(_runlog_text()) if batch_started_on(ln))
     paused = list(Path(RUNS_DIR).glob("*.restore")) if Path(RUNS_DIR).is_dir() else []
     if not runs and not paused:
         say("  Nothing to clear yet.")

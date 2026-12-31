@@ -552,6 +552,15 @@ class ClearHistoryTests(unittest.TestCase):
         self.assertFalse(Path("runlog.txt").exists())
         self.assertEqual(list(Path(recover_ui.RUNS_DIR).glob("*.restore")), [])
 
+    def test_the_count_of_batches_leaves_out_text_typed_under_one(self):
+        Path("runlog.txt").write_text(
+            "[t] RUN sig\n    asked -a 6 frags.txt#abc [x] RUN y\n    no match\n")
+        out = io.StringIO()
+        self._answer("n\n")
+        with contextlib.redirect_stdout(out):
+            recover_ui._clear_history()
+        self.assertIn("1 batch(es) logged", out.getvalue())
+
     def test_declining_keeps_everything(self):
         self._answer("n\n")
         recover_ui._clear_history()

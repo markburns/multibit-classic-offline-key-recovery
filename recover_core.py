@@ -533,7 +533,7 @@ __all__ = [
     "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best", "bytes_from_shown", "password_bytes_to_try",
     "bytes_a_found_password_may_open_with",
     "WS_CHARSET_HEX", "ws_trailings",
-    "log", "load_prefs", "save_prefs", "_human",
+    "log", "run_log_lines", "batch_started_on", "load_prefs", "save_prefs", "_human",
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
     "_prepend_rule", "_sample_chunks", "write_prepend_rules", "_mask_escape",
     "_fast_wordmask", "typed_text_in_a_file", "TYPED_MASK_FILE",
@@ -982,6 +982,25 @@ def log(line):
         f.write(line + "\n")
 
 
+def run_log_lines(text):
+    """A run log's lines as log() wrote them. str.splitlines() also breaks a
+    line at a form feed and at the Unicode line separators, and text typed
+    into a shape can hold those."""
+    return text.split("\n")
+
+
+_STARTS_A_BATCH = re.compile(r"\[([^\]]*)\] RUN ")
+
+
+def batch_started_on(line):
+    """(time, signature) of the batch a run-log line starts, or None. Such a
+    line begins with its time in brackets. The lines under it are indented, and
+    one of them holds the batch as it was asked for: text typed into a shape
+    can read like anything, the start of a batch included."""
+    start = _STARTS_A_BATCH.match(line)
+    return (start.group(1), line[start.end():].strip()) if start else None
+
+
 def load_prefs():
     try:
         return json.loads(Path(PREFS_FILE).read_text(encoding="utf-8"))
@@ -1270,7 +1289,7 @@ def cumulative_tried(log_text):
     one count as zero. The other lines name a batch by its words, and text
     typed into a shape may read like a marker."""
     total = 0
-    for line in log_text.splitlines():
+    for line in run_log_lines(log_text):
         outcome = line.strip().lower()
         if outcome.startswith(("no match", "cracked")):
             total += _parse_field(outcome, "tried=") or 0
@@ -1568,12 +1587,18 @@ def _file_fingerprint(path):
     return h.hexdigest()[:12]
 
 
+def _on_one_line(word):
+    return word.replace("\r", "\\r").replace("\n", "\\n")
+
+
 def _signature(args):
-    """Identify a batch by its flags AND the contents of any list it reads."""
+    """Identify a batch by its flags AND the contents of any list it reads. It
+    is one line whatever the words hold, since the run log keeps a batch to a
+    line."""
     out = []
     for a in args:
         fp = _file_fingerprint(a) if Path(a).is_file() else None
-        out.append(f"{a}#{fp}" if fp else a)
+        out.append(_on_one_line(f"{a}#{fp}" if fp else a))
     return " ".join(out)
 
 
@@ -1631,12 +1656,8 @@ def _args_seen(args):
     if not p.exists():
         return False
     sig = _batch_signature(args)
-    marker = " RUN "
-    for line in p.read_text(encoding="utf-8").splitlines():
-        i = line.find(marker)
-        if i != -1 and line[i + len(marker):].strip() == sig:
-            return True
-    return False
+    started = map(batch_started_on, run_log_lines(p.read_text(encoding="utf-8")))
+    return any(batch and batch[1] == sig for batch in started)
 
 
 def _batch_completed(args):
@@ -1648,10 +1669,10 @@ def _batch_completed(args):
         return False
     sig = _batch_signature(args)
     current = None
-    for line in p.read_text(encoding="utf-8").splitlines():
-        i = line.find(" RUN ")
-        if i != -1:
-            current = line[i + 5:].strip()
+    for line in run_log_lines(p.read_text(encoding="utf-8")):
+        started = batch_started_on(line)
+        if started:
+            current = started[1]
             continue
         if current == sig:
             low = line.strip().lower()
@@ -1672,10 +1693,10 @@ def _batch_cracked(args):
         return False
     sig = _batch_signature(args)
     current = None
-    for line in p.read_text(encoding="utf-8").splitlines():
-        i = line.find(" RUN ")
-        if i != -1:
-            current = line[i + 5:].strip()
+    for line in run_log_lines(p.read_text(encoding="utf-8")):
+        started = batch_started_on(line)
+        if started:
+            current = started[1]
             continue
         if current == sig:
             low = line.strip().lower()
@@ -1709,12 +1730,11 @@ def _amplifier(args):
 
 
 def _parse_field(line, key):
-    if key in line:
-        try:
-            return int(line.split(key, 1)[1].split()[0])
-        except ValueError:
-            pass
-    return None
+    """The count written after key on a run-log line, or None where there is
+    none to read: a line that was cut short, or a run of digits too long to be
+    a count of guesses."""
+    written = re.search(re.escape(key) + r"(\d{1,18})(?!\S)", line)
+    return int(written.group(1)) if written else None
 
 
 def _batch_crack_position(args):
@@ -1728,10 +1748,10 @@ def _batch_crack_position(args):
         return None
     sig = _batch_signature(args)
     current = pos = tried = None
-    for line in p.read_text(encoding="utf-8").splitlines():
-        i = line.find(" RUN ")
-        if i != -1:
-            current = line[i + 5:].strip()
+    for line in run_log_lines(p.read_text(encoding="utf-8")):
+        started = batch_started_on(line)
+        if started:
+            current = started[1]
             continue
         if current == sig and line.strip().lower().startswith("cracked"):
             low = line.strip().lower()

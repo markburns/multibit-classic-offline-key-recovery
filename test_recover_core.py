@@ -513,6 +513,70 @@ class SeenBatchTests(unittest.TestCase):
         self.assertEqual(recover._batch_crack_position(exact), 3000000)   # pos= wins
         self.assertEqual(recover._batch_crack_position(legacy), 3000000)  # 12M / 4 rules
 
+    def _in_a_folder_with_chunks(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        Path("frags.txt").write_text("alpha\n")
+
+    def _logged(self, args, *lines_under_it):
+        recover.log(f"[t] RUN {recover._batch_signature(args)}")
+        for line in lines_under_it:
+            recover.log(line)
+
+    def test_typed_text_that_reads_like_a_batch_starting_leaves_the_batch_finished(self):
+        self._in_a_folder_with_chunks()
+        ran_as = ["-a", "3", "chunk-masks.hcmask"]
+        self._logged(ran_as, "    asked -a 6 frags.txt#abc x RUN y", "    no match tried=18")
+        self.assertTrue(recover._batch_completed(ran_as))
+
+    def test_typed_text_that_reads_like_a_batch_starting_leaves_the_find_on_record(self):
+        self._in_a_folder_with_chunks()
+        ran_as = ["-a", "3", "chunk-masks.hcmask"]
+        self._logged(ran_as, "    asked -a 6 frags.txt#abc x RUN y",
+                     "    CRACKED (x) tried=18 pos=7")
+        self.assertTrue(recover._batch_cracked(ran_as))
+        self.assertEqual(recover._batch_crack_position(ran_as), 7)
+
+    def test_text_typed_under_one_batch_does_not_put_another_on_record(self):
+        self._in_a_folder_with_chunks()
+        never_ran = ["-a", "0", "frags.txt"]
+        self._logged(["-a", "3", "chunk-masks.hcmask"],
+                     f"    asked -a 6 frags.txt#abc x RUN {recover._batch_signature(never_ran)}",
+                     "    no match tried=18")
+        self.assertFalse(recover._args_seen(never_ran))
+        self.assertFalse(recover._batch_completed(never_ran))
+
+    def test_a_batch_whose_typed_text_holds_a_line_separator_still_reads_as_finished(self):
+        self._in_a_folder_with_chunks()
+        for separator in ("\u2028", "\x0c", "\x85"):
+            typed = ["-a", "3", f"a{separator}b?d"]
+            with self.subTest(separator=separator):
+                self._logged(typed, "    no match tried=10")
+                self.assertTrue(recover._args_seen(typed))
+                self.assertTrue(recover._batch_completed(typed))
+
+    def test_a_batch_is_one_line_of_the_log_whatever_its_words_hold(self):
+        self._in_a_folder_with_chunks()
+        broken = ["-a", "3", "a\nb\rc?d"]
+        self._logged(broken, "    no match tried=10")
+        self.assertEqual(len(Path("runlog.txt").read_text(encoding="utf-8").split("\n")), 3)
+        self.assertTrue(recover._batch_completed(broken))
+
+    def test_a_find_whose_position_was_cut_short_goes_by_what_is_left_of_the_line(self):
+        self._in_a_folder_with_chunks()
+        args = ["-a", "0", "frags.txt"]
+        for cut_short, position in (("    CRACKED (x) tried=12 pos=", 12),
+                                    ("    CRACKED (x) tried=", None),
+                                    ("    CRACKED (x) pos= tried=x", None)):
+            with self.subTest(cut_short=cut_short):
+                Path("runlog.txt").unlink(missing_ok=True)
+                self._logged(args, cut_short)
+                self.assertTrue(recover._batch_cracked(args))
+                self.assertEqual(recover._batch_crack_position(args), position)
+
     def test_a_mask_batch_has_no_amplifier_conversion(self):
         self.assertIsNone(recover._amplifier(["-a", "3", "?d?d?d"]))
         self.assertEqual(recover._amplifier(["-a", "0", "w.txt"]), 1)
@@ -811,6 +875,20 @@ class CumulativeTriedTests(unittest.TestCase):
     def test_counts_the_guesses_up_to_a_find(self):
         log = "[t] RUN -a 0 rockyou.txt\n    CRACKED (kept in memory) tried=1200 pos=40\n"
         self.assertEqual(recover.cumulative_tried(log), 1200)
+
+    def test_a_count_that_was_cut_short_counts_as_nothing(self):
+        for cut_short in ("    no match tried=", "    no match tried= ", "    CRACKED (x) tried="):
+            with self.subTest(cut_short=cut_short):
+                log = f"[t] RUN -a 0 w.txt\n    no match tried=5\n[t] RUN -a 0 v.txt\n{cut_short}\n"
+                self.assertEqual(recover.cumulative_tried(log), 5)
+
+    def test_a_count_too_long_to_be_one_counts_as_nothing(self):
+        log = "[t] RUN -a 0 w.txt\n    no match tried=" + "9" * 400 + "\n"
+        self.assertEqual(recover.cumulative_tried(log), 0)
+
+    def test_text_after_a_line_separator_in_a_batch_is_not_an_outcome(self):
+        log = "[t] RUN -a 3 a\u2028no match tried=999 ##wallet\n    no match tried=10\n"
+        self.assertEqual(recover.cumulative_tried(log), 10)
 
     def test_a_batch_that_reads_like_a_count_is_not_one(self):
         log = ("[t] RUN -a 3 tried=5?d ##wallet\n"

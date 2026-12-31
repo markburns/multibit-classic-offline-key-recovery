@@ -758,6 +758,28 @@ class WhatAChunkBatchTriedTests(FlowHarness):
         self.assertEqual(entry[2], "ran")
         self.assertIn("each of your chunks, then up to 4 digits", self._history())
 
+    def test_chunks_then_typed_text_that_reads_like_a_batch_starting_are_searched_once(self):
+        typed = ["-a", "6", "frags.txt", "x RUN y"]
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", typed, "x", confirm=False)
+        self.said.clear()
+        recover_ui.run_attack("hashcat", typed, "x", confirm=False)
+        self.assertIn("already searched this batch", self.prose())
+        self.assertEqual(self._log().count("no match"), 1)
+
+    def test_typed_text_that_reads_like_a_batch_starting_is_not_an_entry_of_its_own(self):
+        recover_ui.log("[2026-12-31 10:00] RUN -a 3 chunk-masks.hcmask#abc ##wallet")
+        recover_ui.log("    asked -a 6 frags.txt#abc [x] RUN y")
+        recover_ui.log("    no match tried=18")
+        (entry,) = recover_ui._parse_runlog(self._log())
+        self.assertEqual(entry[1:], ["-a 6 frags.txt#abc [x] RUN y", "no match tried=18"])
+
+    def test_an_entry_keeps_typed_text_that_holds_a_line_separator(self):
+        recover_ui.log("[2026-12-31 10:00] RUN -a 3 a\u2028b?d ##wallet")
+        recover_ui.log("    no match tried=10")
+        (entry,) = recover_ui._parse_runlog(self._log())
+        self.assertEqual(entry[1:], ["-a 3 a\u2028b?d ##wallet", "no match tried=10"])
+
     def test_an_entry_from_before_this_was_kept_reads_as_it_did(self):
         recover_ui.log("[2026-12-31 10:00] RUN -a 3 chunk-masks.hcmask#abc ##wallet")
         recover_ui.log("    no match tried=10000")

@@ -10,6 +10,7 @@ actions (search, build, sweep) to record that they were reached.
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -567,12 +568,19 @@ class OlderHashcatTests(FlowHarness):
 
     def test_reading_a_batch_says_a_stop_loses_nothing_when_that_is_true(self):
         recover_ui._say_how_to_read_a_batch(resumable=True)
-        self.assertIn("press Ctrl-C to stop it, nothing is lost", self.screen())
+        self.assertIn("Ctrl-C stops it, nothing is lost", self.screen())
 
     def test_reading_a_batch_says_a_stopped_one_starts_over(self):
         recover_ui._say_how_to_read_a_batch(resumable=False)
         self.assertNotIn("nothing is lost", self.screen())
-        self.assertIn("a batch you stop starts over", self.screen())
+        self.assertIn("Ctrl-C stops it and it starts over", self.screen())
+
+    def test_how_to_read_a_batch_fits_an_80_column_terminal(self):
+        for resumable in (True, False):
+            self.said.clear()
+            recover_ui._say_how_to_read_a_batch(resumable)
+            for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+                self.assertLessEqual(len(line), 80, line)
 
     def test_the_search_screen_says_what_a_pause_costs(self):
         self.patch("_render_tree", lambda *a, **k: "")

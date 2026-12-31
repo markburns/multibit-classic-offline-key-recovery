@@ -562,6 +562,50 @@ class RamQuestionTests(unittest.TestCase):
         self.assertEqual(asked, [True])
 
 
+class ProgressLineFitTests(unittest.TestCase):
+    LONG = ("  working   3.7%   |   9.4M / 258.2M guesses   |   99.2M passwords/sec"
+            "   |   ~2s left")
+
+    class Terminal:
+        def __init__(self):
+            self.written = []
+
+        def isatty(self):
+            return True
+
+        def write(self, text):
+            self.written.append(text)
+
+        def flush(self):
+            pass
+
+    def test_a_line_that_fits_is_left_alone(self):
+        self.assertEqual(recover_ui._fit_progress(self.LONG, 132), self.LONG)
+
+    def test_on_80_columns_it_is_squeezed_and_still_says_how_long_is_left(self):
+        fitted = recover_ui._fit_progress(self.LONG, 80)
+        self.assertLess(len(fitted), 80)
+        self.assertIn("99.2M passwords/sec", fitted)
+        self.assertIn("~2s left", fitted)
+
+    def test_too_narrow_for_all_of_it_the_line_is_cut_rather_than_wrapped(self):
+        self.assertEqual(len(recover_ui._fit_progress(self.LONG, 40)), 39)
+
+    def test_what_reaches_the_terminal_never_runs_onto_a_second_row(self):
+        # a line that wraps is not cleared by the next update, which rewrites
+        # only the row the cursor is on, so each update would leave one behind
+        terminal = self.Terminal()
+        old_out, old_width = sys.stdout, recover_ui._terminal_width
+        sys.stdout, recover_ui._terminal_width = terminal, lambda: 80
+        try:
+            recover_ui._show_progress(self.LONG)
+        finally:
+            sys.stdout, recover_ui._terminal_width = old_out, old_width
+        shown = "".join(terminal.written).replace("\r\033[K", "")
+        self.assertLess(len(shown), 80)
+        self.assertIn("~2s left", shown)
+
+
 class WipeFlowTests(unittest.TestCase):
     def setUp(self):
         self.said = []

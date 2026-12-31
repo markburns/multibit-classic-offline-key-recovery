@@ -156,11 +156,28 @@ def rule():
     say(paint("  " + "=" * 60, BLUE))
 
 
+def _terminal_width():
+    try:
+        return os.get_terminal_size(sys.stdout.fileno()).columns
+    except (OSError, ValueError, AttributeError):
+        return 80
+
+
+def _fit_progress(line, width):
+    """The progress line made to fit on one row. An update rewrites only the
+    row the cursor is on, so a line that wrapped would leave its first row
+    behind on every update. Squeeze the gaps first; cut only if that is not
+    enough."""
+    if len(line) < width:
+        return line
+    return line.replace("   |   ", " | ")[:width - 1]
+
+
 def _show_progress(line):
     """Print the progress line, overwriting it in place on a real terminal."""
     line = _screen_safe(line)
     if sys.stdout.isatty():
-        sys.stdout.write("\r\033[K" + line)
+        sys.stdout.write("\r\033[K" + _fit_progress(line, _terminal_width()))
         sys.stdout.flush()
     else:
         print(line)
@@ -2727,8 +2744,8 @@ def _collect_setup():
 
 
 def _say_how_to_read_a_batch(resumable):
-    stopping = ("press Ctrl-C to stop it, nothing is lost" if resumable
-                else "press Ctrl-C to stop it; a batch you stop starts over")
+    stopping = ("Ctrl-C stops it, nothing is lost" if resumable
+                else "Ctrl-C stops it and it starts over")
     say(paint("How to read each batch:", BOLD))
     say(f"  {paint('$ ...', DIM)}  the exact command (full output lands in {DETAIL_LOG})")
     say(f"  one live progress line while it runs - {stopping}")

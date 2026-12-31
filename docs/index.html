@@ -62,13 +62,13 @@
 <script src="vendor/asciinema-player.min.js?v=3.19.0"></script>
 <script>
   const opts = {
-    cols: 73, rows: 30,
+    cols: 80, rows: 30,
     autoPlay: false, loop: false, preload: true,
     idleTimeLimit: 1.5, speed: 1.3, fit: "width",
     theme: "asciinema"
   };
   AsciinemaPlayer.create("demo.cast", document.getElementById("player-here"), opts);
-  AsciinemaPlayer.create("tails-demo.cast", document.getElementById("player-tails"), { ...opts, cols: 132 });
+  AsciinemaPlayer.create("tails-demo.cast", document.getElementById("player-tails"), opts);
   AsciinemaPlayer.create("unattended.cast", document.getElementById("player-search"), { ...opts, cols: 132 });
 </script>
 </body>

@@ -144,6 +144,109 @@ def _refuse_links_inside(d):
                     f"{path} is a link to somewhere else, which I never create")
 
 
+def _is_inside(folder, parent):
+    folder, parent = (os.path.normcase(os.path.realpath(p)) for p in (folder, parent))
+    try:
+        return os.path.commonpath([folder, parent]) == parent
+    except ValueError:      # on Windows, two drives have no common path
+        return False
+
+
+FOLDER_IGNORES_PERMISSIONS = "ignores-permissions"
+FOLDER_OUTSIDE_HOME = "outside-home"
+
+
+def folder_open_to_others(d, windows=None, home=None):
+    """Why other accounts on this computer could read folder `d`, as one of the
+    two constants above, or None when nothing says they can.
+
+    Mode 0700 is a request, and not every drive grants it: FAT and exFAT (most
+    USB sticks and SD cards) keep no permissions at all, and some network
+    shares ignore them. Windows has no such mode. A folder there takes its
+    permissions from where it sits, which inside your user folder means you
+    alone and almost anywhere else means every account."""
+    if windows is None:
+        windows = os.name == "nt"
+    if windows:
+        return None if _is_inside(d, home or Path.home()) else FOLDER_OUTSIDE_HOME
+    if stat.S_IMODE(os.stat(d).st_mode) & 0o077:
+        return FOLDER_IGNORES_PERMISSIONS
+    return None
+
+
+# The folder names sync services give the folder they copy to their servers,
+# lower-cased. A folder matches when its name is one of these, or starts with
+# one and goes on with a space, a dash or a bracket: "OneDrive - Example Ltd",
+# "Dropbox (Personal)". "toolbox" and "megaphone" do not match.
+SYNC_FOLDER_NAMES = (
+    ("dropbox", "Dropbox"),
+    ("onedrive", "OneDrive"),
+    ("google drive", "Google Drive"),
+    ("googledrive", "Google Drive"),
+    ("my drive", "Google Drive"),
+    ("icloud drive", "iCloud Drive"),
+    ("iclouddrive", "iCloud Drive"),
+    ("mobile documents", "iCloud Drive"),
+    ("box sync", "Box"),
+    ("pcloud", "pCloud"),
+    ("nextcloud", "Nextcloud"),
+    ("owncloud", "ownCloud"),
+    ("proton drive", "Proton Drive"),
+    ("protondrive", "Proton Drive"),
+    ("mega", "MEGA"),
+    ("megasync", "MEGA"),
+    ("synologydrive", "Synology Drive"),
+    ("tresorit", "Tresorit"),
+    ("syncthing", "Syncthing"),
+)
+ICLOUD_SYNCED_HOME_FOLDERS = ("Desktop", "Documents")
+
+
+def _sync_folder_name(part):
+    for prefix, service in SYNC_FOLDER_NAMES:
+        if part == prefix or (part.startswith(prefix) and part[len(prefix)] in " -("):
+            return service
+    return None
+
+
+def _macos_cloud_storage(parts):
+    """macOS keeps every sync app's folder under ~/Library/CloudStorage, named
+    for the app and the account: GoogleDrive-you@example.com, Box-Box."""
+    for i in range(len(parts) - 2):
+        if parts[i:i + 2] == ["library", "cloudstorage"]:
+            app = parts[i + 2].split("-")[0]
+            return _sync_folder_name(app) or app
+    return None
+
+
+def _icloud_synced_home_folder(folder, home):
+    """iCloud can sync the Desktop and Documents folders where they are. It
+    leaves a link to each one it syncs inside its own folder."""
+    cloud = Path(home) / "Library" / "Mobile Documents" / "com~apple~CloudDocs"
+    for name in ICLOUD_SYNCED_HOME_FOLDERS:
+        if os.path.lexists(cloud / name) and _is_inside(folder, Path(home) / name):
+            return f"iCloud Drive (it syncs your {name})"
+    return None
+
+
+def sync_service_for(folder, home=None, mac=None):
+    """The sync service that would copy `folder` off this machine, by name, or
+    None if nothing about where it sits says one would. The chunks, hash.txt
+    and the place the password was found all live in the working folder, and a
+    synced folder hands them to that service as they are written. This goes by
+    the names those services give their folders, so it misses a folder synced
+    under a name of its owner's choosing, and it cannot see a backup program."""
+    if mac is None:
+        mac = sys.platform == "darwin"
+    home = home or Path.home()
+    parts = [part.lower() for part in Path(os.path.realpath(folder)).parts]
+    named = _macos_cloud_storage(parts) or next(
+        (service for service in map(_sync_folder_name, parts) if service), None)
+    if named or not mac:
+        return named
+    return _icloud_synced_home_folder(folder, home)
+
+
 def enter_workdir(ram=False):
     """Switch into the working directory where every generated file lives. With
     ram=True and a tmpfs available, that directory is in RAM (nothing touches the
@@ -364,6 +467,8 @@ __all__ = [
     "UnsafeWorkdir",
     "unsafe_wipe_target", "wipe_workdir",
     "network_reachable", "PROBE_HOSTS", "ROUTE_PROBES", "forbid_core_dumps",
+    "folder_open_to_others", "FOLDER_IGNORES_PERMISSIONS", "FOLDER_OUTSIDE_HOME",
+    "sync_service_for", "SYNC_FOLDER_NAMES",
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
     "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",
     "FRAG_ENDINGS_FILE", "MASK_FILE",

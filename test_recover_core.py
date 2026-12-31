@@ -2047,6 +2047,108 @@ class PrivateWorkdirTests(unittest.TestCase):
             recover.enter_workdir()
 
 
+class FolderOpenToOthersTests(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_a_folder_only_its_owner_can_open_is_private(self):
+        mine = self.d / "tmp"
+        mine.mkdir(mode=0o700)
+        self.assertIsNone(recover.folder_open_to_others(mine, windows=False))
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_a_folder_whose_mode_did_not_take_is_reported(self):
+        # A FAT or exFAT stick shows every folder as open to all and ignores chmod.
+        loose = self.d / "tmp"
+        loose.mkdir()
+        os.chmod(loose, 0o755)
+        self.assertEqual(recover.folder_open_to_others(loose, windows=False),
+                         recover.FOLDER_IGNORES_PERMISSIONS)
+
+    def test_on_windows_a_folder_under_your_user_folder_is_private(self):
+        home = self.d / "Users" / "ada"
+        inside = home / "recovery" / "tmp"
+        inside.mkdir(parents=True)
+        self.assertIsNone(recover.folder_open_to_others(inside, windows=True, home=home))
+
+    def test_on_windows_a_folder_elsewhere_takes_the_drives_permissions(self):
+        home = self.d / "Users" / "ada"
+        home.mkdir(parents=True)
+        outside = self.d / "tools" / "tmp"
+        outside.mkdir(parents=True)
+        self.assertEqual(recover.folder_open_to_others(outside, windows=True, home=home),
+                         recover.FOLDER_OUTSIDE_HOME)
+
+    def test_on_windows_a_folder_merely_named_like_the_user_folder_is_outside_it(self):
+        home = self.d / "Users" / "ada"
+        home.mkdir(parents=True)
+        lookalike = self.d / "Users" / "ada-shared" / "tmp"
+        lookalike.mkdir(parents=True)
+        self.assertIsNotNone(recover.folder_open_to_others(lookalike, windows=True, home=home))
+
+
+class SyncedFolderTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+
+    def service(self, *parts, mac=False):
+        folder = self.home.joinpath(*parts)
+        folder.mkdir(parents=True, exist_ok=True)
+        return recover.sync_service_for(folder, home=self.home, mac=mac)
+
+    def test_a_plain_folder_in_your_home_is_not_synced(self):
+        self.assertIsNone(self.service("recovery", "tmp"))
+
+    def test_the_big_services_are_known_by_their_folder_names(self):
+        for parts, name in [
+            (("Dropbox", "recovery", "tmp"), "Dropbox"),
+            (("Dropbox (Personal)", "tmp"), "Dropbox"),
+            (("OneDrive", "Desktop", "recovery", "tmp"), "OneDrive"),
+            (("OneDrive - Example Ltd", "tmp"), "OneDrive"),
+            (("Google Drive", "tmp"), "Google Drive"),
+            (("Library", "CloudStorage", "GoogleDrive-someone@example.com", "My Drive", "tmp"),
+             "Google Drive"),
+            (("Library", "CloudStorage", "Dropbox", "tmp"), "Dropbox"),
+            (("Library", "Mobile Documents", "com~apple~CloudDocs", "recovery", "tmp"),
+             "iCloud Drive"),
+            (("iCloudDrive", "recovery", "tmp"), "iCloud Drive"),
+            (("Nextcloud", "tmp"), "Nextcloud"),
+            (("pCloud Drive", "tmp"), "pCloud"),
+            (("Box Sync", "tmp"), "Box"),
+            (("Proton Drive", "tmp"), "Proton Drive"),
+        ]:
+            self.assertEqual(self.service(*parts), name, parts)
+
+    def test_a_name_that_only_contains_a_service_name_is_left_alone(self):
+        for parts in [("toolbox", "tmp"), ("megaphone", "tmp"), ("dropboxes-of-old", "tmp"),
+                      ("my-onedrive-notes", "tmp")]:
+            self.assertIsNone(self.service(*parts), parts)
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_icloud_syncing_the_desktop_is_seen_by_the_link_it_leaves(self):
+        cloud = self.home / "Library" / "Mobile Documents" / "com~apple~CloudDocs"
+        cloud.mkdir(parents=True)
+        (self.home / "Desktop").mkdir()
+        (cloud / "Desktop").symlink_to(self.home / "Desktop", target_is_directory=True)
+        self.assertEqual(self.service("Desktop", "recovery", "tmp", mac=True),
+                         "iCloud Drive (it syncs your Desktop)")
+
+    def test_a_desktop_that_icloud_does_not_sync_is_left_alone(self):
+        self.assertIsNone(self.service("Desktop", "recovery", "tmp", mac=True))
+        self.assertIsNone(self.service("Documents", "recovery", "tmp", mac=True))
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_the_real_location_counts_not_the_path_it_was_reached_by(self):
+        real = self.home / "Dropbox" / "recovery"
+        real.mkdir(parents=True)
+        (self.home / "shortcut").symlink_to(real, target_is_directory=True)
+        self.assertEqual(recover.sync_service_for(self.home / "shortcut", home=self.home, mac=False),
+                         "Dropbox")
+
+
 class WsTrailingsTests(unittest.TestCase):
     def test_counts_and_membership(self):
         tails = recover.ws_trailings(2)

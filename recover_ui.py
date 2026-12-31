@@ -2714,6 +2714,54 @@ def first_run_setup(hashcat):
     return None
 
 
+def refuse_a_synced_folder(ask=True):
+    """Stop, unless told to go on, when the working folder sits where a sync
+    service would copy it to its servers. With ask=False (a batch started from
+    a script) the warning is shown and the run goes ahead."""
+    service = None if in_ram_mode() or current_workdir() is None \
+        else sync_service_for(current_workdir())
+    if not service:
+        return
+    rule()
+    say(paint(f"  ⚠  This folder is synced by {service}.", BOLD, RED))
+    say("  My working files live here: the chunks you remember, hash.txt and where")
+    say("  the password was found. A synced folder is copied off this machine as")
+    say("  it changes, so all of that would go to the service's servers.")
+    say("  Move this tool's folder somewhere that isn't synced (straight under")
+    say("  your home folder usually isn't) and start me there.")
+    if ask and not yesno("  Carry on here anyway?", default_yes=False):
+        say("  Stopping here. Move the folder, then start me again.")
+        sys.exit(1)
+
+
+_OPEN_FOLDER_REASONS = {
+    FOLDER_IGNORES_PERMISSIONS: (
+        "  The drive it is on does not keep file permissions. A USB stick or an SD",
+        "  card formatted FAT or exFAT is like that."),
+    FOLDER_OUTSIDE_HOME: (
+        "  It is outside your user folder, and Windows lets every account on this",
+        "  PC read most folders there."),
+}
+
+
+def warn_if_folder_is_shared(wait=True):
+    """Say so when other accounts on this computer can read the working folder.
+    It is a notice and not a stop: on a machine with one account nothing is
+    exposed, and only the person knows whether that is the case."""
+    folder = current_workdir()
+    reason = folder_open_to_others(folder) if folder is not None else None
+    if not reason:
+        return
+    rule()
+    say(paint("  Heads up - I can't keep this working folder private.", YELLOW))
+    for line in _OPEN_FOLDER_REASONS[reason]:
+        say(line)
+    say("  Anyone else with an account on this computer can read the chunks and")
+    say("  hash.txt in it. Running this tool from your home folder avoids that.")
+    if wait:
+        pause()
+
+
 def main():
     _enable_utf8()
     forbid_core_dumps()
@@ -2731,7 +2779,10 @@ def main():
     if in_ram_mode():
         say(paint("  Keeping the working files in memory only. Nothing is written to "
                   "disk, and it clears on reboot.", DIM))
-    if "--run" in sys.argv[1:]:
+    scripted = "--run" in sys.argv[1:]
+    refuse_a_synced_folder(ask=not scripted)
+    warn_if_folder_is_shared(wait=not scripted)
+    if scripted:
         return run_custom(sys.argv[1:])
     hashcat = find_hashcat()
     _confirm_hashcat_identity(hashcat)

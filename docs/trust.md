@@ -38,6 +38,15 @@ and the full threat model - see the [Security audit](security-audit.md).
   log the run, and keeps hashcat's restore files in the working folder. What
   still lands in hashcat's folders is listed under
   [Wiping it all](everyday-use.md#wiping-it-all).
+- **It checks where that folder sits before using it.** Mode `0700` is a
+  request, and a USB stick or SD card formatted FAT or exFAT ignores it; on
+  Windows a folder outside your user folder is open to every account. In both
+  cases the tool says so at start. It also stops and asks if the folder is
+  inside one a sync service copies to its servers, going by the names those
+  services use (Dropbox, OneDrive, Google Drive, iCloud Drive including a
+  synced Desktop or Documents, and a few more). It cannot see a backup program
+  such as Time Machine, so keep the tool's folder out of your backups, or wipe
+  it before the next one runs.
 - **Standard library only.** Nothing to `pip install`, nothing hidden in
   dependencies.
 - **The launchers start Python on its own.** `run.sh` and `run.bat` pass

@@ -37,6 +37,8 @@ class FlowHarness(unittest.TestCase):
         self.patch("_remote_session", lambda: False)
         self.patch("_running_as_root", lambda: False)
         self.patch("forbid_core_dumps", lambda: None)       # leave this process's limits alone
+        self.patch("sync_service_for", lambda folder: None)     # wherever the tests run from,
+        self.patch("folder_open_to_others", lambda folder: None)  # the flow sees a private folder
 
     def patch(self, name, value, obj=recover_ui):
         old = getattr(obj, name)
@@ -204,6 +206,86 @@ class EntryRoutingTests(FlowHarness):
         recover_ui.main()
         self.assertEqual(ran, [])
         self.assertIn("No wallet set up yet", self.screen())
+
+
+class FolderChecksTests(FlowHarness):
+    def in_folder(self, synced_by=None, open_because=None, ram=False):
+        self.patch("current_workdir", lambda: Path("recovery") / "tmp")
+        self.patch("in_ram_mode", lambda: ram)
+        self.patch("sync_service_for", lambda folder: synced_by)
+        self.patch("folder_open_to_others", lambda folder: open_because)
+
+    def test_a_synced_folder_stops_unless_the_person_insists(self):
+        self.in_folder(synced_by="Dropbox")
+        self.drive([""])                     # Enter takes the default, which is no
+        with self.assertRaises(SystemExit) as stop:
+            recover_ui.refuse_a_synced_folder()
+        self.assertEqual(stop.exception.code, 1)
+        self.assertIn("synced by Dropbox", self.prose())
+        self.assertIn("the chunks you remember, hash.txt", self.prose())
+
+    def test_insisting_on_a_synced_folder_carries_on(self):
+        self.in_folder(synced_by="OneDrive")
+        self.drive(["y"])
+        recover_ui.refuse_a_synced_folder()
+        self.assertIn("synced by OneDrive", self.prose())
+
+    def test_a_folder_nothing_syncs_is_not_mentioned(self):
+        self.in_folder()
+        self.drive([])
+        recover_ui.refuse_a_synced_folder()
+        recover_ui.warn_if_folder_is_shared()
+        self.assertEqual(self.said, [])
+
+    def test_working_files_kept_in_memory_are_not_in_the_synced_folder(self):
+        self.in_folder(synced_by="Dropbox", ram=True)
+        self.drive([])
+        recover_ui.refuse_a_synced_folder()
+        self.assertEqual(self.said, [])
+
+    def test_a_batch_run_from_a_script_is_warned_but_not_asked(self):
+        self.in_folder(synced_by="Dropbox")
+        self.drive([])
+        recover_ui.refuse_a_synced_folder(ask=False)
+        self.assertIn("synced by Dropbox", self.prose())
+        self.assertNotIn("Carry on here anyway", self.prose())
+
+    def test_a_drive_that_keeps_no_permissions_is_pointed_out(self):
+        self.in_folder(open_because=recover_ui.FOLDER_IGNORES_PERMISSIONS)
+        waited = []
+        self.drive([])
+        self.patch("pause", lambda prompt="": waited.append(prompt))
+        recover_ui.warn_if_folder_is_shared()
+        self.assertIn("can't keep this working folder private", self.prose())
+        self.assertIn("does not keep file permissions", self.prose())
+        self.assertEqual(len(waited), 1)
+
+    def test_a_windows_folder_outside_the_user_folder_is_pointed_out(self):
+        self.in_folder(open_because=recover_ui.FOLDER_OUTSIDE_HOME)
+        self.drive([])
+        recover_ui.warn_if_folder_is_shared(wait=False)
+        self.assertIn("outside your user folder", self.prose())
+
+    def test_the_folder_is_checked_before_hashcat_is_looked_for(self):
+        order = []
+        self.patch("refuse_a_synced_folder", lambda ask=True: order.append(("synced?", ask)))
+        self.patch("warn_if_folder_is_shared", lambda wait=True: order.append(("shared?", wait)))
+        self.patch("find_hashcat", lambda: order.append("hashcat") or "hc")
+        self.patch("_confirm_hashcat_identity", lambda hc: None)
+        self.patch("home", lambda hc: None)
+        Path("hash.txt").write_text("$multibit$1*a*b")
+        self.patch("argv", ["recover.py"], obj=sys)
+        recover_ui.main()
+        self.assertEqual(order, [("synced?", True), ("shared?", True), "hashcat"])
+
+    def test_a_scripted_batch_gets_both_checks_without_a_prompt(self):
+        order = []
+        self.patch("refuse_a_synced_folder", lambda ask=True: order.append(("synced?", ask)))
+        self.patch("warn_if_folder_is_shared", lambda wait=True: order.append(("shared?", wait)))
+        self.patch("run_custom", lambda argv: order.append("batch"))
+        self.patch("argv", ["recover.py", "--run", "--", "-a", "3", "?d"], obj=sys)
+        recover_ui.main()
+        self.assertEqual(order, [("synced?", False), ("shared?", False), "batch"])
 
 
 class SubMenuTests(FlowHarness):

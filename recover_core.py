@@ -1989,8 +1989,10 @@ def chunk_pool(bases, radius, cap=CHUNK_POOL_CAP):
     for _ in range(max(0, radius)):
         nxt = set()
         for word in frontier:
-            nxt |= _edits1(word)
-        frontier = nxt - pool
+            nxt |= _edits1(word) - pool
+            if len(pool) + len(nxt) >= cap:
+                break
+        frontier = nxt
         pool |= frontier
         if len(pool) >= cap:
             break

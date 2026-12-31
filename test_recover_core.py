@@ -1206,6 +1206,22 @@ class ChunkPoolTests(unittest.TestCase):
         self.assertGreater(len(capped), 100)
         self.assertLess(len(capped), 5000)
 
+    def test_the_pool_stops_being_built_as_soon_as_it_passes_its_cap(self):
+        # one more ring around two letters is tens of millions of strings
+        real, asked = recover._edits1, []
+
+        def counted(word):
+            asked.append(word)
+            if len(asked) > 5000:
+                raise AssertionError("still expanding long after the cap was passed")
+            return real(word)
+
+        recover._edits1 = counted
+        self.addCleanup(setattr, recover, "_edits1", real)
+        pool = recover.chunk_pool(["ab"], 3, cap=100_000)
+        self.assertGreaterEqual(len(pool), 100_000)
+        self.assertLess(len(pool), 101_000)
+
 
 class ShapeNeighboursTests(unittest.TestCase):
     CHUNK = ("chunks",)

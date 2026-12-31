@@ -36,7 +36,7 @@ NETWORK_CALLS = {"create_connection", "urlopen", "urlretrieve", "urlcleanup",
 # module with reach the tool has no use for (ctypes, importlib, http.client) -
 # has to be added here on purpose.
 ALLOWED_IMPORTS = {
-    "recover.py": {"recover_core", "recover_ui"},
+    "recover.py": {"recover_core", "recover_ui", "os", "sys"},
     "recover_core.py": {"aes_cbc", "base64", "hashlib", "heapq", "itertools", "json",
                         "os", "pathlib", "re", "resource", "shlex", "shutil", "socket",
                         "stat", "string", "subprocess", "sys", "tarfile", "urllib"},

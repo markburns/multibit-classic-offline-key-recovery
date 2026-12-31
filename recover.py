@@ -2,7 +2,7 @@
 """
 MultiBit Classic .key password recovery - a friendly, step-by-step helper.
 
-Run it with:   python3 recover.py
+Run it with:   sh run.sh        (run.bat on Windows)
 
 This file is just the entry point. The code is split in two so it's easy to
 read and to trust:
@@ -34,9 +34,57 @@ Recover a wallet YOU OWN. Keep the computer offline and work on a COPY of the
 .key file.
 """
 
-from recover_core import *        # noqa: F401,F403 - re-export the core API so
+import sys
+
+OWN_MODULES = ("recover_core", "recover_ui", "aes_cbc")
+
+if __name__ == "__main__":
+    # What runs has to be the source a person can read. This folder may have
+    # come in a download, or on a USB stick from a computer that is not
+    # trusted, and Python would run two things from it that no source shows.
+    #
+    # Cached bytecode: Python runs a module's cache in place of its source
+    # whenever the cache carries the source's size and timestamp, and git
+    # ignores __pycache__, so a planted one is invisible. With no cache tag
+    # Python reads no cache and writes none.
+    #
+    # A file named after a standard module, json.py say: the script's folder
+    # is searched first. Moved to the end it is searched last. That is done
+    # only when the launcher's -S has left installed packages out, because
+    # otherwise they would come ahead of the tool's own files.
+    sys.implementation.cache_tag = None
+    if sys.flags.no_site and not (sys.version_info >= (3, 11) and sys.flags.safe_path):
+        sys.path.append(sys.path.pop(0))
+
+import os                         # noqa: E402 - only after the lines above
+
+
+def stand_ins(folder):
+    """What Python would load from `folder` in place of one of the tool's own
+    source files: it prefers a folder of the same name, and then a compiled
+    library, to the .py."""
+    found = []
+    for entry in sorted(os.listdir(folder)):
+        if entry.split(".")[0] not in OWN_MODULES:
+            continue
+        if entry.endswith((".so", ".pyd")) or os.path.isdir(os.path.join(folder, entry)):
+            found.append(entry)
+    return found
+
+
+if __name__ == "__main__":
+    planted = stand_ins(os.path.dirname(os.path.abspath(__file__)))
+    if planted:
+        print("This folder holds something Python would run in place of my own code:")
+        for entry in planted:
+            print("    " + entry)
+        print("It is not part of this tool, so I have stopped before running anything.")
+        print("Delete it, or download a fresh copy of the tool, and start me again.")
+        sys.exit(1)
+
+from recover_core import *        # noqa: E402,F401,F403 - re-export the core API so
 #                                   `import recover` (and the tests) still works
-from recover_ui import main
+from recover_ui import main       # noqa: E402
 
 if __name__ == "__main__":
     main()

@@ -138,6 +138,27 @@ git status --short          # prints nothing if no file was altered
 The [Security audit](security-audit.md) lists the commit each outside review
 looked at.
 
+`git status` says nothing about what `.gitignore` leaves out, and Python's
+bytecode cache, `__pycache__`, is on that list. Python runs a module's cached
+bytecode in place of its source whenever the cache carries the source's size
+and timestamp. A cache planted in the folder would run code that neither
+command shows and no file you read contains. That matters most when the folder
+arrives in a download, or on a USB stick from a computer you don't trust, which
+is the case the offline steps exist for. So the tool does three things at start:
+
+- It reads no bytecode cache and writes none. What runs is compiled from the
+  `.py` files each time.
+- It searches its own folder last when it loads a standard module, so a
+  `json.py` dropped beside it is never loaded. This one needs the launcher:
+  started as plain `python3 recover.py`, Python searches the script's folder
+  first, as it does by default.
+- It stops if the folder holds a folder or a compiled library named after one
+  of its own files, because Python prefers both to the `.py`.
+
+None of that helps if a `.py` file itself was changed, which is what the two
+commands above are for. `git status --short --ignored` also lists what the
+plain command leaves out.
+
 **Read the core.** The code is split so the part you must trust is separate.
 [`recover_core.py`](../recover_core.py) holds everything that reads your wallet,
 builds the hashcat command, touches the network, or reveals the key. The
@@ -238,3 +259,12 @@ docker run --rm -v "$PWD":/app -w /app python:3.12-slim python -m unittest -v
 runs the suite on all three operating systems (and on Python 3.9 and 3.12) every
 time the repo is pushed, which is how Windows gets tested without needing a
 Windows machine to hand.
+
+**Against a real hashcat.** A few tests in
+[`test_recover_integration.py`](../test_recover_integration.py) crack a forged
+wallet with hashcat itself, and skip themselves where hashcat is not installed.
+The same workflow installs hashcat and runs them on Linux three times over:
+with Ubuntu 24.04's package (hashcat 6), with the current Ubuntu's (hashcat 7),
+and with Homebrew's (hashcat 8). The first two cannot resume a stopped batch
+and the third can, and the tool [takes a different path](everyday-use.md#stopping-and-carrying-on)
+for each. They run on the CPU there, so they say nothing about a GPU driver.

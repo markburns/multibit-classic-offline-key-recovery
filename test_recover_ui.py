@@ -365,6 +365,25 @@ class RenderTreeTests(unittest.TestCase):
         bare = recover_ui._render_tree(snap, "frags.txt", "words.txt", examples=0)
         self.assertNotIn("hunter", bare)                     # examples can be turned off
 
+    def test_examples_start_in_one_column_under_their_heading(self):
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("hunter\n")
+        Path("frags.txt").write_text("hunter\n")
+        Path("words.txt").write_text("dragon\nsummer\n")
+        seed = ((("chunks",), ("list",)), 0)
+        with_a_typo = ((("chunks",), ("list",)), 1)
+        deeper = ((("chunks",), ("list",), ("set", "d", 4, 4)), 1)
+        snap = [
+            {"node": seed, "ring": 0, "parent": None, "seconds": 2, "status": "done"},
+            {"node": with_a_typo, "ring": 1, "parent": seed, "seconds": 40, "status": "done"},
+            {"node": deeper, "ring": 2, "parent": with_a_typo, "seconds": 90, "status": "pending"},
+        ]
+        heading, *rows = recover_ui._render_tree(snap, "frags.txt", "words.txt").split("\n")
+        self.assertEqual(len(rows), len(snap))
+        starts = [row.index(recover_ui._examples(e["node"], "frags.txt", "words.txt", 2)[0])
+                  for row, e in zip(rows, snap)]
+        self.assertEqual(starts, [heading.index("EXAMPLES")] * len(snap))
+
     def test_size_in_words_and_short_eta(self):
         self.assertEqual(recover_ui._size_words(41000), "41 thousand")
         self.assertEqual(recover_ui._size_words(2_100_000), "2.1 million")

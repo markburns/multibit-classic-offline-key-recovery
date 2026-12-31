@@ -2082,7 +2082,7 @@ def _paint_shape(segments, radius):
 _NUM_HEAD = "Number of passwords"
 _NUM_W = len(_NUM_HEAD)                         # the size column, headed by its own label
 _GUTTER_W = 4 + 2 + _NUM_W + 2                  # eta + number columns
-_PATTERN_W = 46                                 # pad the tree so EXAMPLES lines up after it
+_PATTERN_MIN_W = 46
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -2167,8 +2167,7 @@ def _render_tree(snapshot, frags, wordlist, current=None, next_peek=2, examples=
         (roots if e["parent"] is None else children.setdefault(e["parent"], [])).append(e["node"])
     order = lambda node: by_node[node]["seconds"]
     status_of = lambda node: "running" if node == current else by_node[node]["status"]
-    header = f"{'ETA':>4}  {_NUM_HEAD:>{_NUM_W}}  {'PATTERN':<{_PATTERN_W}} EXAMPLES"
-    lines = [paint(header, BOLD)]
+    rows = []
 
     def emit(node, prefix, is_last, is_root):
         e = by_node[node]
@@ -2179,12 +2178,7 @@ def _render_tree(snapshot, frags, wordlist, current=None, next_peek=2, examples=
         gutter = f"{_short_eta(e['seconds']):>4}  {_size_words(size):>{_NUM_W}}  "
         tree = (paint(prefix + connector, DIM) + paint(glyph, gcolour)
                 + " " + _paint_shape(node[0], node[1]))
-        if examples:
-            ex = paint("   ", DIM).join(_examples(node, frags, wordlist, examples))
-            pad = " " * max(2, _PATTERN_W - _vlen(tree))
-            lines.append(gutter + tree + pad + ex)
-        else:
-            lines.append(gutter + tree)
+        rows.append((gutter, tree, _examples(node, frags, wordlist, examples) if examples else []))
         kids = sorted(children.get(node, []), key=order)
         covered = [k for k in kids if status_of(k) != "pending"]
         queued = [k for k in kids if status_of(k) == "pending"]
@@ -2194,13 +2188,18 @@ def _render_tree(snapshot, frags, wordlist, current=None, next_peek=2, examples=
         for i, ch in enumerate(shown):
             emit(ch, spine, i == len(shown) - 1 and not hidden, False)
         if hidden:
-            lines.append(" " * _GUTTER_W + paint(spine + "└─ "
-                         + f"...{hidden} more queued", DIM))
+            rows.append((" " * _GUTTER_W,
+                         paint(spine + "└─ " + f"...{hidden} more queued", DIM), []))
 
     roots = sorted(roots, key=order)
     for i, r in enumerate(roots):
         emit(r, "", i == len(roots) - 1, True)
-    return "\n".join(lines)
+    width = max([_PATTERN_MIN_W] + [_vlen(tree) + 2 for _, tree, shown in rows if shown])
+    heading = f"{'ETA':>4}  {_NUM_HEAD:>{_NUM_W}}  {'PATTERN':<{width}}EXAMPLES"
+    return "\n".join([paint(heading, BOLD)] + [
+        gutter + tree + (" " * (width - _vlen(tree)) if shown else "")
+        + paint("   ", DIM).join(shown)
+        for gutter, tree, shown in rows])
 
 
 def _seed_shapes(frags, wordlist):

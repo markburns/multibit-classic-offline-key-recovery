@@ -681,8 +681,14 @@ workflow and the recorder. `run.bat`, by reading.
 ### What ran in this review
 
 Locally the unit suite ran on Python 3.9 and 3.15 at every commit of this
-review: 735 tests at commit `7ce5d8d`. The runs with hashcat 8.1.0 named above
-were on an Apple-chip Mac, with forged wallets in scratch folders.
+review: 735 tests at commit `7ce5d8d`. At that code the whole suite also ran
+once with hashcat 8.1.0 in reach, which adds the real-hashcat tests on an
+Apple-chip Mac's GPU. The other runs with hashcat 8.1.0 named above were on the
+same Mac, with forged wallets in scratch folders.
+
+The three demos were recorded again in `8bc367a`. The first batch now finds the
+demo wallet's `hunter2`, where it took the fourth before: finding 68 as a
+person would have met it.
 
 CI ran on each push. The commit that carried the replay test without its fix,
 `5bd139d`, failed on hashcat 6.2.6 and 7.1.2 as intended. `5797e11` and

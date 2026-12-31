@@ -25,9 +25,12 @@ needs no network at all. Here's the air-gapped version:
 
 No second computer? Use one computer in two roles. Its everyday system is the
 online machine, and [Tails](https://tails.net/) started from a USB stick is the
-offline one; you restart between them. Without Tails there is no way to keep
-the key off a networked system, so at least switch Wi-Fi off while the search
-runs and while the key or password is on screen.
+offline one; you restart between them. Tails keeps nothing when it shuts down,
+so the wallet holding the key is gone after each restart, and you unlock the key
+again with `sh run.sh --reveal` when you come back to sign
+([the steps](moving-your-coins.md#moving-your-coins-the-sweep)). Without Tails
+there is no way to keep the key off a networked system, so at least switch Wi-Fi
+off while the search runs and while the key or password is on screen.
 
 One residue to know about: once you've run it, the `tmp/` folder holds the
 chunks you remember in plaintext, and if you carry the folder on a USB stick that

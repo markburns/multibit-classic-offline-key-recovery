@@ -907,6 +907,25 @@ class SignWalkthroughTests(FlowHarness):
         recover_ui.sign_walkthrough()
         self.assertIn("A QR code leaves out", self.prose())
 
+    def test_it_says_what_a_restart_costs_someone_whose_one_computer_runs_tails(self):
+        # Tails keeps nothing, so the wallet holding the key is gone by the
+        # time such a person comes back with the transaction to sign
+        self.drive(["y", "y"])
+        recover_ui.sign_walkthrough()
+        prose = self.prose()
+        self.assertIn("Tails forgets the wallet you just made when it shuts down", prose)
+        self.assertIn("run sh run.sh --reveal again", prose)
+        self.assertIn("carry on from step 4", prose)
+        self.assertLess(prose.index("Tails forgets the wallet"),
+                        prose.index("3. There, send the whole balance"))
+
+    def test_every_line_of_the_signing_steps_fits_an_80_column_terminal(self):
+        self.drive(["y", "y"])
+        recover_ui.sign_walkthrough()
+        recover_ui.broadcast_step()
+        for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
     def test_the_checks_are_made_on_the_machine_that_signs(self):
         self.drive(["y", "y"])
         recover_ui.sign_walkthrough()

@@ -22,9 +22,15 @@ The safe way splits the job between two machines:
 | Online: any other computer             | the old address only | finds the coins, writes the transaction, sends |
 
 Electrum calls this [cold storage](https://electrum.readthedocs.io/en/latest/coldstorage.html),
-and the helper walks you through it one step at a time. Only one computer? Its
-everyday system can be the online machine and [Tails](https://tails.net/) the
-offline one; you restart between them.
+and the helper walks you through it one step at a time.
+
+Only one computer? Its everyday system can be the online machine and
+[Tails](https://tails.net/) the offline one; you restart between them. Tails
+keeps nothing when it shuts down, and that includes the wallet holding the key.
+So each time you come back to Tails you unlock the key again with
+`sh run.sh --reveal` and put it into a new wallet. That happens twice: once to
+read off the old address, and once to sign. The `.key` file and the password on
+paper are all you need to carry between restarts.
 
 1. **Decide where the coins go, before you go offline.** A hardware wallet is
    safest by far. It keeps its keys on the device, so no computer ever sees

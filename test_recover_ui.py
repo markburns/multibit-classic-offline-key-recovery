@@ -755,6 +755,30 @@ class WipeFlowTests(unittest.TestCase):
         recover_ui._do_wipe()
         self.assertIn("nothing to wipe", "\n".join(self.said))
 
+    def _wipe_that_leaves(self, *names):
+        """A working folder whose wipe removes three files and leaves these."""
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work, ignore_errors=True)
+        for name in names:
+            (work / name).write_text("x")
+        recover_ui.current_workdir = lambda: work
+        recover_ui.wipe_workdir = lambda workdir: 3
+        recover_ui._do_wipe()
+        return work, " ".join(" ".join(self.said).split())
+
+    def test_a_wipe_that_could_not_remove_everything_says_so(self):
+        # a file another program holds open on Windows, a folder that cannot
+        # be listed: the folder is still there and still holds what it held
+        work, prose = self._wipe_that_leaves("runlog.txt", "recover-prefs.json")
+        self.assertIn("2 more would not go", prose)
+        self.assertIn(str(work), prose)
+        self.assertIn("by hand", prose)
+
+    def test_a_wipe_that_removed_everything_says_nothing_of_leftovers(self):
+        work, prose = self._wipe_that_leaves()
+        self.assertIn("Wiped 3 working file(s).", prose)
+        self.assertNotIn("would not go", prose)
+
     def test_do_wipe_targets_the_working_folder_not_the_cwd(self):
         target = Path("/some/launch/tmp")
         got = []

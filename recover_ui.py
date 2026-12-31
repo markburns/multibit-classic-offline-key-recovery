@@ -1624,6 +1624,7 @@ def _do_wipe():
                   "so I won't shred it.", YELLOW))
         return
     say(paint(f"  Wiped {n} working file(s).", GREEN))
+    _say_what_would_not_go(workdir)
     if not in_ram_mode():
         say(paint("  On an SSD or USB stick, overwriting can't fully guarantee the old", DIM))
         say(paint("  bytes are gone (wear-levelling). For that, use amnesic Tails or", DIM))
@@ -1636,6 +1637,16 @@ def _do_wipe():
         return
     say(paint("  sessions, and a record of each word list it read. docs/everyday-use.md,", DIM))
     say(paint("  under \"Wiping it all\", says where they are and how to clear them.", DIM))
+
+
+def _say_what_would_not_go(workdir):
+    left = left_behind(workdir)
+    if not left:
+        return
+    say(paint(f"  ⚠  {left} more would not go. What is left is in:", BOLD, YELLOW))
+    say(f"    {workdir}")
+    say("  Another program may have a file open, or a folder in there is closed to")
+    say("  me. Once nothing is using it, delete that folder by hand.")
 
 
 def _offer_wipe(default_yes, reason):

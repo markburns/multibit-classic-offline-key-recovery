@@ -2893,6 +2893,11 @@ class AFolderThatIsALinkTests(unittest.TestCase):
             recover.keep_hashcat_files_here()
         self.assertEqual(theirs.read_text(), "keep me")
 
+    def test_one_a_wipe_left_counts_once_whatever_it_leads_to(self):
+        theirs = self._stands_for_another_folder(self.work / "lists")
+        theirs.with_name("another.txt").write_text("keep me too")
+        self.assertEqual(recover.left_behind(self.work), 2)
+        self.assertEqual(recover.left_behind(self.work / "lists"), 1)
 
 
 class AFileWithASecondNameTests(unittest.TestCase):
@@ -2951,6 +2956,47 @@ class AFileWithASecondNameTests(unittest.TestCase):
         (self.work / "hash.txt").write_text("x")
         (self.work / "runs").mkdir()
         recover._refuse_links_inside(self.work)
+
+
+class WhatAWipeLeftTests(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+
+    def test_nothing_is_left_of_a_folder_that_is_gone(self):
+        self.assertEqual(recover.left_behind(self.d / "gone"), 0)
+
+    def test_an_empty_folder_holds_nothing(self):
+        self.assertEqual(recover.left_behind(self.d), 0)
+
+    def test_every_file_still_there_is_counted_however_deep(self):
+        (self.d / "runs" / "deeper").mkdir(parents=True)
+        (self.d / "runlog.txt").write_text("x")
+        (self.d / "runs" / "deeper" / "a.restore").write_text("x")
+        self.assertEqual(recover.left_behind(self.d), 2)
+
+    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                     "needs a folder this user cannot list")
+    def test_a_folder_that_cannot_be_listed_counts_for_what_it_holds(self):
+        closed = self.d / "closed"
+        closed.mkdir()
+        (closed / "kept.txt").write_text("x")
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, 0o700)
+        self.assertEqual(recover.left_behind(self.d), 1)
+
+    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                     "needs a folder this user cannot list")
+    def test_a_wipe_leaves_a_folder_it_cannot_list_and_that_is_counted(self):
+        work = self.d / "tmp"
+        closed = work / "closed"
+        closed.mkdir(parents=True)
+        (closed / "kept.txt").write_text("x")
+        (work / "hash.txt").write_text("x")
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, 0o700)
+        self.assertEqual(recover._shred_tree(work), 1)
+        self.assertEqual(recover.left_behind(work), 1)
 
 
 @unittest.skipUnless(os.name == "nt", "a directory junction is a Windows thing")

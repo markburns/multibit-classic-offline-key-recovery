@@ -427,6 +427,31 @@ def _shred_tree(top):
     return removed
 
 
+def left_behind(folder):
+    """How many things a wipe of `folder` did not remove: each file still
+    under it, each link (which is not gone into), and each folder that cannot
+    be listed, which counts once for whatever it holds."""
+    if _is_a_link(folder):
+        return 1
+    left = 0
+    to_look_in = [Path(folder)]
+    while to_look_in:
+        here = to_look_in.pop()
+        try:
+            names = os.listdir(here)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            left += 1
+            continue
+        for path in (here / name for name in names):
+            if not _is_a_link(path) and path.is_dir():
+                to_look_in.append(path)
+            else:
+                left += 1
+    return left
+
+
 # hashcat keeps files of its own: the kernels it compiled, an entry for each
 # word list it read (the list's name, its size and a hash of its contents) and
 # a folder for each session. They sit in hashcat's own folders, where a wipe of
@@ -572,7 +597,7 @@ __all__ = [
     "HERE", "MODE", "RULES", "WORK_DIR", "LAUNCH_DIR", "enter_workdir", "resolve_input",
     "ram_workdir_base", "ram_workdir", "in_ram_mode", "current_workdir", "secure_delete", "SHRED_BLOCK",
     "UnsafeWorkdir",
-    "unsafe_wipe_target", "wipe_workdir",
+    "unsafe_wipe_target", "wipe_workdir", "left_behind",
     "network_reachable", "PROBE_HOSTS", "ROUTE_PROBES", "forbid_core_dumps",
     "folder_open_to_others", "FOLDER_IGNORES_PERMISSIONS", "FOLDER_OUTSIDE_HOME",
     "sync_service_for", "SYNC_FOLDER_NAMES",

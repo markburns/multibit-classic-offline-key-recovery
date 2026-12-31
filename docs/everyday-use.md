@@ -130,6 +130,11 @@ as well. The wipe removes such a file from `tmp/` and leaves its contents
 alone, and the tool will not start in a working folder that holds one: put a
 copy there in its place.
 
+If something will not go, the wipe says how many things it left and where. A
+file that another program has open on Windows is one case, and a folder the
+tool is not allowed to read is another. Once nothing is using them, delete the
+folder by hand.
+
 hashcat keeps files of its own as well, and where it keeps them decides whether
 the wipe reaches them.
 

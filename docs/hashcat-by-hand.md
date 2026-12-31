@@ -15,7 +15,10 @@ Two ways to run these:
   It adds `-m 22500 hash.txt --potfile-disable --logfile-disable` and the right
   backend flags, records the attempt in `runlog.txt`, and skips ones you've
   already run. Your arguments are still recorded in `runlog.txt` and
-  `hashcat-details.log`, so a chunk typed into a mask ends up in both.
+  `hashcat-details.log`, so a chunk typed into a mask ends up in both. They
+  are also on the helper's own command line for as long as it runs, where
+  other accounts on the same computer can read them. The helper hands a typed
+  mask to hashcat in a file, so it is not on hashcat's command line as well.
 - **Straight hashcat, full control**: type the whole command yourself. hashcat
   then keeps a `hashcat.restore` file in its own `sessions` folder, holding the
   whole command line, chunks included. Add `--restore-disable` to stop that, or

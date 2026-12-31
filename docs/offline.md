@@ -23,8 +23,11 @@ needs no network at all. Here's the air-gapped version:
 3. **On an offline computer,** one with Wi-Fi off and the cable unplugged,
    install hashcat and run the helper from the stick. It generates the hash and
    does the whole search there. Nothing leaves that machine.
-4. **Write the recovered password on paper.** Don't type it back into the online
-   computer. Carry only the paper.
+4. **Write the recovered password on paper.** The helper has you type it back
+   once, on that same offline machine, to check your copy, and then offers to
+   wipe what it kept there. After that the paper is the only copy
+   ([more](moving-your-coins.md)). Never type it into the online computer.
+   Carry only the paper.
 5. **Sign on the offline machine; let an online one do the rest.** This keeps
    the computer that holds the key offline for good; see below.
 

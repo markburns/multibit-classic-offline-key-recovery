@@ -75,12 +75,17 @@ Four honest caveats:
   have moved.
 - **The chunks you remember are stored in plaintext** in the working folder.
   hashcat reads its word lists and rules as plain text, so they can't be
-  encrypted while it runs.
+  encrypted while it runs. They reach hashcat in files, and so does exact text
+  you type into a shape, so neither is on hashcat's command line, which every
+  account on the computer can read while a batch runs. What you type after
+  `--run` is on the tool's own command line for as long as it runs.
 - **The tool remembers which batch found the password, and roughly where in that
   batch.** It stores this (in `recover-prefs.json` and `runlog.txt`, in the
   working folder) so it can show the password again without searching from
   scratch. That is not the password itself, but for a plain-wordlist hit it does
   narrow it to a small window of a public list. Treat those files as sensitive.
+  Once the password is found the tool checks your paper copy and then offers to
+  wipe the folder, which removes this. After that the paper is the only copy.
 - **A crash can leave a memory image on disk.** If hashcat or Python crashes, a
   desktop Linux may save what was in its memory, and that can include your
   chunks, the guesses in flight, the password or the key. The tool asks the

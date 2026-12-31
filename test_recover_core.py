@@ -905,6 +905,11 @@ class TypedTextInAFileTests(unittest.TestCase):
     def _file(self):
         return Path(recover.TYPED_MASK_FILE).read_text(encoding="utf-8").splitlines()
 
+    def test_a_set_flag_with_no_value_after_it_is_left_for_hashcat_to_refuse(self):
+        # typed after --run, where the words are whatever the person gave
+        for args in (["-1"], ["-1", "?l", "-2"]):
+            self.assertEqual(recover.typed_text_in_a_file(args), args)
+
     def test_a_mask_holding_typed_text_is_read_from_a_file(self):
         given = recover.typed_text_in_a_file(["-a", "3", "sesame?d?d"])
         self.assertEqual(given, ["-a", "3", recover.TYPED_MASK_FILE])
@@ -1480,6 +1485,22 @@ class FrontierTests(unittest.TestCase):
         self.assertEqual(f.next(), "b")          # within ring 1, cheapest first
         self.assertEqual(f.next(), "a")
         self.assertIsNone(f.next())
+
+    def test_it_says_which_shapes_it_is_set_to_run(self):
+        est = {"quick": 1, "long": 500, "never": float("inf")}
+        f = recover.Frontier(["quick", "long", "never"], neighbours=lambda n: [],
+                             est_seconds=lambda n: est[n], ceiling=100)
+        self.assertTrue(f.set_to_run("quick"))
+        self.assertFalse(f.set_to_run("long"), "parked: over the ceiling")
+        self.assertFalse(f.set_to_run("never"), "dropped: it cannot be run")
+        self.assertFalse(f.set_to_run("unheard of"))
+
+    def test_a_parked_shape_started_anyway_is_set_to_run(self):
+        f = recover.Frontier(["long"], neighbours=lambda n: [],
+                             est_seconds=lambda n: 500, ceiling=100)
+        (key, _node, _seconds), = f.parked()
+        f.unpark(key)
+        self.assertTrue(f.set_to_run("long"))
 
     def test_requeue_reruns_an_interrupted_shape_without_spawning_neighbours(self):
         f = recover.Frontier(

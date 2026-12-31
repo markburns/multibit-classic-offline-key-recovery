@@ -2557,10 +2557,18 @@ def _seed_shapes(frags, wordlist):
 
 
 def _beyond(seeds, nodes):
-    """The shapes that are no part of a seed. The seeds run before anything
-    reached from them, so a shape wholly within one has been searched by the
-    time it would come up."""
+    """The shapes among `nodes` that are no part of one of `seeds`."""
     return [node for node in nodes if not any(shape_within(node, seed) for seed in seeds)]
+
+
+def _steps_out(node, seeds, frontier, wordlist):
+    """The shapes one step out from `node` that are worth a place in the
+    queue: each has what it reads, searches its typos if it allows any, and is
+    no part of a seed the search is set to run. Those seeds run before
+    anything reached from them, so a shape wholly within one has been searched
+    by the time it would come up. A seed parked as too long covers nothing."""
+    run_first = [seed for seed in seeds if frontier.set_to_run(seed)]
+    return _beyond(run_first, _where_typos_widen(_runnable(shape_neighbours(node), wordlist)))
 
 
 def _seed_probe_args(frags, wordlist):
@@ -2722,10 +2730,7 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
     banner("Searching on its own")
     rates = dict(load_prefs().get("rates", {}))
     rates = _calibrate(hashcat, frags, wordlist, rates)
-    def further_out(node):
-        return _beyond(seeds, _where_typos_widen(_runnable(shape_neighbours(node), wordlist)))
-
-    frontier = Frontier(seeds, further_out,
+    frontier = Frontier(seeds, lambda node: _steps_out(node, seeds, frontier, wordlist),
                         lambda node: _node_seconds(node, frags, wordlist, rates),
                         ceiling=ceiling)
     resumable = can_resume(hashcat)

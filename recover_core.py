@@ -1471,8 +1471,11 @@ def _leading_custom_sets(args):
     """(values, rest): the '-1 ?l?u' pairs a batch built here starts with,
     which fill the slots in order, and the words that follow them."""
     values = []
-    while len(values) < 4 and args[2 * len(values):2 * len(values) + 1] == [f"-{len(values) + 1}"]:
-        values.append(args[2 * len(values) + 1])
+    while len(values) < 4:
+        pair = args[2 * len(values):2 * len(values) + 2]
+        if len(pair) < 2 or pair[0] != f"-{len(values) + 1}":
+            break
+        values.append(pair[1])
     return values, args[2 * len(values):]
 
 
@@ -2105,6 +2108,12 @@ class Frontier:
         [(key, node, seconds)], longest-shot (biggest) last."""
         return [(k, n, s) for k, (n, _r, s) in
                 sorted(self._parked.items(), key=lambda kv: kv[1][2])]
+
+    def set_to_run(self, node):
+        """True for a shape that is in the queue or has run. False for one that
+        is parked, was dropped as unrunnable, or was never added."""
+        k = self._key(node)
+        return k in self._node and k not in self._parked
 
     def requeue(self, node):
         """Put back a node that next() handed out but that didn't finish (the

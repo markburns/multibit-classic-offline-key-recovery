@@ -2230,9 +2230,10 @@ class UnattendedSearchTests(FlowHarness):
         self.assertEqual([node for node in shown if ("list",) in node[0]], [])
 
 
-    def _shapes_tried(self, shapes):
+    def _shapes_tried(self, shapes, too_long=()):
         tried = []
-        self.patch("_node_seconds", lambda node, *a, **k: len(node[0]) + node[1])
+        self.patch("_node_seconds", lambda node, *a, **k:
+                   float(10 ** 9) if node in too_long else len(node[0]) + node[1])
         self.patch("_node_plan", lambda node, *a, **k: node)
         self.patch("_run_built", lambda hashcat, built, *a, **k: tried.append(built))
         self.patch("_search_paused", lambda *a, **k: ("quit", None))
@@ -2251,6 +2252,14 @@ class UnattendedSearchTests(FlowHarness):
         self.assertNotIn((("chunks",), ("set", "d", 1, 2)), tried)
         self.assertNotIn((("chunks",), ("set", "d", 4, 4)), tried)
         self.assertIn((("chunks",), ("set", "s", 3, 3)), tried)
+
+    def test_a_quick_shape_too_long_to_run_leaves_its_shorter_part_in_the_search(self):
+        # with a great many chunks, four digits after each can be past what
+        # the search will start by itself while two digits is not
+        four_digits = ((("chunks",), ("set", "d", 1, 4)), 0)
+        tried = self._shapes_tried(shapes=30, too_long=(four_digits,))
+        self.assertNotIn(four_digits, tried)
+        self.assertIn(((("chunks",), ("set", "d", 1, 2)), 0), tried)
 
     def test_a_typo_in_the_chunk_is_queued_only_where_it_would_be_searched(self):
         # only a chunk wrapped around a list word is widened to its typos

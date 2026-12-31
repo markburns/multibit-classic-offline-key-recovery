@@ -332,12 +332,20 @@ def _confirm_hashcat_identity(hashcat):
         save_prefs(prefs)
 
 
+def _in_lines_of(width, text):
+    lines = [""]
+    for word in text.split():
+        if lines[-1] and len(lines[-1]) + 1 + len(word) > width:
+            lines.append("")
+        lines[-1] = (lines[-1] + " " + word).strip()
+    return lines
+
+
 def _say_hashcat_would_not_start(hashcat, reason):
     say(paint("  ⚠  hashcat would not start when I asked it what it can do:", BOLD, RED))
     say("       " + paint(hashcat, CYAN))
-    said = " ".join(reason.split())
-    for start in range(0, min(len(said), 3 * 72), 72):
-        say("     " + said[start:start + 72])
+    for line in _in_lines_of(72, reason)[:3]:
+        say("     " + line)
     say("  Check that it is the download for this computer, and that it runs when")
     say("  you start it yourself with --version.")
 

@@ -2122,6 +2122,13 @@ class AHashcatICannotUseTests(FlowHarness):
         self.assertIn("GLIBC_2.99 not found", prose)
         self.assertNotIn("older than version 8", prose)
 
+    def test_a_long_reason_is_broken_between_words(self):
+        reason = ("/home/me/hashcat-8.1.0/hashcat.bin: error while loading shared libraries: "
+                  "libOpenCL.so.1: cannot open shared object file: No such file or directory")
+        shown = self._refused_on("linux", would_not_start=reason).split()
+        for word in reason.split():
+            self.assertIn(word, shown)
+
     def test_only_the_start_of_what_it_printed_is_shown(self):
         printed = "\n".join(f"line {n} of what it printed, at some length" for n in range(40))
         prose = self._refused_on("linux", would_not_start=printed)

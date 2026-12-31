@@ -139,6 +139,13 @@ the first batch of each kind. It has not been measured on other hardware. The
 commands in `my-attacks.sh` name the two folders as well, so a run by hand
 from that file keeps its files there too.
 
+One file still lands in hashcat's own cache folder: `module_options.so.cache`,
+beside an empty `kernels` folder. The tool has to ask hashcat whether it takes
+the two options, and hashcat writes that file while answering. It is a table
+of the options hashcat's own modules take, the same whatever hashcat is run
+on. It shows that hashcat was run on this computer and nothing about your
+search.
+
 **In hashcat's own folders**, which is what happens otherwise, and always with
 a hashcat older than 8, neither the wipe nor RAM mode reaches them. The tool
 says so after a wipe, and when RAM mode meets an older hashcat. hashcat keeps

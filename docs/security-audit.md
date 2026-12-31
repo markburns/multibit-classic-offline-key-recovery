@@ -65,6 +65,16 @@ hashcat 8 load a library. Most of the rest were ways the search could report a
 shape as tried when it was not. All thirteen are dealt with, and each claim
 here that the review showed to be too strong is marked where it stands.
 
+An [eighth pass](#eighth-pass) built five changes the author asked for once
+that review was closed. The tool now has a found password typed back from the
+paper and then wipes its working folder, so the folder stops being a second
+way to the password (finding 23). hashcat 8 can be told to keep its own files
+in that folder (finding 46), and text typed into a shape reaches hashcat in a
+file (finding 47). The search on its own starts with the quick chunk shapes,
+and the history says what each batch tried. Five faults turned up on the way,
+two of them in the new code. No reviewer outside that session has read these
+changes.
+
 ## Findings
 
 | # | Finding                                                                                                                                                                                                                                                                                               | Severity               | Location                                   | Status                                                                                                                                                                           |
@@ -114,7 +124,7 @@ A further AI-assisted review read every file on branch `address-external-audit`
 at commit `1e33251` on 2026-12-30, and tested its findings against hashcat 8.1.0
 with a forged wallet. Like the others it is not a paid human audit. Findings 16
 to 22 are fixed in commit `1e00fe6`. Findings 23 to 31 were open when it ended.
-Later passes dealt with all of those but 23 and 29, as each row says.
+Later passes dealt with all of those but 29, as each row says.
 
 | #  | Raised                                                                                                                                                                                                                                           | Status                                                                                                                                                                                                                                     |
 |----|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -125,7 +135,7 @@ Later passes dealt with all of those but 23 and 29, as each row says.
 | 20 | The tool writes to fixed names in the working folder (`hash.txt`, the logs, the download). A symlink planted under one of those names in a folder that came with the wallet sent the write to a file elsewhere.                                  | **Fixed.** A working folder holding any symlink is refused before anything is written. The tool never creates one.                                                                                                                         |
 | 21 | Choosing the clean-machine path printed "your .key isn't on this machine" and left staying offline optional. Step 1 had just read the `.key` on this machine, so the file and the password found later were both on it.                          | **Fixed.** The screen now says to move the `.key` copy off this machine, since the search needs only `hash.txt`, or to keep the machine offline. The hand-off screen says the working folder can reproduce the password until it is wiped. |
 | 22 | The walkthrough says to paste the private key and never mentions the clipboard. Clipboard history (Win+V, a clipboard app) writes the key to disk, and clipboard sync sends it to other devices once the machine is online.                      | **Fixed in the guidance.** The privacy gate asks that history and sync are off, and the walkthrough has the key replaced on the clipboard after pasting. A clipboard app that is running still sees it.                                    |
-| 23 | The working folder holds the winning batch and position, the chunks, the hash and the path of the `.key`. Whoever copies it can find the password again in seconds, so "never written as a password" overstates what the folder protects.        | **Open, documented.** [How to trust this](trust.md#what-ends-up-on-disk-and-what-doesnt) says so. Storing the position could be made opt-in.                                                                                               |
+| 23 | The working folder holds the winning batch and position, the chunks, the hash and the path of the `.key`. Whoever copies it can find the password again in seconds, so "never written as a password" overstates what the folder protects.        | **Fixed** in `85c50ce`, eighth pass. The tool checks the paper copy and then wipes the folder. A person can still decline the wipe.                                                                                                        |
 | 24 | The default working folder is `tmp/` beside the tool. Under a synced or backed-up folder (iCloud Desktop & Documents, OneDrive, Dropbox, Time Machine) the chunks, hash and winning position are copied off the machine by that service.         | **Fixed** in `7cf8bae`, sixth pass. The tool stops and asks when its folder is inside a synced one.                                                                                                                                        |
 | 25 | "Private to your user (mode 0700)" is not checked after it is set. FAT and exFAT ignore the mode, and on Windows the folder inherits its parent's permissions.                                                                                   | **Fixed** in `7cf8bae`, sixth pass. Checked at start, and said when it does not hold.                                                                                                                                                      |
 | 26 | The offline probe tries three IPv4 addresses. On an IPv6-only network all three fail and the machine is reported offline.                                                                                                                        | **Fixed** in the fifth review (finding 35).                                                                                                                                                                                                |
@@ -160,7 +170,8 @@ does with options the tool does not know, what `hash.txt` holds, what hashcat
 writes outside the working folder, and whether the sweep steps can be followed.
 It is not a paid human audit either. Findings 32 to 44 are dealt with in commits
 `fc41fae` to `c80e0cb`, 33 and 42 only in part. Findings 45 to 51 were open
-when it ended. The [sixth pass](#sixth-pass) dealt with 45 and 48 to 51.
+when it ended. The [sixth pass](#sixth-pass) dealt with 45 and 48 to 51, and
+the [eighth pass](#eighth-pass) with 46 and 47.
 
 | #  | Raised                                                                                                                                                                                                    | Status                                                                                                |
 |----|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------|
@@ -178,8 +189,8 @@ when it ended. The [sixth pass](#sixth-pass) dealt with 45 and 48 to 51.
 | 43 | `test_trust_boundary.py` looked at attribute calls only, so `from socket import create_connection` and `import subprocess as sp` passed it.                                                               | **Fixed** in `1e5f3ff`.                                                                               |
 | 44 | The stored position of the winning batch was used unchecked, and a remembered word list path became a hashcat argument without having to be a full path.                                                  | **Fixed** in `fc41fae`.                                                                               |
 | 45 | Electrum's Sweep needs a server and refuses when offline, so the "sign, still offline" step in the walkthrough and the docs cannot be followed.                                                           | **Fixed** in `e4e5b9e`, sixth pass. Not run in Electrum.                                              |
-| 46 | hashcat keeps a cache entry per word list and its session files outside the working folder. Neither the wipe nor RAM mode reaches them.                                                                   | **Open, documented.**                                                                                 |
-| 47 | hashcat's command line, chunks included, is visible to other users of the machine in the process list while a batch runs.                                                                                 | **Open.**                                                                                             |
+| 46 | hashcat keeps a cache entry per word list and its session files outside the working folder. Neither the wipe nor RAM mode reaches them.                                                                   | **Fixed** in `3e19879`, eighth pass, for hashcat 8: in RAM mode, and on disk when asked.              |
+| 47 | hashcat's command line, chunks included, is visible to other users of the machine in the process list while a batch runs.                                                                                 | **Fixed** in `b04cc4f`, eighth pass, for shapes built in the tool.                                    |
 | 48 | The key display prints the first word of every line of the decrypted export; only the export as a whole is checked for a valid key.                                                                       | **Fixed** in `9a9627a`, sixth pass.                                                                   |
 | 49 | A password with unprintable bytes is shown as `\xNN`, and `--reveal` on the clean machine cannot take it in that form.                                                                                    | **Fixed** in `ef89262`, sixth pass.                                                                   |
 | 50 | "Show your password again" re-runs a batch by its arguments. If the batch used the shared mask file or a baked list, a later batch has overwritten it.                                                    | **Fixed** in `6a4d9a5`, sixth pass.                                                                   |
@@ -240,7 +251,8 @@ its profile folder. Sessions run before `--logfile-disable` was added also left
 a log each, listing every mask tried and the folder used. [Wiping it
 all](everyday-use.md#wiping-it-all) now says where these are and how to clear
 them. On hashcat 8, `--profile-dir` and `--cache-path` could move both into the
-working folder, at the cost of rebuilding kernels for each folder.
+working folder, at the cost of rebuilding kernels for each folder. The
+[eighth pass](#eighth-pass) did that.
 
 Two earlier findings are settled by this pass. Finding 26 is covered by the
 route check of finding 35. Finding 31 is answered: the hash lines in
@@ -329,7 +341,7 @@ imported key in place of a seed, and were not run in Electrum.
 | 55 | The tool and the guides offered Tails to everyone. A Mac with an Apple chip cannot start it.                                                                                                           | **Fixed in the guidance** in `b996946`.                                                                                      |
 | 56 | Python runs files from the tool's own folder that no source file shows: cached bytecode, a file named after a standard module, and a folder or compiled library named after one of the tool's modules. | **Fixed** in `f3490f5` for those three. A file named after a module the system lacks still ran until `9c87956` (finding 61). |
 | 57 | The hand-off to a clean machine said to copy the tool across from the machine that found the password.                                                                                                 | **Fixed in the guidance** in `4429ff7`.                                                                                      |
-| 58 | hashcat's notes for 8.0 list security fixes for every earlier version, and Ubuntu packages two of those. Nothing told a person whose hashcat was older.                                                | **Stated** in `713150d`.                                                                                                     |
+| 58 | hashcat's notes for 8.0 list security fixes for every earlier version, and Ubuntu packages two of those. Nothing told a person whose hashcat was older.                                                | **Stated** in `713150d`. The note was cleared off the screen before it could be read until `afc55ea` (finding 80).           |
 | 59 | `run.bat` looked up `where`, `py` and `python` in the tool's own folder before anywhere else, as Windows does by default. On a Windows runner a `py.cmd` dropped beside it was executed.               | **Fixed** in `c16e4c1`.                                                                                                      |
 | 60 | `run.sh` looked up `dirname`, `uname` and `python3` by name after changing into the tool's folder, so a PATH that names the current folder ran a file planted there.                                   | **Fixed** in `2f95ba6`. The same commit let `CDPATH` choose the folder until `e236c15` (finding 70).                         |
 
@@ -470,6 +482,8 @@ the measurement behind finding 46, which is still open.
 | 46 | hashcat keeps a cache entry per word list, and its session files, outside the working folder.                                                 | On hashcat 8 two options move them, measured above. A trade-off for the author.                 |
 | 47 | Text typed into a shape as an exact part is on hashcat's command line while that batch runs, where other accounts on the machine can read it. | It could go into a mask file. A trade-off for the author.                                       |
 
+The author chose, and the [eighth pass](#eighth-pass) took up 23, 46 and 47.
+
 ## Seventh review
 
 An independent reviewer read the branch at commit `389a386` on 2026-12-31. It
@@ -483,25 +497,25 @@ exceptions listed under
 [Not checked in this review](#not-checked-in-this-review). Findings 74 to 77
 came up while doing that. It is not a paid human audit either.
 
-| #  | Raised                                                                                                                                                                                                                                                                                    | Status                                                                              |
-|----|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|
-| 61 | A file planted in the tool's folder still ran inside the tool when it was named after a module that Python asks for and the system lacks. `subprocess` asks for `msvcrt` at every start and only Windows has one. A `msvcrt.pyc` with no source worked too.                               | **Fixed** in `9c87956`.                                                             |
-| 62 | The wipe emptied the scrollback and then cleared the screen. tmux and GNOME's terminals clear a screen by moving its lines into the scrollback, so the key was left one screen above the prompt.                                                                                          | **Fixed** in `1e0041f`. Checked in tmux, not on a GNOME terminal.                   |
-| 63 | `run.sh` checked the Python version with a plain `python3 -c` inside the tool's folder, so start-up code left by an installed package ran there before every start.                                                                                                                       | **Fixed** in `e236c15`.                                                             |
-| 64 | The check on hashcat arguments looked at option names and not at the value of `-a`. hashcat 8's attack mode 8 loads the word after the hash file as a library, so a `recover-prefs.json` that came with the folder could have "show your password again" start hashcat on a planted file. | **Fixed** in `e345002`.                                                             |
-| 65 | [How to trust this](trust.md) offered `git status` as the check on a folder carried from another computer. That folder's own `.git` can hide a changed file and can run a program when git is used.                                                                                       | **Fixed in the guidance** in `775844d`.                                             |
-| 66 | The search on its own drew a batch that hashcat had stopped on as searched and queued its neighbours. Nothing on screen mentioned the failure.                                                                                                                                            | **Fixed** in `4386b66` and `04ff59e`.                                               |
-| 67 | With chunks and no word list, the search on its own crashed at its second shape, and at once on every later start.                                                                                                                                                                        | **Fixed** in `4386b66`.                                                             |
-| 68 | "Then up to 4 digits" ran exactly four digits and "then one or two symbols" exactly two, so each batch showed an example it never tried.                                                                                                                                                  | **Fixed** in `a8a4a9d`.                                                             |
-| 69 | A comma or backslash in a shape went into hashcat's mask file unescaped. There a comma ends a character-set column, so `tiger,?d?d` was read as the set `tiger` and the mask `?d?d`, and the batch was logged as no match.                                                                | **Fixed** in `c3e344b`.                                                             |
-| 70 | With `CDPATH` exported, `run.sh` could change into another folder of the same name and start the `recover.py` there. The fix for finding 60 opened this.                                                                                                                                  | **Fixed** in `e236c15`.                                                             |
-| 71 | "Show your password again" jumps into the winning batch with `--skip`, which hashcat before version 8 refuses beside a mask file or `--increment`.                                                                                                                                        | **Fixed** in `5797e11`.                                                             |
-| 72 | A chunk of 32 characters or more dropped out of the batches that join a chunk to a list word or to another chunk, and was still counted. hashcat takes at most 31 functions in a rule.                                                                                                    | **Fixed** in `23334d0`.                                                             |
-| 73 | A found password that starts with a space, or ends in three or more, could not be carried to `--reveal`. The screen did not show the spaces and `--reveal` trims what is typed.                                                                                                           | **Fixed** in `0b28aef`.                                                             |
-| 74 | The pool of typo variants around a chunk was built in full before its size was checked. Three typos around a short chunk is tens of millions of strings, and the search sat silent for minutes.                                                                                           | **Fixed** in `3d4ba1a`.                                                             |
-| 75 | The guides and two comments said `--restore-position` takes only the position from hashcat's restore file. It also changes into the folder that file records.                                                                                                                             | **Stated** in `fb6b900`.                                                            |
-| 76 | On Windows, hashcat before version 8 looks for its own files in the folder it is started from, the library for each hash type among them. The tool starts hashcat in its working folder.                                                                                                  | **Fixed** in `7ce5d8d`. Not run on Windows.                                         |
-| 77 | "What I've tried" read an option's value as the batch's word list, so the stray-space batch showed as "every word in 20090d0a, then the character 'f'" and on through the letters of `frags.txt`. It ignored `--increment` too.                                                           | **Fixed** in `e4f3f37`. A chunk batch run from a mask file is still worded loosely. |
+| #  | Raised                                                                                                                                                                                                                                                                                    | Status                                                                                                             |
+|----|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------|
+| 61 | A file planted in the tool's folder still ran inside the tool when it was named after a module that Python asks for and the system lacks. `subprocess` asks for `msvcrt` at every start and only Windows has one. A `msvcrt.pyc` with no source worked too.                               | **Fixed** in `9c87956`.                                                                                            |
+| 62 | The wipe emptied the scrollback and then cleared the screen. tmux and GNOME's terminals clear a screen by moving its lines into the scrollback, so the key was left one screen above the prompt.                                                                                          | **Fixed** in `1e0041f`. Checked in tmux, not on a GNOME terminal.                                                  |
+| 63 | `run.sh` checked the Python version with a plain `python3 -c` inside the tool's folder, so start-up code left by an installed package ran there before every start.                                                                                                                       | **Fixed** in `e236c15`.                                                                                            |
+| 64 | The check on hashcat arguments looked at option names and not at the value of `-a`. hashcat 8's attack mode 8 loads the word after the hash file as a library, so a `recover-prefs.json` that came with the folder could have "show your password again" start hashcat on a planted file. | **Fixed** in `e345002`.                                                                                            |
+| 65 | [How to trust this](trust.md) offered `git status` as the check on a folder carried from another computer. That folder's own `.git` can hide a changed file and can run a program when git is used.                                                                                       | **Fixed in the guidance** in `775844d`.                                                                            |
+| 66 | The search on its own drew a batch that hashcat had stopped on as searched and queued its neighbours. Nothing on screen mentioned the failure.                                                                                                                                            | **Fixed** in `4386b66` and `04ff59e`.                                                                              |
+| 67 | With chunks and no word list, the search on its own crashed at its second shape, and at once on every later start.                                                                                                                                                                        | **Fixed** in `4386b66`.                                                                                            |
+| 68 | "Then up to 4 digits" ran exactly four digits and "then one or two symbols" exactly two, so each batch showed an example it never tried.                                                                                                                                                  | **Fixed** in `a8a4a9d`.                                                                                            |
+| 69 | A comma or backslash in a shape went into hashcat's mask file unescaped. There a comma ends a character-set column, so `tiger,?d?d` was read as the set `tiger` and the mask `?d?d`, and the batch was logged as no match.                                                                | **Fixed** in `c3e344b`.                                                                                            |
+| 70 | With `CDPATH` exported, `run.sh` could change into another folder of the same name and start the `recover.py` there. The fix for finding 60 opened this.                                                                                                                                  | **Fixed** in `e236c15`.                                                                                            |
+| 71 | "Show your password again" jumps into the winning batch with `--skip`, which hashcat before version 8 refuses beside a mask file or `--increment`.                                                                                                                                        | **Fixed** in `5797e11`.                                                                                            |
+| 72 | A chunk of 32 characters or more dropped out of the batches that join a chunk to a list word or to another chunk, and was still counted. hashcat takes at most 31 functions in a rule.                                                                                                    | **Fixed** in `23334d0`.                                                                                            |
+| 73 | A found password that starts with a space, or ends in three or more, could not be carried to `--reveal`. The screen did not show the spaces and `--reveal` trims what is typed.                                                                                                           | **Fixed** in `0b28aef`.                                                                                            |
+| 74 | The pool of typo variants around a chunk was built in full before its size was checked. Three typos around a short chunk is tens of millions of strings, and the search sat silent for minutes.                                                                                           | **Fixed** in `3d4ba1a`.                                                                                            |
+| 75 | The guides and two comments said `--restore-position` takes only the position from hashcat's restore file. It also changes into the folder that file records.                                                                                                                             | **Stated** in `fb6b900`.                                                                                           |
+| 76 | On Windows, hashcat before version 8 looks for its own files in the folder it is started from, the library for each hash type among them. The tool starts hashcat in its working folder.                                                                                                  | **Fixed** in `7ce5d8d`. Not run on Windows.                                                                        |
+| 77 | "What I've tried" read an option's value as the batch's word list, so the stray-space batch showed as "every word in 20090d0a, then the character 'f'" and on through the letters of `frags.txt`. It ignored `--increment` too.                                                           | **Fixed** in `e4f3f37`. A chunk batch run from a mask file was still worded loosely until `23fe7af` (eighth pass). |
 
 **61 and 63, code that is not the tool's.** Finding 56 moved the tool's folder
 to the end of Python's search path. That stops a planted `json.py`, because the
@@ -733,24 +747,279 @@ where the missing modules are other ones.
   home screen (2, "build an attempt myself"): one of your chunks then `1-3`
   digits, and one of your chunks then `1` symbol. With hashcat 8.1.0 the first
   of those found two forged passwords, `hunter62` and `Hunter534`, that the old
-  batch missed and whose endings the list does not hold.
+  batch missed and whose endings the list does not hold. The tool does this
+  itself since the [eighth pass](#eighth-pass).
 - The history view words every chunk batch that ran from a mask file the same
   way: "each of your chunks, then every possible short ending". That is how any
   list of up to 100,000 lines followed by a mask runs, so the line covers the
   digits batch, the symbols batch and every such shape built by hand, and it
   claims more than any of them tried. The log keeps the mask file's name and
   fingerprint and not what its masks were. Saying more means recording that
-  with each run.
+  with each run. The eighth pass records it.
 - None of the first batches tries a chunk on its own, and the search on its
   own does not either. With `rockyou.txt` it is tried all the same, because
   line 4751 of that list is blank and the chunk and list-word batch puts each
   chunk in front of it: a forged wallet whose password was a capitalised chunk
   fell to that batch. With another list, or none, a chunk with nothing after
-  it is tried only if built by hand.
+  it is tried only if built by hand. Since the eighth pass a first batch tries
+  it.
 - The run log counts the last mask only of a batch that ran from a mask file.
   The digits batch for 36 chunk variations tried 399,960 guesses and logged
-  `tried=10000`, so "guesses tried" on the home screen reads low.
-- The open list of the sixth pass stands: 23, 29, 42, 46 and 47.
+  `tried=10000`, so "guesses tried" on the home screen reads low. Fixed in the
+  eighth pass.
+- The open list of the sixth pass stands: 23, 29, 42, 46 and 47. The eighth
+  pass took up 23, 46 and 47.
+
+## Eighth pass
+
+The session that fixed the seventh review's findings carried on from commit
+`533cbf3` on 2026-12-31, once that work had been merged. The author asked for
+five changes. Three were findings this document listed as open, 23, 46 and 47,
+and two came from the notes under [Left as it is](#left-as-it-is). The pass
+built them test first and then read its own changes back. Findings 78 to 82
+came up on the way, and the last two are faults in code this pass had just
+written. Nobody outside the session has reviewed any of it, and it is not a
+paid human audit either.
+
+### Closed in the eighth pass
+
+| #  | Raised earlier                                                                                | What changed                                                                                                 | Commit    |
+|----|-----------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------|-----------|
+| 23 | The working folder can find the password again in seconds until it is wiped.                  | Once the password is found the tool has it typed back from the paper and then wipes the folder.              | `85c50ce` |
+| 46 | hashcat keeps a cache entry per word list, and its session files, outside the working folder. | hashcat 8 keeps both in the working folder whenever the working files are in memory, and on disk when asked. | `3e19879` |
+| 47 | Text typed into a shape is on hashcat's command line while the batch runs.                    | It reaches hashcat in a file in the working folder.                                                          | `b04cc4f` |
+
+Four notes that the seventh review left as they were are done too:
+
+- A chunk on its own is tried, by a first batch and by the search on its own
+  (`4c49692`).
+- A working folder whose first batches ran before finding 68 was fixed is
+  caught up. The search on its own starts with a chunk and up to four digits
+  and with a chunk and one or two symbols, and runs each wherever the log does
+  not show that same batch as searched (`4c49692`).
+- "What I've tried" says what each chunk batch tried (`23fe7af`). Entries
+  logged before that keep the loose wording.
+- The run log counts a batch of several masks at its full size (`23fe7af`).
+
+**23, the way back to the password.** The working folder holds the chunks, the
+hash and a record of which batch found the password and where in it. "Show
+your password again" reads that record and takes seconds. It took the same few
+seconds for anyone who copied the folder, and the folder stayed until its
+owner thought to wipe it by hand.
+
+A find now ends with the folder gone. Once the password has been shown and the
+screen cleared, the tool asks for it to be typed back from the paper, hidden
+as it is typed. The copy counts as right when the found password's bytes are
+among those `--reveal` would try for what was typed, so a paper that passes
+here opens the wallet there. A copy that is off can be compared with the
+password, which is shown again and cleared again. With the paper checked, the
+offer to wipe the folder defaults to yes: straight away when the password
+travels to a clean machine, and after the broadcast when the key is unlocked
+on the machine that searched.
+
+A wipe leaves the paper as the only copy. A paper that is lost, or wrong by
+one character, means running the search again from nothing. The screens say
+so while it can still be acted on: in the list of things to have ready before
+the search, in red when the password is found, and in red at the wipe. Where
+the check was skipped or failed, and when the tool is quit with a found
+password still in the folder, Enter leaves the folder alone. That screen says
+the folder is the only other way back, and the wipe has to be asked for.
+
+What stays: a person can decline the wipe, and the folder then finds the
+password again as before. The wipe overwrites files in place, which an SSD or
+a USB stick does not guarantee, as the threat model below says.
+
+**46, hashcat's own folders.** hashcat 8 takes `--cache-path` and
+`--profile-dir`. The tool makes two folders in its working folder,
+`hashcat-cache` and `hashcat-profile`, and names them on each start of hashcat
+that reads or writes such files: every batch, the speed probe and the question
+about the graphics card. It does so whenever the working files are in memory.
+On disk it does so when started with `--hashcat-files-here`, and a working
+folder started that way once goes on doing it. On disk it is a choice because
+of what it costs, described below.
+
+This was measured with hashcat 8.1.0 and hashcat's per-user folders pointed at
+empty scratch folders, so that everything in them afterwards was new. With
+both options set, the kernels, the entry for the word list and the session
+folder were inside the working folder. Without them the word-list entry and
+two compiled kernels were in hashcat's own cache. A stopped batch resumed with
+the two folders named by relative path. hashcat's source at that version
+(`src/folder.c`) agrees: the profile and the sessions move with
+`--profile-dir`, everything hashcat can rebuild moves with `--cache-path`, and
+the hash-mode libraries and the kernel sources stay with the installed
+program.
+
+One file is left in hashcat's own cache either way:
+`module_options.so.cache`, beside an empty `kernels` folder. The tool asks
+`hashcat --help` whether this hashcat takes the two options, which it cannot
+know beforehand, and that start writes the file. It is hashcat's table of the
+options its own modules take, and it came out byte for byte the same after
+`--help` alone and after a batch against a forged wallet. It shows that
+hashcat was run, as the installed program does, and nothing about what it was
+run on.
+
+Of what the two folders hold, the compiled kernels in the cache are loaded and
+run. A working folder can arrive holding files the tool never wrote,
+which is the case findings 19, 20 and 64 deal with, and a cache that came with
+the folder could hand hashcat a kernel that hashcat did not build. So the tool
+empties both folders every time it starts, before hashcat is given them, and
+stops over a working folder where either cannot be emptied. hashcat then
+compiles its kernels again on each start of the tool. On an Apple-chip Mac
+that was about half a second for the first batch of each kind. Nothing else
+has been measured.
+
+A hashcat older than 8 has neither option. Where the tool would have used
+them it says where that hashcat keeps its files and waits for Enter, once for
+a working folder. After a wipe that did not reach hashcat's folders it says
+so and names the guide that tells how to clear them. `--run` goes on refusing
+both options when they are typed, since the tool sets them.
+
+**47, typed text on hashcat's command line.** Text typed into a shape as an
+exact part was a word of hashcat's command line, and a command line is in the
+process list for every account on the machine to read while the batch runs.
+The chunks were never there: they reach hashcat in files in the working
+folder, which only its owner can read. A mask that holds typed text now goes
+the same way, in `typed-mask.hcmask`, with its custom sets as columns of that
+file because hashcat refuses them beside a mask file. Watched in the process
+list during real runs on hashcat 8.1.0, the typed text showed on 0 of 126
+sightings, and on 129 of 129 with the change switched off.
+
+The run log, the stored record of a winning batch and the restore file keep
+naming the shape as it was built. Nothing already searched is searched again,
+and "show your password again" still finds its batch. The command printed
+under a batch names the file where it used to show the text.
+
+Arguments typed after `--run` are on the tool's own command line before the
+tool starts, so they go to hashcat as they came. The guides say so.
+
+**The search.** The first batches gained one for a chunk alone. It is every
+line of the chunk list, so it tries each chunk with each common ending too.
+The search on its own now starts with three quick shapes: a chunk alone, a
+chunk and up to four digits, and a chunk and one or two symbols. Each compiles
+to the batch the first run logs, so a folder whose first run finished skips
+all three. With hashcat 8.1.0 and a forged wallet whose password was
+`Hunter534`, the shape for a chunk alone ran over the chunk list and found
+nothing, and the shape for a chunk and up to four digits then found it.
+
+**The history.** Chunks followed by a mask run as a file of masks, and the run
+log named the batch by that file. The log now keeps a second line under such
+a run, holding the batch as it was asked for, and "what I've tried" reads
+that: "each of your chunks, then up to 4 digits". The line that decides what
+counts as searched is unchanged. A batch of several masks that ran to its end
+is logged at its full size. hashcat's last progress line gives the size of the
+final mask only, which is how 399,960 guesses came to be logged as
+`tried=10000`.
+
+### Found in the eighth pass
+
+| #  | Raised                                                                                                                                                                                                                          | Status                                                 |
+|----|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------|
+| 78 | A found password that is raw bytes, the non-Latin MultiBit case, crashed the reveal as soon as one attempt to decrypt failed. A wrong `.key` file was enough.                                                                   | **Fixed** in `71aa238`.                                |
+| 79 | The search on its own queued "up to N typos" after every shape with a chunk in it. Only a chunk wrapped around a list word is widened to its typos, so any other shape was ticked as searched with typos that were never tried. | **Fixed** in `4c49692`.                                |
+| 80 | The notes for a hashcat older than 8, finding 58 among them, were printed just before a screen that clears the terminal. They are said once, so nobody could read them.                                                         | **Fixed** in `afc55ea`. Not run with an older hashcat. |
+| 81 | In this pass's change for finding 47, a custom-set flag given last with no value after it ended the tool with a traceback: `sh run.sh --run -- -1`.                                                                             | **Fixed** in `9aefa29`.                                |
+| 82 | In this pass's change to the search, a shape lying within a starting shape was left out even when the starting shape was parked as too long and searched nothing.                                                               | **Fixed** in `9aefa29`.                                |
+
+**78, raw bytes in the reveal.** A password MultiBit stored in a way that is
+not valid text is carried through the tool as raw bytes. The reveal tries
+several readings of a password in turn, and one of them rebuilds what MultiBit
+would have kept of each character by way of UTF-16, which cannot hold such
+bytes. The first reading normally opens the wallet, so that step was reached
+only after a failure, and picking the wrong `.key` file was one way to get
+there. It showed when the readings were written out as one list for the paper
+check, which needs the same list. Raw bytes hold no characters for MultiBit to
+have cut down, so they are left out of that step.
+
+**79, typos that were never searched.** The step that widens a shape to "up to
+N typos" was queued after every shape with a chunk in it. The typos are only
+ever built for a chunk wrapped around a list word. For any other shape the
+step compiled to the batch that had just run, and the shape was ticked. It is
+the fault of findings 66 to 69 again: a tick for guesses nobody made. Those
+steps are no longer queued.
+
+**80, notes nobody could read.** Finding 58 was recorded as stated: a person
+whose hashcat is older than 8 is told that it lacks fixes to how it reads
+files. The note came after the last pause before the welcome screen, which
+clears the terminal, and it is said only the first time a hashcat is seen. The
+line saying a stopped batch starts over went the same way. The tool now waits
+for Enter after them. This showed while a third note was being added at that
+point for finding 46. No older hashcat was run.
+
+**81 and 82, faults in this pass's own changes.** Both were found by reading
+the finished changes back, after their tests had passed. The first read the
+value of a custom-set flag without checking that one followed. The flag is now
+passed on for hashcat to refuse. The second came from leaving out shapes that
+lie wholly within a starting shape, since the starting shape searches them. A
+starting shape the search parks as too long searches nothing. With a great
+many chunks, or a slow machine, a chunk and up to four digits could be parked,
+and a chunk and one or two digits was then never tried. Only the starting
+shapes the search is set to run count now.
+
+Two smaller things in the same reading. The new first batch showed the same
+chunk three times as its examples, and now shows lines of the list it
+searches. The screen that says the paper will be the only copy said the
+password is shown once, which is untrue when the check fails and the person
+asks to compare.
+
+### What ran in the eighth pass
+
+At the code of `bab090e`, the last commit of this pass to change what the tool
+does, the unit suite ran on Python 3.9 and 3.15: 885 tests, 143 more than when
+the seventh review ended. The whole suite then ran once with hashcat 8.1.0 in
+reach, on an Apple-chip Mac's GPU. That adds 15 real-hashcat tests, five of
+them new: typed text read from a mask file in attack modes 3, 6 and 7, text
+that a mask file reads specially (a comma, a backslash, a leading `#`, a
+trailing space), a win in such a shape shown again, a batch that adds no file
+to hashcat's own folders when hashcat is told to keep them in the working
+folder, and a stopped batch resumed with its files kept there.
+
+Other runs with hashcat 8.1.0 were by hand, in scratch folders with forged
+wallets. The process list was sampled while a batch with typed text ran, with
+the change and without (finding 47). The same batch was run with and without
+the two folder options, with hashcat's own folders pointed at empty scratch
+folders, and what each left was listed (finding 46). The tool was started
+from a scratch copy with `--hashcat-files-here`: it said where hashcat's
+files were kept, printed commands that name the two folders, left kernels and
+a session folder inside the working folder, and did the same on a second
+start without the flag. The search on its own was run against the `Hunter534`
+wallet described above.
+
+The three demos were recorded again in `efaa1ef`, by the script. The first
+batch, a chunk on its own, finds the demo wallet's `hunter2`, because the
+chunk list holds each chunk with each common ending.
+
+CI runs on a pull request and on `main`. No pull request has been opened for
+this pass, so no CI run covers these commits. Nothing in this pass has run on
+Linux, on Windows, or with hashcat 6.2.6 or 7.1.2.
+
+### Not checked in the eighth pass
+
+- Typed text in a mask file on hashcat 6.2.6 and 7.1.2. That a file of one
+  mask passes those versions' check on `--skip` was read in their source. The
+  test of it runs on both in CI.
+- Anything on Windows by hand: typed text with non-ASCII characters going
+  through a file, and the two folder options.
+- The working files in memory with hashcat 8, on Linux or on Tails. A Mac has
+  no `/dev/shm`, so the case where the tool moves hashcat's files unasked ran
+  only in unit tests. The options themselves ran on the Mac.
+- What recompiling the kernels costs on anything but an Apple-chip Mac.
+- The notes for an older hashcat, with a real one (finding 80).
+- No reviewer outside the session has read this pass.
+
+### Open after the eighth pass
+
+| #  | What                                                                                                                                                       | Why                                                                                                                    |
+|----|------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------|
+| 23 | A person can decline the wipe, and the folder then finds the password again as before.                                                                     | Their choice. The screen says what the folder holds.                                                                   |
+| 29 | There is no signed tag.                                                                                                                                    | It needs the author's signing key.                                                                                     |
+| 42 | A recorder or a remote session the tool cannot see.                                                                                                        | Not detectable in general.                                                                                             |
+| 46 | On disk, hashcat's files stay in hashcat's own folders unless the tool is started with `--hashcat-files-here`. With a hashcat older than 8 they always do. | The option costs a recompile of the kernels at every start. An older hashcat has no such option, and the tool says so. |
+| 47 | Arguments typed after `--run` are on the tool's own command line.                                                                                          | They are there before the tool starts.                                                                                 |
+
+Three notes under [Left as it is](#left-as-it-is) stand as they were: a stored
+batch with no fingerprint of its lists is accepted, a batch that hashcat stops
+on with an error loses its resume point, and the search on its own rebuilds
+the capped pool each time it prices a shape with three or more typos.
 
 ## What the review confirmed is already correct
 
@@ -785,6 +1054,11 @@ pinned by a test.
   resolves inside the working folder — the classic cwd-on-PATH hijack, which
   mainly bites on Windows — and (finding 3) a hand-typed path is now held to the
   same rule.
+- **A found password ends up on paper, checked, and the folder that could find
+  it again is wiped.** `_check_the_paper` has the password typed back and
+  accepts what `--reveal` would accept. `_offer_wipe_now_it_is_found` then
+  wipes the working folder unless the person says no, and where the paper was
+  not checked the wipe has to be asked for (`test_recover_flow.PaperCopyTests`).
 - **What runs is the source you can read.** `recover.py` switches Python's
   bytecode cache off before it imports anything, takes nothing from its own
   folder but its three modules, and stops if a folder or compiled library would
@@ -821,6 +1095,8 @@ machine.
 | **The shell you start it from**                                           | A `PATH` or `LD_LIBRARY_PATH` that names the current folder makes programs started inside the tool's folder take what is planted there, the shell included. An empty entry counts: `LD_LIBRARY_PATH=/some/lib:$LD_LIBRARY_PATH` leaves one behind when the variable was unset. | The launcher drops such `PATH` entries for the programs it starts. It cannot help with the shell that runs it, or with a library path. `echo "$PATH" "$LD_LIBRARY_PATH"` should show no leading, trailing or doubled colon and no entry that does not start with `/`.                                                                                                                                       |
 | **Swap / hibernation**                                                    | On a machine without full-disk/swap encryption, memory holding a secret can reach disk.                                                                                                                                                                                        | Offers a RAM-backed working folder on Linux/Tails. Full-disk encryption or amnesic Tails is the real answer.                                                                                                                                                                                                                                                                                                |
 | **Shell history**                                                         | If you drive hashcat yourself (`--run`), your arguments — including any chunks — land in history, and in `runlog.txt` and `hashcat-details.log`.                                                                                                                               | Documented; the guided flow keeps chunks in the working folder instead. `--run` passes on only the options that shape the search and refuses the rest.                                                                                                                                                                                                                                                      |
+| **Other accounts on the machine**                                         | Read the command line of every running program in the process list.                                                                                                                                                                                                            | Your chunks, and text typed into a shape, reach hashcat in files in the working folder, which only your account can read (finding 47). Arguments typed after `--run` are on the tool's own command line, so on a shared machine keep chunks out of them.                                                                                                                                                    |
+| **hashcat's own folders**                                                 | hashcat keeps session files, an entry for each word list it read and its compiled kernels outside the working folder, where the wipe does not reach.                                                                                                                           | hashcat 8 is told to keep them in the working folder whenever the working files are in memory, and on disk when started with `--hashcat-files-here` (finding 46). Otherwise the tool says so after a wipe, and [Wiping it all](everyday-use.md#wiping-it-all) says how to clear them.                                                                                                                       |
 | **The wipe itself**                                                       | On an SSD or USB stick, overwriting cannot guarantee the old bytes are gone (wear-levelling).                                                                                                                                                                                  | Best-effort overwrite-then-unlink; the honest fix is full-disk encryption or amnesic Tails, which the docs recommend.                                                                                                                                                                                                                                                                                       |
 
 ## How to re-verify this yourself

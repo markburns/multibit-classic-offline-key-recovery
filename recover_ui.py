@@ -1447,9 +1447,9 @@ def reveal_here(pw):
 
 def handoff_to_tails(pw):
     """Path B: the reveal and signing happen on a clean machine, so the password
-    has to travel there. It moves on paper only, and it's worthless without the
-    .key. Show it behind the camera gate, let them write it, wipe it, then lay
-    out how to continue on Tails."""
+    has to travel there, on paper only. Show it behind the camera gate, let
+    them write it, clear the screen, check the paper and offer to wipe the
+    working folder, then lay out how to continue on Tails."""
     rule()
     say("  You'll sign on a clean machine, so the password travels there - on paper.")
     say("  Keep that paper apart from your .key file until you're at that machine.")

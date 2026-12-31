@@ -281,9 +281,11 @@ class HashcatIntegrationTests(unittest.TestCase):
         core._BACKEND_FLAGS = None
         core.keep_hashcat_files_here()
 
-    def test_told_to_keep_its_files_here_hashcat_leaves_none_in_its_own_folders(self):
+    def test_told_to_keep_its_files_here_hashcat_adds_none_to_its_own_folders(self):
         # the list is new on every run, so hashcat has no entry for it anywhere
-        # and one written outside the working folder would show up as a new file
+        # and one written outside the working folder would show up as a new file.
+        # Asking hashcat for its options has already left its table of module
+        # options in its own cache by the time the folders are listed.
         self._hashcat_keeps_its_files_here()
         forge_wallet("sesame")
         Path("words.txt").write_text(f"nope\n{os.urandom(12).hex()}\nsesame\n")

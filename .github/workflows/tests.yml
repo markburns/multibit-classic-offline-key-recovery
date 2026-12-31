@@ -39,12 +39,15 @@ jobs:
       - name: Run the tests
         run: python -m unittest -v
 
-  # The eight tests in test_recover_integration.py run real hashcat against a
-  # forged wallet, and skip themselves when hashcat is not installed. On the
-  # matrix above that is always, so there they test nothing. This job installs
-  # the hashcat that `sudo apt install hashcat` gives a Linux user, plus a CPU
-  # OpenCL runtime because the runners have no GPU, and runs them for real.
-  # Two Ubuntu releases, because they package different hashcat versions.
+  # The tests in test_recover_integration.py run real hashcat against a forged
+  # wallet, and skip themselves when hashcat is not installed. On the matrix
+  # above that is always, so there they test nothing. This job installs hashcat
+  # the way the README tells each user to and runs them for real.
+  #
+  # The two Ubuntu releases package different hashcat versions, both from
+  # before version 8, which cannot resume a stopped batch safely. Homebrew's is
+  # current and can. The tool takes a different path for each, so both kinds
+  # need a real run. Ubuntu runners have no GPU, hence the CPU OpenCL runtime.
   hashcat:
     name: real hashcat / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -52,22 +55,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-latest]
+        os: [ubuntu-24.04, ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
       - name: Install hashcat and a CPU OpenCL runtime
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y hashcat pocl-opencl-icd ocl-icd-libopencl1 openssl
+      - name: Install hashcat
+        if: runner.os == 'macOS'
+        run: brew install hashcat
       # A missing hashcat would make every test skip and the job pass. These
-      # two commands fail the job instead.
+      # commands fail the job instead, and put on record which hashcat ran and
+      # whether it has the option that resuming depends on.
       - name: Show the hashcat and openssl under test
         run: |
           hashcat --version
           openssl version
+          hashcat --help | grep -e '--restore' -e '--session'
           hashcat -I
       - name: Run the real-hashcat tests
         run: python -m unittest -v test_recover_integration

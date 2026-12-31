@@ -24,7 +24,8 @@ disk, nothing re-asked, and leads with the search:
 - **Search on its own** (press Enter) works outward from the shapes near your
   chunks, cheapest first, and keeps going until it finds the password, you stop
   it, or everything left would take too long. Walk away and leave it. Stop with
-  Ctrl-C; it resumes from where it stopped next time, nothing lost.
+  Ctrl-C; next time it carries on from where it stopped (with a hashcat older
+  than version 8, see [stopping and carrying on](#stopping-and-carrying-on)).
 - **Build an attempt** walks you through a password part by part, any length. For
   each part you pick what KIND it is: one of your chunks, a word from the list, a
   common word, some digits or symbols, letters, *anything*, or exact text you
@@ -48,6 +49,29 @@ Other things that help, any time:
   `sh run.sh --run -- <args>`, explained in
   [Running hashcat by hand](hashcat-by-hand.md).
 
+## Stopping and carrying on
+
+Every batch that finishes is recorded in `runlog.txt`, and the search on its own
+never runs it again, on any hashcat. What differs is the one batch that was
+running when you stopped.
+
+| hashcat      | the batch you stopped            |
+|--------------|----------------------------------|
+| 8 and later  | carries on from where it stopped |
+| older than 8 | starts again from its beginning  |
+
+hashcat 8 added `--restore-position`, which takes only the position from its
+restore file and runs the command the tool gives it. Older versions can resume
+only with `--restore`, which runs whatever command line the restore file holds.
+A file in the working folder would then choose hashcat's options, including the
+ones that write a found password to disk, and hashcat itself later fixed that as
+a security bug (CVE-2026-68766). The tool never passes `--restore`. On an older
+hashcat it keeps no restore file at all and says, before you stop anything, that
+a stopped batch starts over.
+
+Most batches take seconds or minutes, so this costs little. It matters for the
+parked long-shots that run for hours: for those, install hashcat 8 or later.
+
 ## The files it makes
 
 Everything stays in a `tmp/` folder inside the directory you run it from (or in
@@ -67,7 +91,7 @@ RAM, if you choose that when it asks; see below):
 | `shape-baked.txt`                                     | a temporary word list, only when a shape has a word in the middle                                   |
 | `rockyou.txt`                                         | the password list (if you downloaded it)                                                            |
 | `recover-prefs.json`                                  | your preferences, and the path to your `.key` file                                                  |
-| `.recover-runs/` · `.recover-delta`                   | resume points, so a stopped batch picks up where it left off                                        |
+| `.recover-runs/` · `.recover-delta`                   | resume points, so a stopped batch picks up where it left off (hashcat 8 and later)                  |
 | `my-attacks.sh` / `my-attacks.bat`                    | editable example hashcat commands, written by the “write hashcat scripts” option                    |
 
 The recovered password is **never** written to a file; it's shown on screen only.

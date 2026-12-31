@@ -43,6 +43,7 @@ class FlowHarness(unittest.TestCase):
         self.patch("forbid_core_dumps", lambda: None)       # leave this process's limits alone
         self.patch("sync_service_for", lambda folder: None)     # wherever the tests run from,
         self.patch("folder_open_to_others", lambda folder: None)  # the flow sees a private folder
+        self.patch("can_resume", lambda hashcat: True)      # hashcat 8, unless a test says older
 
     def patch(self, name, value, obj=recover_ui):
         old = getattr(obj, name)
@@ -494,6 +495,95 @@ class ResumeRetryTests(FlowHarness):
         recover_ui.run_attack("hashcat", args, "x", count=None, confirm=False)
         batches = [c for c in calls if "-m" in c]             # skip the -I backend probe
         self.assertEqual(len(batches), 1)                     # no restore -> one run
+
+
+class OlderHashcatTests(FlowHarness):
+    """hashcat before version 8 resumes only by running the command stored in
+    its restore file, so on those a stopped batch starts over."""
+
+    class _Popen:
+        calls = []
+        lines = ['{"progress":[1000000],"devices":[]}\n']
+
+        def __init__(self, cmd, **kw):
+            type(self).calls.append(list(cmd))
+            self.returncode = None
+            self.stdout = self._lines()
+
+        def _lines(self):
+            yield from type(self).lines
+
+        def wait(self, timeout=None):
+            self.returncode = 1
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+    class _StoppedPopen(_Popen):
+        def _lines(self):
+            yield from type(self).lines
+            raise KeyboardInterrupt
+
+    ARGS = ["-a", "0", "rockyou.txt", "-r", "shape.rule"]
+
+    def setUp(self):
+        super().setUp()
+        self._Popen.calls = []
+        Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.drive([])
+
+    def _run(self, popen=None, **kw):
+        self.patch("Popen", popen or self._Popen, obj=recover_ui.subprocess)
+        return recover_ui.run_attack("hashcat", self.ARGS, "x", count=None, confirm=False, **kw)
+
+    def batches(self):
+        return [c for c in self._Popen.calls if "-m" in c]
+
+    def test_a_stopped_batch_starts_over_and_says_nothing_of_picking_up(self):
+        self.patch("can_resume", lambda hashcat: False)
+        recover_ui.restore_path(self.ARGS).write_text("x")
+        self._run()
+        self.assertEqual(len(self.batches()), 1)
+        self.assertIn("--restore-disable", self.batches()[0])
+        for flag in ("--restore", "--restore-position", "--session", "--restore-file-path"):
+            self.assertNotIn(flag, self.batches()[0])
+        self.assertNotIn("picking up", self.screen())
+
+    def test_stopping_a_batch_says_it_will_start_over(self):
+        self.patch("can_resume", lambda hashcat: False)
+        self._run(self._StoppedPopen)
+        self.assertIn("starts again from its beginning", self.prose())
+        self.assertNotIn("picks up from here", self.prose())
+
+    def test_stopping_a_batch_on_a_newer_hashcat_says_it_picks_up(self):
+        self._run(self._StoppedPopen)
+        self.assertIn("picks up from here", self.prose())
+        self.assertNotIn("starts again from its beginning", self.prose())
+
+    def test_reading_a_batch_says_a_stop_loses_nothing_when_that_is_true(self):
+        recover_ui._say_how_to_read_a_batch(resumable=True)
+        self.assertIn("press Ctrl-C to stop it, nothing is lost", self.screen())
+
+    def test_reading_a_batch_says_a_stopped_one_starts_over(self):
+        recover_ui._say_how_to_read_a_batch(resumable=False)
+        self.assertNotIn("nothing is lost", self.screen())
+        self.assertIn("a batch you stop starts over", self.screen())
+
+    def test_the_search_screen_says_what_a_pause_costs(self):
+        self.patch("_render_tree", lambda *a, **k: "")
+        recover_ui._draw_coverage([], "frags.txt", "rockyou.txt", resumable=False)
+        self.assertIn("Ctrl-C to pause; the batch running then starts over.", self.screen())
+
+    def test_the_search_screen_stays_short_when_a_pause_costs_nothing(self):
+        self.patch("_render_tree", lambda *a, **k: "")
+        recover_ui._draw_coverage([], "frags.txt", "rockyou.txt")
+        self.assertIn("Ctrl-C to pause.", self.screen())
+        self.assertNotIn("starts over", self.screen())
 
 
 class CrackedBatchRerunTests(FlowHarness):
@@ -1279,6 +1369,33 @@ class HashcatIdentityTests(FlowHarness):
         self.assertEqual(recover_ui.load_prefs()["hashcat"]["sha256"],
                          recover_ui.sha256_of(str(self.hc)))
 
+    def test_an_older_hashcat_is_introduced_with_what_it_cannot_do(self):
+        self.patch("can_resume", lambda hashcat: False)
+        self.drive([])
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertIn("starts again from its beginning", self.prose())
+
+    def test_a_hashcat_that_resumes_needs_no_such_note(self):
+        self.drive([])
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertNotIn("starts again from its beginning", self.prose())
+
+    def test_hashcat_is_not_run_until_its_fingerprint_has_been_read(self):
+        self.drive([])
+        order = []
+        self.patch("pause", lambda prompt="": order.append("read"))
+        self.patch("can_resume", lambda hashcat: order.append("ran hashcat") or False)
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertEqual(order, ["read", "ran hashcat"])
+
+    def test_the_note_about_an_older_hashcat_is_not_repeated_every_start(self):
+        self.patch("can_resume", lambda hashcat: False)
+        self.drive([])
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.said.clear()
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertEqual(self.said, [])
+
 
 class SearchPauseTests(FlowHarness):
     class FakeFrontier:
@@ -1328,6 +1445,20 @@ class SearchPauseTests(FlowHarness):
         self.patch("_describe_built", lambda shape: "a shape")
         self.patch("_run_built", lambda *a, **k: None)
         self.assertEqual(self._pause(["1"], frontier=fr), ("resume", None))
+
+    def test_a_pause_on_an_older_hashcat_says_the_batch_starts_over(self):
+        self.patch("can_resume", lambda hashcat: False)
+        self._pause([""])
+        self.assertIn("starts again from its beginning", self.prose())
+
+    def test_a_pause_on_a_newer_hashcat_says_nothing_of_starting_over(self):
+        self._pause([""])
+        self.assertNotIn("starts again from its beginning", self.prose())
+
+    def test_running_out_of_quick_shapes_stopped_nothing(self):
+        self.patch("can_resume", lambda hashcat: False)
+        self._pause([""], out_of_quick=True)
+        self.assertNotIn("starts again from its beginning", self.prose())
 
 
 class WinnerReshowTests(FlowHarness):

@@ -232,6 +232,17 @@ def find_hashcat():
     sys.exit(1)
 
 
+NO_RESUME_NOTE = (
+    "  This hashcat can't pick a stopped batch back up, so a batch you stop starts",
+    "  again from its beginning. hashcat 8 and later can. Finished batches are kept.",
+)
+
+
+def _say_no_resume_note(out=None, paint_as=()):
+    for line in NO_RESUME_NOTE:
+        (out or say)(paint(line, *paint_as))
+
+
 def _confirm_hashcat_identity(hashcat):
     """hashcat is the one program here that isn't this tool's own code, and it
     runs with the person's full access. We can't vouch for it, so show which
@@ -272,6 +283,8 @@ def _confirm_hashcat_identity(hashcat):
             sys.exit(1)
     prefs["hashcat"] = seen
     save_prefs(prefs)
+    if not can_resume(hashcat):          # asked only now: it runs the file just shown
+        _say_no_resume_note()
 
 
 def _running_as_root():
@@ -615,6 +628,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         _say_estimate(count)
 
     offset = skip * (_amplifier(args) or 1) if skip is not None else 0
+    resumable = can_resume(hashcat)
     if skip is not None:             # a fixed jump-in (winning-batch replay), not a resume
         resuming = False
         # Without a restore file of ours to point at, hashcat keeps one under the
@@ -622,8 +636,9 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         # and the whole command, and leaves it there if the run is cut short.
         cmd = build_cmd(hashcat, args) + ["--restore-disable", "--skip", str(skip)]
     else:
-        resuming = restore_path(args).exists()
-        cmd = build_cmd(hashcat, args) + resume_flags(args)
+        resume = resume_flags(args, resumable)
+        resuming = "--restore-position" in resume
+        cmd = build_cmd(hashcat, args) + resume
     if resuming:
         show(paint("  ⤸ picking up where this batch left off last time", CYAN))
     shown = " ".join([os.path.basename(cmd[0]), *cmd[1:]])
@@ -696,7 +711,12 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                 proc.kill()
             if sys.stdout.isatty():
                 print()
-            show("  Stopped. Run this batch again and it picks up from here, not the start.")
+            if "--restore-file-path" in run_cmd:
+                show("  Stopped. Run this batch again and it picks up from here, not the start.")
+            else:
+                show("  Stopped.")
+            if not resumable:
+                _say_no_resume_note(out=show)
             log("    stopped by you")
             if interruptible:
                 raise                   # let an unattended loop halt, not just this batch
@@ -718,7 +738,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         restore_path(args).unlink(missing_ok=True)
         show(paint("  ⤸ couldn't pick up last time's progress - running this batch fresh", DIM))
         password, rc, searched, measured, interrupted, base_pos = _consume(
-            build_cmd(hashcat, args) + resume_flags(args))
+            build_cmd(hashcat, args) + resume_flags(args, resumable))
 
     if interrupted:
         return None
@@ -2209,7 +2229,7 @@ def _calibrate(hashcat, frags, wordlist, rates):
     return rates
 
 
-def _draw_coverage(snapshot, frags, wordlist, current=None):
+def _draw_coverage(snapshot, frags, wordlist, current=None, resumable=True):
     """Clear the screen and redraw the search as the coverage tree, with counts
     above it and the running shape marked. The live progress for that shape
     prints on the line just below, updated in place (see _show_progress)."""
@@ -2217,7 +2237,9 @@ def _draw_coverage(snapshot, frags, wordlist, current=None):
     tally = {"done": 0, "pending": 0, "parked": 0}
     for e in snapshot:
         tally[e["status"]] += 1
-    say(paint("  Searching on its own.", BOLD) + paint("   Ctrl-C to pause.", DIM))
+    pause_hint = ("   Ctrl-C to pause." if resumable
+                  else "   Ctrl-C to pause; the batch running then starts over.")
+    say(paint("  Searching on its own.", BOLD) + paint(pause_hint, DIM))
     say(paint(f"  {tally['done']} done · {tally['pending']} queued · "
               f"{tally['parked']} parked", DIM))
     say()
@@ -2230,11 +2252,14 @@ def _search_paused(hashcat, frontier, frags, wordlist, current=None, out_of_quic
     keep searching, start a parked long-shot, or quit. Details for every attempt
     live in the logs. Returns (action, password): action is 'resume', 'quit' or
     'found'."""
+    resumable = can_resume(hashcat)
     while True:
-        _draw_coverage(frontier.snapshot(), frags, wordlist, current=current)
+        _draw_coverage(frontier.snapshot(), frags, wordlist, current=current, resumable=resumable)
         current = None
         parked = frontier.parked()
         say(paint("  Every quick shape has been tried." if out_of_quick else "  Paused.", BOLD))
+        if not (out_of_quick or resumable):
+            _say_no_resume_note(paint_as=(DIM,))
         say(paint(f"  The exact command for every attempt is in runlog.txt and "
                   f"{DETAIL_LOG}.", DIM))
         say()
@@ -2262,7 +2287,7 @@ def _search_paused(hashcat, frontier, frags, wordlist, current=None, out_of_quic
             except ValueError:
                 frontier.ran(node)
                 continue
-            _draw_coverage(frontier.snapshot(), frags, wordlist, current=node)
+            _draw_coverage(frontier.snapshot(), frags, wordlist, current=node, resumable=resumable)
             try:
                 pw = _run_built(hashcat, built, _describe_built(list(node[0])),
                                 interruptible=True, quiet=True, on_progress=_show_progress)
@@ -2295,11 +2320,12 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
     frontier = Frontier(seeds, shape_neighbours,
                         lambda node: _node_seconds(node, frags, wordlist, rates),
                         ceiling=ceiling)
+    resumable = can_resume(hashcat)
     started = datetime.datetime.now()
     ran = 0
     while ran < max_shapes:
         if budget_seconds and (datetime.datetime.now() - started).total_seconds() > budget_seconds:
-            _draw_coverage(frontier.snapshot(), frags, wordlist)
+            _draw_coverage(frontier.snapshot(), frags, wordlist, resumable=resumable)
             say(paint("  Reached the time budget. Run me again to carry on.", BOLD))
             return None
         node = frontier.next()
@@ -2315,7 +2341,7 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
         except ValueError:
             frontier.ran(node)                  # unrunnable shape: step past it
             continue
-        _draw_coverage(frontier.snapshot(), frags, wordlist, current=node)
+        _draw_coverage(frontier.snapshot(), frags, wordlist, current=node, resumable=resumable)
         try:
             pw = _run_built(hashcat, built, _describe_built(list(node[0])),
                             interruptible=True, quiet=True, on_progress=_show_progress)
@@ -2326,8 +2352,8 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
             if action == "quit":
                 return None
             # resume: run the interrupted shape again (hashcat picks up from its
-            # restore file). Don't mark it done - it never finished, so its
-            # neighbours shouldn't be queued as if it had been fully searched.
+            # restore file where it can). Don't mark it done - it never finished, so
+            # its neighbours shouldn't be queued as if it had been fully searched.
             frontier.requeue(node)
             continue
         ran += 1
@@ -2336,7 +2362,7 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
         rates.update(load_prefs().get("rates", {}))   # fold in what the run just measured
         frontier.ran(node)
     # hit the per-run shape cap: say so rather than returning as if exhausted
-    _draw_coverage(frontier.snapshot(), frags, wordlist)
+    _draw_coverage(frontier.snapshot(), frags, wordlist, resumable=resumable)
     say(paint(f"  Searched {ran} shapes this run. Run me again to keep going "
               "from here.", BOLD))
     return None
@@ -2699,6 +2725,15 @@ def _collect_setup():
     return key_path, wordlist, frags
 
 
+def _say_how_to_read_a_batch(resumable):
+    stopping = ("press Ctrl-C to stop it, nothing is lost" if resumable
+                else "press Ctrl-C to stop it; a batch you stop starts over")
+    say(paint("How to read each batch:", BOLD))
+    say(f"  {paint('$ ...', DIM)}  the exact command (full output lands in {DETAIL_LOG})")
+    say(f"  one live progress line while it runs - {stopping}")
+    say("  a few seconds of graphics-card setup per batch is normal; the guessing is fast")
+
+
 def first_run_setup(hashcat):
     """Set up a wallet the first time: read the .key, get the word list, gather
     the chunks, then run the cheap common shapes once. Returns a cracked
@@ -2725,10 +2760,7 @@ def first_run_setup(hashcat):
     banner("Try the common shapes first")
     say(text("step4-batches"))
     say()
-    say(paint("How to read each batch:", BOLD))
-    say(f"  {paint('$ ...', DIM)}  the exact command (full output lands in {DETAIL_LOG})")
-    say("  one live progress line while it runs - press Ctrl-C to stop it, nothing is lost")
-    say("  a few seconds of graphics-card setup per batch is normal; the guessing is fast")
+    _say_how_to_read_a_batch(can_resume(hashcat))
 
     n_words = count_lines(wordlist)
     n_frags = count_lines(frags) if frags else 0

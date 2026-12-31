@@ -47,6 +47,11 @@ helper). Install hashcat first; the launcher in step 3 sorts out Python.
 | Linux   | `sudo apt install hashcat`                                                     |
 | Windows | download the zip from [hashcat.net](https://hashcat.net/hashcat/) and unzip it |
 
+A Linux package is often older than hashcat 8 (Ubuntu 24.04 has 6.2.6, Ubuntu
+26.04 has 7.1.2). Those work, with one difference: a batch you stop starts again
+from its beginning. For a search that runs for hours, the hashcat.net release
+resumes. [Why](docs/everyday-use.md#stopping-and-carrying-on).
+
 **2. Download this folder** (green "Code" button → Download ZIP, then unzip).
 
 **3. Run the helper:**

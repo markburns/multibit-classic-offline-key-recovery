@@ -54,7 +54,7 @@ DYNAMIC_NAMES = {"eval", "exec", "compile", "__import__", "getattr", "setattr",
 # The only functions that start another program, and every one of them starts
 # hashcat. `_consume` is the reader nested inside run_attack.
 SUBPROCESS_FUNCTIONS = {
-    "recover_core.py": {"backend_flags", "probe_speed"},
+    "recover_core.py": {"backend_flags", "can_resume", "probe_speed"},
     "recover_ui.py": {"_consume"},
 }
 OS_PROCESS_CALLS = {"system", "popen", "startfile", "posix_spawn", "posix_spawnp", "fork",

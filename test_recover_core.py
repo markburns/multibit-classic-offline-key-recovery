@@ -481,10 +481,68 @@ class ResumeFlagsTests(unittest.TestCase):
 
     def test_position_flag_appears_only_once_a_restore_file_exists(self):
         a = ["-a", "3", "?d?d?d"]
-        self.assertNotIn("--restore-position", recover.resume_flags(a))
-        self.assertIn("--session", recover.resume_flags(a))
+        self.assertNotIn("--restore-position", recover.resume_flags(a, True))
+        self.assertIn("--session", recover.resume_flags(a, True))
         recover.restore_path(a).write_text("x")       # as if a run was interrupted
-        self.assertIn("--restore-position", recover.resume_flags(a))
+        self.assertIn("--restore-position", recover.resume_flags(a, True))
+
+    def test_a_hashcat_that_cannot_resume_is_told_to_keep_no_restore_file(self):
+        a = ["-a", "3", "?d?d?d"]
+        self.assertEqual(recover.resume_flags(a, False), ["--restore-disable"])
+        recover.restore_path(a).write_text("x")       # left by a newer hashcat, say
+        self.assertEqual(recover.resume_flags(a, False), ["--restore-disable"])
+
+    def test_the_stored_command_is_never_run(self):
+        a = ["-a", "3", "?d?d?d"]
+        recover.restore_path(a).write_text("x")
+        for resumable in (True, False):
+            self.assertNotIn("--restore", recover.resume_flags(a, resumable))
+
+
+class CanResumeTests(unittest.TestCase):
+    OLD_HELP = (
+        "     --session                  | Str  | Define specific session name\n"
+        "     --restore                  |      | Restore session from --session\n"
+        "     --restore-disable          |      | Do not write restore file\n"
+        "     --restore-file-path        | File | Specific path to restore file\n")
+    NEW_HELP = OLD_HELP + (
+        "     --restore-position         |      | Take only the position from the restore file\n")
+
+    def setUp(self):
+        recover._CAN_RESUME = None
+        self.addCleanup(setattr, recover, "_CAN_RESUME", None)
+        self.asked = []
+
+    def hashcat_help_is(self, text):
+        class Done:
+            stdout = text
+
+        old = recover.subprocess.run
+        recover.subprocess.run = lambda cmd, **kw: self.asked.append(list(cmd)) or Done()
+        self.addCleanup(setattr, recover.subprocess, "run", old)
+
+    def test_a_hashcat_that_offers_restore_position_can_resume(self):
+        self.hashcat_help_is(self.NEW_HELP)
+        self.assertTrue(recover.can_resume("hashcat"))
+
+    def test_an_older_hashcat_cannot(self):
+        self.hashcat_help_is(self.OLD_HELP)
+        self.assertFalse(recover.can_resume("hashcat"))
+
+    def test_a_hashcat_that_will_not_start_cannot(self):
+        def refuse(cmd, **kw):
+            raise OSError("no such program")
+
+        old = recover.subprocess.run
+        recover.subprocess.run = refuse
+        self.addCleanup(setattr, recover.subprocess, "run", old)
+        self.assertFalse(recover.can_resume("hashcat"))
+
+    def test_hashcat_is_asked_once(self):
+        self.hashcat_help_is(self.NEW_HELP)
+        recover.can_resume("hashcat")
+        recover.can_resume("hashcat")
+        self.assertEqual(self.asked, [["hashcat", "--help"]])
 
 
 class Sha256Tests(unittest.TestCase):

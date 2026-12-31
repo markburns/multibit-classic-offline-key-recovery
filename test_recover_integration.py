@@ -128,29 +128,58 @@ class HashcatIntegrationTests(unittest.TestCase):
         self.assertNotEqual(rc, 254)
         self.assertEqual(pw, "catZZ")
 
-    def test_wordlist_rules_resumes_past_the_interrupt_point(self):
-        # regression: resume used to drop the whole batch (wrong flag). Build a
-        # batch big enough to interrupt mid-run, stop it, re-run, and check it
-        # starts from the checkpoint - not zero - and finishes clean.
+    def _a_batch_long_enough_to_stop_partway(self):
         forge_wallet("not-in-this-wordlist-at-all")
         Path("words.txt").write_text("\n".join(f"w{i:05d}" for i in range(60000)) + "\n")
         Path("r.rule").write_text("\n".join(f"${a}${b}${c}"
                                             for a in "0123" for b in "0123"
                                             for c in "0123456789") + "\n")  # 320 rules
-        args = ["-a", "0", "words.txt", "-r", "r.rule"]
+        return ["-a", "0", "words.txt", "-r", "r.rule"]
+
+    def _needs_a_hashcat_that_resumes(self):
+        if not core.can_resume(HASHCAT):
+            self.skipTest("this hashcat has no --restore-position (new in hashcat 8)")
+
+    def test_wordlist_rules_resumes_past_the_interrupt_point(self):
+        # regression: resume used to drop the whole batch (wrong flag). Build a
+        # batch big enough to interrupt mid-run, stop it, re-run, and check it
+        # starts from the checkpoint - not zero - and finishes clean.
+        self._needs_a_hashcat_that_resumes()
+        args = self._a_batch_long_enough_to_stop_partway()
 
         cut = 8_000_000
-        rc1, prog1, _ = run_cmd(core.build_cmd(HASHCAT, args) + core.resume_flags(args),
+        rc1, prog1, _ = run_cmd(core.build_cmd(HASHCAT, args) + core.resume_flags(args, True),
                                 interrupt_when=lambda done: done >= cut)
         stopped_at = prog1[-1]["progress"][0]
         self.assertTrue(core.restore_path(args).exists(), "interrupt should leave a restore point")
-        self.assertIn("--restore-position", core.resume_flags(args))
+        self.assertIn("--restore-position", core.resume_flags(args, True))
 
-        rc2, prog2, _ = run_cmd(core.build_cmd(HASHCAT, args) + core.resume_flags(args))
+        rc2, prog2, _ = run_cmd(core.build_cmd(HASHCAT, args) + core.resume_flags(args, True))
         resumed_first = prog2[0]["progress"][0]
         self.assertGreater(resumed_first, cut // 2, "resume restarted near zero")
         self.assertEqual(rc2, 1, "resumed run should exhaust the keyspace")
         self.assertFalse(core.restore_path(args).exists(), "finish should clear the restore point")
+
+    def test_a_hashcat_that_cannot_resume_keeps_no_restore_file_and_starts_over(self):
+        # hashcat before 8 resumes only with --restore, which runs the command
+        # line stored in the restore file. The tool never passes that: it keeps
+        # no restore file there, and a stopped batch is searched again in full.
+        if core.can_resume(HASHCAT):
+            self.skipTest("this hashcat resumes with --restore-position")
+        args = self._a_batch_long_enough_to_stop_partway()
+
+        run_cmd(core.build_cmd(HASHCAT, args) + core.resume_flags(args, False),
+                interrupt_when=lambda done: done >= 8_000_000)
+        self.assertEqual(os.listdir(core.RUNS_DIR), [], "there is nothing to keep a restore file for")
+
+        said = self._silence_ui()
+        out = ui.run_attack(HASHCAT, args, "x", count=None, confirm=False)
+        blob = "\n".join(said)
+        self.assertNotIn("picking up", blob)
+        self.assertNotIn("couldn't pick up", blob)
+        self.assertIn("no match", blob, "the batch should run through to its end")
+        self.assertIsNone(out)
+        self.assertEqual(os.listdir(core.RUNS_DIR), [])
 
     def test_build_shape_chunk_symbols_common_word_cracks(self):
         # regression: "chunk + symbols + a common word" used to be rejected as
@@ -184,15 +213,11 @@ class HashcatIntegrationTests(unittest.TestCase):
         # jumps back there on resume. When state moved into ./tmp, resume looked
         # for the word list in the OLD dir, hit 254, and the batch was lost.
         # run_attack must notice the dead resume and run the batch from scratch.
-        forge_wallet("not-in-this-wordlist-at-all")
-        Path("words.txt").write_text("\n".join(f"w{i:05d}" for i in range(60000)) + "\n")
-        Path("r.rule").write_text("\n".join(f"${a}${b}${c}"
-                                            for a in "0123" for b in "0123"
-                                            for c in "0123456789") + "\n")
-        args = ["-a", "0", "words.txt", "-r", "r.rule"]
+        self._needs_a_hashcat_that_resumes()
+        args = self._a_batch_long_enough_to_stop_partway()
         base = os.getcwd()
 
-        run_cmd(core.build_cmd(HASHCAT, args) + core.resume_flags(args),
+        run_cmd(core.build_cmd(HASHCAT, args) + core.resume_flags(args, True),
                 interrupt_when=lambda done: done >= 8_000_000)
         restore = core.restore_path(args)
         self.assertTrue(restore.exists(), "interrupt should leave a restore point")

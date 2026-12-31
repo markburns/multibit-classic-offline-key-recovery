@@ -96,7 +96,7 @@ nothing is written at all. See [Wiping it all](everyday-use.md#wiping-it-all).
 
 hashcat is a separate program. It runs with your user's access, so a tampered
 copy could read your files or open its own network connections, and nothing in
-this tool's Python could stop it. The tool does three things about that:
+this tool's Python could stop it. The tool does four things about that:
 
 - It resolves the real binary and refuses one sitting in the working folder.
 - The first time it runs hashcat it shows the full path and the file's SHA-256,
@@ -105,6 +105,11 @@ this tool's Python could stop it. The tool does three things about that:
   covers the executable only, and it is stored in the working folder, so it
   detects a swap during a recovery; it cannot tell you the first copy was
   genuine.
+- It never has hashcat run a command read from a file. Before version 8,
+  resuming a stopped batch meant exactly that: hashcat re-ran the command line
+  stored in its restore file. The tool resumes only on a hashcat that takes the
+  position alone from that file, and on an older one a stopped batch
+  [starts over](everyday-use.md#stopping-and-carrying-on).
 - It warns and defaults to stopping if you run it as root (on Windows, don't use
   an Administrator prompt; the tool can't detect that one).
 

@@ -486,7 +486,7 @@ __all__ = [
     "_fast_wordmask", "record_speed", "last_speed", "human_duration",
     "_file_fingerprint", "_signature", "_batch_signature", "_args_seen", "_batch_completed",
     "_batch_cracked", "_batch_crack_position", "_amplifier",
-    "restore_path", "resume_flags", "_escape_literal",
+    "restore_path", "resume_flags", "can_resume", "_escape_literal",
     "describe_shape", "_length_choices", "_mask_of", "_enumerate_side",
     "compile_shape", "decrypt_to_wif", "build_cmd", "clean_path",
     "_append_rule", "affix_stats", "cumulative_tried", "explain_run",
@@ -602,6 +602,31 @@ def backend_flags(hashcat):
     if _wants_ignore_opencl(info):
         _BACKEND_FLAGS = ["--backend-ignore-opencl"]
     return _BACKEND_FLAGS
+
+
+_CAN_RESUME = None
+
+
+def can_resume(hashcat):
+    """True when this hashcat can pick a stopped batch back up (asked once).
+
+    That takes --restore-position, new in hashcat 8: it reads only the position
+    from the restore file and runs the command we give it. Before 8 the one way
+    to resume is --restore, which runs whatever command line the restore file
+    holds, so a file in the working folder would pick hashcat's options, the
+    ones that write the password out included (hashcat fixed this as
+    CVE-2026-68766). On those versions a stopped batch starts over instead."""
+    global _CAN_RESUME
+    if _CAN_RESUME is not None:
+        return _CAN_RESUME
+    try:
+        listing = subprocess.run([hashcat, "--help"], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, errors="replace", timeout=60).stdout
+    except Exception:
+        listing = ""
+    _CAN_RESUME = "--restore-position" in listing
+    return _CAN_RESUME
 
 
 def extract_hash(key_path):
@@ -1394,11 +1419,14 @@ def restore_path(args):
     return Path(RUNS_DIR) / f"{_restore_key(args)}.restore"
 
 
-def resume_flags(args):
+def resume_flags(args, resumable):
     """Flags that make a run resumable, and pick up where it left off if it was
     stopped before. --restore-position takes ONLY the keyspace position from the
     restore file (not --restore, which in hashcat 8 just prints the stored
-    command and stops)."""
+    command and stops). A hashcat that cannot resume (see can_resume) is told
+    to keep no restore file at all, since nothing would ever read it."""
+    if not resumable:
+        return ["--restore-disable"]
     rp = restore_path(args)
     flags = ["--session", _restore_key(args), "--restore-file-path", str(rp)]
     if rp.exists():
@@ -1670,7 +1698,7 @@ def plan_incremental(args):
         # a big static list (e.g. rockyou) is never edited, so tracking it line
         # by line would store millions of hashes to no purpose. Leave it
         # untracked: a completed shape is remembered by the frontier, and
-        # mid-run position by hashcat's own --restore.
+        # mid-run position by hashcat's own restore file.
         return ("full", args, None, [])
     run_key = _run_key(args)
     done = completed_hashes(run_key)

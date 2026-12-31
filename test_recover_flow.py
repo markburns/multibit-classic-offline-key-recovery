@@ -2146,6 +2146,19 @@ class FirstRunBatchTests(FlowHarness):
         self.assertEqual(count, 3)
         self.assertEqual(example, "hunter, Hunter, HUNTER")
 
+    def test_the_first_batch_shows_three_different_lines_of_the_chunk_list(self):
+        # with one chunk typed, the other batches' examples repeat that chunk
+        Path("frags-bases.txt").write_text("hunter\n")
+        Path("frags.txt").write_text("HUNTER\nHUNTER1\nHunter\nhunter\nhunter1\nhunter123\n")
+        example = recover_ui._first_run_batches("frags.txt", "words.txt")[0][4]
+        self.assertEqual(example, "hunter, HUNTER, hunter1")
+
+    def test_the_first_batch_shows_what_lines_there_are_when_they_are_few(self):
+        Path("frags-bases.txt").write_text("hunter\n")
+        Path("frags.txt").write_text("hunter\n")
+        example = recover_ui._first_run_batches("frags.txt", "words.txt")[0][4]
+        self.assertEqual(example, "hunter")
+
     def test_one_or_two_symbols_tries_one_and_two(self):
         args, _needs_chunks, _title, count, example = self.batch("one or two symbols")
         recover_ui._fast_wordmask(args)

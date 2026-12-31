@@ -1028,9 +1028,9 @@ def _print_password(pw):
 def _say_the_paper_will_be_the_only_copy():
     say()
     say(paint("  ⚠  Get a pen and paper now. The paper will be the ONLY copy.", BOLD, RED))
-    say("  I show the password once and you write it down. Then you type it back,")
-    say("  so I can check the copy. Before we finish I wipe my working folder, and")
-    say("  with it everything on this computer that could find the password again.")
+    say("  I show the password and you write it down. Then you type it back, so I")
+    say("  can check the copy. Before we finish I wipe my working folder, and with")
+    say("  it everything on this computer that could find the password again.")
     say(paint("  Lose the paper, or get one character of it wrong, and", BOLD))
     say(paint("  the search starts over from nothing.", BOLD))
 
@@ -3159,6 +3159,26 @@ def _say_how_to_read_a_batch(resumable):
     say("  a few seconds of graphics-card setup per batch is normal; the guessing is fast")
 
 
+def _lines_of_the_chunk_list_to_show(frags):
+    """Up to three lines of the chunk list for an example: a chunk as it was
+    typed, the same in other capitals, and one with an ending, then whatever
+    other lines there are."""
+    if not (frags and Path(frags).is_file()):
+        return ", ".join(_sample_chunks(frags))
+    lines = [line for line in
+             Path(frags).read_text(encoding="utf-8", errors="replace").splitlines() if line]
+    typed = _sample_chunks(frags, n=1)[0]
+    in_other_capitals = [line for line in lines
+                         if line != typed and line.lower() == typed.lower()]
+    with_an_ending = [line for line in lines if line != typed and line.startswith(typed)]
+    as_typed = [typed] if typed in lines else []
+    shown = []
+    for line in as_typed + in_other_capitals[:1] + with_an_ending[:1] + lines:
+        if line not in shown:
+            shown.append(line)
+    return ", ".join(shown[:3])
+
+
 def _first_run_batches(frags, wordlist):
     """The first-run batches in the order they run, each as (hashcat arguments,
     whether it needs chunks, title, how many guesses, a few examples)."""
@@ -3177,7 +3197,7 @@ def _first_run_batches(frags, wordlist):
         (["-a", "0", frags], True,
          "a chunk you remember, on its own or with a common ending.",
          n_frags,
-         f"{c1}, {c2}, {c3}"),
+         _lines_of_the_chunk_list_to_show(frags)),
         (["--increment", "-a", "6", frags, "?d?d?d?d"], True,
          "a chunk you remember, then up to 4 digits (a year or PIN).",
          n_frags * growing_mask_keyspace("?d?d?d?d"),

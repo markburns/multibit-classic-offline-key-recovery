@@ -1323,6 +1323,15 @@ stopped the tool at the start, with the folder named.
 - A hard link made while the tool is running is not seen until the next
   start. A wipe removes its name, counts it among the files that went, and
   does not say that the contents live on under the other name.
+- When the password is to travel to a clean machine, the tool checks the
+  paper against what hashcat matched and wipes without opening the wallet
+  itself. hashcat's test for this kind of wallet wants a first byte that
+  starts a private key and 32 bytes that are all base58, which a wrong
+  password passes about 1.6 times in 10^22. A match is taken as the password.
+- A `--run` batch of several masks has no size the tool knows beforehand, so
+  the run log still counts it at hashcat's figure for the last mask, and
+  "what I've tried" reads low for it. What counts as searched does not depend
+  on that number.
 
 ### What ran in the ninth review
 

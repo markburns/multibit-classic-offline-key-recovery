@@ -122,6 +122,17 @@ signature next to each release and the signing key to check it with:
 gpg --verify hashcat-X.Y.Z.7z.asc hashcat-X.Y.Z.7z
 ```
 
+Prefer hashcat 8 or later. hashcat's own notes for version 8.0 list fixes that
+close security issues in 7.1.2 and everything before it. One is the restore
+file above. Another is in how hashcat reads its input: a line that filled the
+read buffer exactly wrote a byte past it (CVE-2026-68767). The lists and rules
+the tool builds come from what you type, and `rockyou.txt` is
+fingerprint-checked, so on an older hashcat the file to think about is a word
+list you fetched from somewhere else. Ubuntu packages hashcat 6.2.6 in 24.04
+and 7.1.2 in 26.04, and whether it has patched them is for Ubuntu to say.
+Homebrew and hashcat.net carry version 8. The tool tells you, the first time it
+shows you hashcat, when the one it found is older.
+
 For a wallet that matters, do the search on a machine with the cable out and
 Wi-Fi off. A hashcat that cannot reach a network cannot send anything.
 

@@ -1497,6 +1497,29 @@ class HashcatIdentityTests(FlowHarness):
         recover_ui._confirm_hashcat_identity(str(self.hc))
         self.assertNotIn("starts again from its beginning", self.prose())
 
+    def test_an_older_hashcat_is_introduced_with_the_security_fixes_it_lacks(self):
+        # hashcat's notes for 8.0 list fixes that "close security issues in
+        # v7.1.2 and earlier", one of them in reading a line of an input file
+        self.patch("can_resume", lambda hashcat: False)
+        self.drive([])
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        prose = self.prose()
+        self.assertIn("Version 8 also fixed security bugs in how hashcat reads files", prose)
+        self.assertIn("only word lists from a source you trust", prose)
+        self.assertIn("docs/trust.md", prose)
+        for line in recover_ui.NO_RESUME_NOTE + recover_ui.OLDER_HASHCAT_NOTE:
+            self.assertLessEqual(len(line), 80, line)
+
+    def test_a_current_hashcat_gets_no_warning_about_older_versions(self):
+        self.drive([])
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertNotIn("security bugs", self.prose())
+
+    def test_the_security_note_is_for_first_sight_and_not_for_every_stopped_batch(self):
+        said = []
+        recover_ui._say_no_resume_note(out=said.append)
+        self.assertNotIn("security", " ".join(said))
+
     def test_hashcat_is_not_run_until_its_fingerprint_has_been_read(self):
         self.drive([])
         order = []

@@ -260,6 +260,17 @@ def _say_no_resume_note(out=None, paint_as=()):
         (out or say)(paint(line, *paint_as))
 
 
+# hashcat's release notes for 8.0 list fixes that "close security issues in
+# v7.1.2 and earlier", one of them a line of an input file written a byte past
+# its buffer (CVE-2026-68767). The lists and rules this tool builds come from
+# what the person typed and rockyou is fingerprint-checked, which leaves a word
+# list fetched from elsewhere as the file an older hashcat should not be given.
+OLDER_HASHCAT_NOTE = (
+    "  Version 8 also fixed security bugs in how hashcat reads files. With this",
+    "  one, use only word lists from a source you trust. docs/trust.md has more.",
+)
+
+
 def _confirm_hashcat_identity(hashcat):
     """hashcat is the one program here that isn't this tool's own code, and it
     runs with the person's full access. We can't vouch for it, so show which
@@ -302,6 +313,8 @@ def _confirm_hashcat_identity(hashcat):
     save_prefs(prefs)
     if not can_resume(hashcat):          # asked only now: it runs the file just shown
         _say_no_resume_note()
+        for line in OLDER_HASHCAT_NOTE:
+            say(line)
 
 
 def _running_as_root():

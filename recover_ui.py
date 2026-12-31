@@ -923,22 +923,57 @@ SWEEP_HERE = "here"      # unlock the key and sign on this machine
 SWEEP_TAILS = "tails"    # carry the password to a clean machine and reveal there
 
 
-def _print_password(pw, on_paper=False):
+def _print_password(pw):
     say()
-    if on_paper:
-        say("  Your password - write it on paper, exactly, character for character.")
-        say(paint("  ON SCREEN ONLY, not saved. Keep the paper apart from your .key file:", RED))
-    else:
-        say("  Your password - the one the search found.")
-        say(paint("  ON SCREEN ONLY, not saved.", RED))
+    say("  Your password - write it on paper, exactly, character for character.")
+    say(paint("  ON SCREEN ONLY, not saved. Keep the paper apart from your .key file:", RED))
     say()
     shown, had_escapes = _safe_secret(pw)
     say("    " + paint(shown, BOLD, GREEN))
     if had_escapes:
         say(paint("  (Part of your password would not show here: a space at either end, or", DIM))
         say(paint("  a byte that could disturb the terminal. Each is written above as \\xNN,", DIM))
-        say(paint("  one real byte apiece. Write it down exactly as shown. Typed that way", DIM))
-        say(paint("  on the clean machine, each \\xNN is read back as that byte.)", DIM))
+        say(paint("  one real byte apiece. Write it down exactly as shown. Typed that way,", DIM))
+        say(paint("  here or into --reveal, each \\xNN is read back as that byte.)", DIM))
+
+
+def _say_the_paper_will_be_the_only_copy():
+    say()
+    say(paint("  ⚠  Get a pen and paper now. The paper will be the ONLY copy.", BOLD, RED))
+    say("  I show the password once and you write it down. Then you type it back,")
+    say("  so I can check the copy. Before we finish I wipe my working folder, and")
+    say("  with it everything on this computer that could find the password again.")
+    say(paint("  Lose the paper, or get one character of it wrong, and", BOLD))
+    say(paint("  the search starts over from nothing.", BOLD))
+
+
+def _reads_back_as(typed, pw):
+    """True when what was typed from the paper opens the wallet as the found
+    password does: the found bytes are among those --reveal tries for it."""
+    return pw.encode("utf-8", "surrogateescape") in password_bytes_to_try(typed)
+
+
+def _check_the_paper(pw):
+    """Have the password typed back from the paper until it reads back as the
+    one that was found, so a slip of the pen is caught while the password can
+    still be shown. False when the person skips the check or gives up on it."""
+    while True:
+        rule()
+        say(paint("  Now check your paper.", BOLD) + " Type the password back from it, exactly")
+        say("  as you wrote it. It stays hidden as you type. Enter alone skips the check.")
+        typed = ask_secret("  The password from your paper: ")
+        if not typed:
+            return False
+        if _reads_back_as(typed, pw):
+            say(paint("  ✓ That is the password. Your paper is right.", BOLD, GREEN))
+            return True
+        say(paint("  ✗ That is not the password I found.", BOLD, RED))
+        say("  The paper or the typing is off by at least one character.")
+        if not yesno("  Show it again to compare?"):
+            return False
+        with _SecretOnScreen():
+            _print_password(pw)
+            pause("  Paper put right? Press Enter to clear the screen. ")
 
 
 def confirm_offline(what):
@@ -1067,11 +1102,14 @@ def _show_key_and_guide(wif, pw=None):
             _print_password(pw)
         _print_wif(wif)
         import_walkthrough()
+    paper_checked = bool(pw) and _check_the_paper(pw)
     sign_walkthrough()
     broadcast_step()
     closing_note()
-    _offer_wipe(default_yes=True,
-                reason=paint("  The coins are on their way, so nothing here is needed now.", BOLD))
+    if pw:
+        _offer_wipe_now_it_is_found(
+            paper_checked,
+            paint("  The coins are on their way, so nothing here is needed now.", BOLD))
 
 
 def _must_confirm(question, *advice):
@@ -1241,6 +1279,10 @@ def prep_before_offline():
     say("     and make a Tails USB if you'll use one.")
     say(paint("   • Write down a receive ADDRESS you control.", BOLD) + " A hardware wallet is")
     say("     the safest place for the coins to land.")
+    say(paint("   • Keep a pen and paper by you.", BOLD) + " The password is never saved. When")
+    say("     it is found you write it down and I check your copy. Then I wipe")
+    say("     everything here that could find it again, and the paper is the only")
+    say("     copy.")
     rule()
     say("  The password list is already here, and the guessing itself needs no")
     say("  internet. Nothing secret happens until the password is found.")
@@ -1283,6 +1325,7 @@ def win(pw):
     banner("FOUND IT")
     say(paint("  The password is found. 🎉", BOLD, GREEN))
     say("  It stays on this computer - in memory, not saved, not sent anywhere.")
+    _say_the_paper_will_be_the_only_copy()
     if load_prefs().get("sweep_where", SWEEP_HERE) == SWEEP_TAILS:
         return handoff_to_tails(pw)
     reveal_here(pw)
@@ -1327,8 +1370,10 @@ def handoff_to_tails(pw):
         say("  Okay - not showing it. Come back from the menu when the screen's private.")
         return
     with _SecretOnScreen():
-        _print_password(pw, on_paper=True)
-        pause("  Written it down, exactly, character for character? Press Enter to wipe it. ")
+        _print_password(pw)
+        pause("  Written down, character for character? Press Enter to clear the screen. ")
+    wiped = _offer_wipe_now_it_is_found(
+        _check_the_paper(pw), paint("  One thing is left on this machine: my working folder.", BOLD))
     rule()
     say(paint("  Now continue on your clean machine:", BOLD))
     say("   1. Put your .key file on a USB stick.")
@@ -1339,6 +1384,23 @@ def handoff_to_tails(pw):
     say("        " + paint("sh run.sh --reveal", CYAN))
     say("   4. Give it the .key and the password you just wrote down. It reveals")
     say("      the private key offline and guides the sweep from there.")
+    if wiped:
+        _say_this_machine_has_seen_the_password()
+    else:
+        _say_to_look_after_this_machine()
+    say()
+    say("  The hard part is done.")
+
+
+def _say_this_machine_has_seen_the_password():
+    say()
+    say("  This machine has seen the password, on its screen and its keyboard.")
+    say(paint("  Keep this machine offline until the sweep has confirmed,", BOLD)
+        + " and keep any")
+    say("  copy of your .key off it.")
+
+
+def _say_to_look_after_this_machine():
     say()
     say(paint("  Until the coins have moved, look after this machine too.", BOLD))
     say("  My working folder remembers which search found the password and where,")
@@ -1350,8 +1412,6 @@ def handoff_to_tails(pw):
         + " and keep any")
     say("  copy of your .key off it. Then come back and wipe the folder (menu 4,")
     say("  then w).")
-    say()
-    say("  The hard part is done.")
 
 
 def _do_wipe():
@@ -1383,18 +1443,64 @@ def _offer_wipe(default_yes, reason):
     doesn't ask (and never risks the folder the tool was launched from)."""
     if current_workdir() is None:
         return False
+    if load_prefs().get("winner"):
+        return _offer_wipe_of_the_way_back(
+            reason, "  ⚠  Your password was found here. Wipe only if it is on paper, checked.")
     rule()
     say(reason)
-    if in_ram_mode():
-        say(paint("  (RAM mode: these files are in memory and clear on reboot anyway.)", DIM))
+    _say_ram_mode_clears_anyway()
     say("  This overwrites and deletes the working files - your chunks, the hash,")
     say("  the logs, and any word list downloaded into this folder. Your .key file,")
     say("  and a word list you keep elsewhere, are not touched.")
+    return _wipe_if_told_to(default_yes)
+
+
+def _say_ram_mode_clears_anyway():
+    if in_ram_mode():
+        say(paint("  (RAM mode: these files are in memory and clear on reboot anyway.)", DIM))
+
+
+def _wipe_if_told_to(default_yes):
     if not yesno("  Wipe the working files now?", default_yes=default_yes):
         say(paint("  Left in place.", DIM))
         return False
     _do_wipe()
     return True
+
+
+def _offer_wipe_of_the_way_back(reason, headline):
+    """Offer a wipe that may destroy the only good copy of a found password.
+    Enter leaves the folder, so this wipe has to be asked for."""
+    rule()
+    say(reason)
+    _say_ram_mode_clears_anyway()
+    say(paint(headline, BOLD, RED))
+    say("  My working folder is the only other way back to the password. Wipe it")
+    say("  with the paper wrong or lost, and the password is gone:")
+    say(paint("  the search starts over from nothing.", BOLD))
+    say("  Wiping deletes your chunks, the hash, the logs, and any word list")
+    say("  downloaded into this folder. Your .key file, and a word list you keep")
+    say("  elsewhere, are not touched.")
+    return _wipe_if_told_to(default_yes=False)
+
+
+def _offer_wipe_now_it_is_found(paper_checked, reason):
+    """After a find, offer to wipe the working folder and say what that costs.
+    With the paper checked the folder is only a way to the password for whoever
+    gets it, so Enter wipes it. Returns True if it wiped."""
+    if current_workdir() is None:
+        return False
+    if not paper_checked:
+        return _offer_wipe_of_the_way_back(reason, "  ⚠  Your paper has NOT been checked.")
+    rule()
+    say(reason)
+    _say_ram_mode_clears_anyway()
+    say(paint("  ⚠  Now I wipe my working folder. Your paper becomes the ONLY copy.", BOLD, RED))
+    say("  The folder can still find the password again in seconds, for you and for")
+    say("  anyone who gets it. Wiping removes that: your chunks, the hash, the logs,")
+    say("  and any word list downloaded into this folder. Your .key file, and a")
+    say("  word list you keep elsewhere, are not touched.")
+    return _wipe_if_told_to(default_yes=True)
 
 
 def closing_note():

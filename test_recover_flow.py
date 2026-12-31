@@ -816,6 +816,14 @@ class PrepBeforeOfflineTests(FlowHarness):
         self.assertIn("stays online", prose)
         self.assertIn("USB stick", prose)
 
+    def test_prep_says_the_password_will_only_ever_be_on_paper(self):
+        self.drive([])
+        recover_ui.prep_before_offline()
+        prose = self.prose()
+        self.assertIn("Keep a pen and paper by you", prose)
+        self.assertIn("The password is never saved", prose)
+        self.assertIn("the paper is the only copy", prose)
+
     def test_every_line_of_the_prep_screen_fits_an_80_column_terminal(self):
         self.drive([])
         recover_ui.prep_before_offline()
@@ -1274,6 +1282,163 @@ class WinHandoffToTailsTests(FlowHarness):
         self.drive([])
         recover_ui.win("CARRYME123")
         self.assertNotIn("CARRYME123", self.screen())   # nothing shown when declined
+
+
+class PaperCopyTests(FlowHarness):
+    """Once the password is on paper the working folder is wiped, and after
+    that the paper is the only copy. So the paper is checked first."""
+
+    FOUND = "CARRYME123"
+
+    def setUp(self):
+        super().setUp()
+        self.wiped = []
+        self.patch("_do_wipe", lambda: self.wiped.append(1))
+        self.patch("current_workdir", lambda: Path.cwd())
+        self.patch("in_ram_mode", lambda: False)
+        self.patch("camera_warning", lambda what: True)
+
+    def _found_here(self, where):
+        recover_ui.save_prefs({"sweep_where": where,
+                               "winner": {"args": ["-a", "0", "w.txt"], "near": 0,
+                                          "signature": "-a 0 w.txt"}})
+
+    def _carry_on_paper(self, answers, found=FOUND):
+        self._found_here(recover_ui.SWEEP_TAILS)
+        self.drive(answers)
+        recover_ui.win(found)
+
+    def _sweep_here(self, answers):
+        self._found_here(recover_ui.SWEEP_HERE)
+        Path("w.key").write_text("x")
+        self.patch("_saved_key_path", lambda: "w.key")
+        self.patch("decrypt_best", lambda k, pw: (FORGED_KEY + " 2020-01-01", pw.encode()))
+        self.patch("sign_walkthrough", lambda: None)
+        self.patch("broadcast_step", lambda: None)
+        self.drive(answers)
+        recover_ui.win(self.FOUND)
+
+    def test_the_paper_is_named_as_the_only_copy_before_the_password_shows(self):
+        self._carry_on_paper([self.FOUND, ""])
+        prose = self.prose()
+        self.assertIn("The paper will be the ONLY copy", prose)
+        self.assertIn("the search starts over from nothing", prose)
+        self.assertLess(prose.index("The paper will be the ONLY copy"), prose.index(self.FOUND))
+
+    def test_the_same_is_said_when_the_key_is_unlocked_on_this_machine(self):
+        self._sweep_here([self.FOUND, ""])
+        prose = self.prose()
+        self.assertLess(prose.index("The paper will be the ONLY copy"), prose.index(self.FOUND))
+        self.assertIn("write it on paper", prose)
+
+    def test_typing_it_back_right_wipes_the_working_folder(self):
+        self._carry_on_paper([self.FOUND, ""])
+        self.assertEqual(self.wiped, [1])
+        self.assertIn("Your paper is right", self.prose())
+
+    def test_once_wiped_this_machine_is_no_longer_said_to_hold_the_way_back(self):
+        self._carry_on_paper([self.FOUND, ""])
+        self.assertNotIn("look after this machine too", self.prose())
+        self.assertNotIn("find the password again in seconds, so", self.prose())
+        self.assertIn("Now continue on your clean machine", self.prose())
+
+    def test_once_wiped_it_still_says_this_machine_has_seen_the_password(self):
+        self._carry_on_paper([self.FOUND, ""])
+        self.assertIn("This machine has seen the password", self.prose())
+        self.assertIn("Keep this machine offline until the sweep has confirmed", self.prose())
+        self.assertIn("keep any copy of your .key off it", self.prose())
+
+    def test_a_copy_that_is_off_by_a_character_shows_the_password_again(self):
+        self._carry_on_paper(["CARRYME124", "", self.FOUND, ""])
+        self.assertIn("That is not the password I found", self.prose())
+        shown = [line for line in self.said if self.FOUND in line]
+        self.assertEqual(len(shown), 2)
+        self.assertEqual(self.wiped, [1])
+
+    def test_what_was_typed_is_never_put_on_the_screen(self):
+        self._carry_on_paper(["CARRYME124", "n", ""])
+        self.assertNotIn("CARRYME124", self.screen())
+
+    def test_giving_up_on_a_wrong_copy_leaves_the_folder(self):
+        self._carry_on_paper(["CARRYME124", "n", ""])
+        self.assertEqual(self.wiped, [])
+
+    def test_skipping_the_check_leaves_the_folder_when_enter_is_pressed(self):
+        self._carry_on_paper(["", ""])
+        self.assertEqual(self.wiped, [])
+        self.assertIn("Your paper has NOT been checked", self.prose())
+        self.assertIn("look after this machine too", self.prose())
+
+    def test_an_unchecked_wipe_has_to_be_asked_for(self):
+        self._carry_on_paper(["", "y"])
+        self.assertEqual(self.wiped, [1])
+        self.assertIn("the search starts over from nothing", self.prose())
+
+    def test_a_checked_wipe_can_still_be_declined(self):
+        self._carry_on_paper([self.FOUND, "n"])
+        self.assertEqual(self.wiped, [])
+        self.assertIn("look after this machine too", self.prose())
+
+    def test_a_space_at_either_end_reads_back_in_the_notation_it_was_shown_in(self):
+        self.assertTrue(recover_ui._reads_back_as("hunter2\\x20", "hunter2 "))
+        self.assertTrue(recover_ui._reads_back_as("\\x20hunter2", " hunter2"))
+        self.assertFalse(recover_ui._reads_back_as("hunter2", " hunter2"))
+        self.assertFalse(recover_ui._reads_back_as("Hunter2", "hunter2"))
+
+    def test_a_password_of_raw_bytes_reads_back_from_its_notation(self):
+        found = b"caf\xe9".decode("utf-8", "surrogateescape")
+        self._carry_on_paper(["caf\\xe9", ""], found=found)
+        self.assertEqual(self.wiped, [1])
+
+    def test_on_this_machine_the_paper_is_checked_once_the_key_is_off_the_screen(self):
+        events = []
+        self._found_here(recover_ui.SWEEP_HERE)
+        self.drive([])
+        self.patch("clear_screen", lambda: events.append("cleared"))
+        self.patch("ask_secret", lambda question="": events.append("typed back") or self.FOUND)
+        self.patch("sign_walkthrough", lambda: events.append("signing"))
+        self.patch("broadcast_step", lambda: None)
+        recover_ui._show_key_and_guide(FORGED_KEY + " 2020-01-01", self.FOUND)
+        self.assertEqual(events, ["cleared", "typed back", "signing"])
+
+    def test_on_this_machine_a_checked_paper_lets_enter_wipe_at_the_end(self):
+        self._sweep_here([self.FOUND, ""])
+        self.assertEqual(self.wiped, [1])
+
+    def test_on_this_machine_an_unchecked_paper_keeps_the_folder_on_enter(self):
+        self._sweep_here(["", ""])
+        self.assertEqual(self.wiped, [])
+        self.assertIn("Your paper has NOT been checked", self.prose())
+
+    def test_revealing_from_a_key_file_alone_asks_for_nothing_back(self):
+        self.patch("current_workdir", lambda: None)
+        self.patch("sign_walkthrough", lambda: None)
+        self.patch("broadcast_step", lambda: None)
+        self.drive([])
+        self.patch("ask_secret", lambda question="": self.fail("no password to check"))
+        recover_ui._show_key_and_guide(FORGED_KEY + " 2020-01-01")
+        self.assertEqual(self.wiped, [])
+
+    def test_quitting_with_a_found_password_in_the_folder_says_what_a_wipe_loses(self):
+        self._found_here(recover_ui.SWEEP_HERE)
+        self.drive([""])
+        self.assertFalse(recover_ui._offer_wipe(default_yes=True, reason="  Stopping for now."))
+        self.assertEqual(self.wiped, [])
+        self.assertIn("the search starts over from nothing", self.prose())
+
+    def test_quitting_before_anything_is_found_says_nothing_about_a_password(self):
+        recover_ui.save_prefs({})
+        self.drive(["y"])
+        self.assertTrue(recover_ui._offer_wipe(default_yes=False, reason="  Stopping for now."))
+        self.assertNotIn("password", self.prose().replace("password list", ""))
+
+    def test_every_line_of_these_screens_fits_an_80_column_terminal(self):
+        self._carry_on_paper(["CARRYME124", "", self.FOUND, "n"])
+        self._carry_on_paper(["", ""])
+        self._sweep_here([self.FOUND, ""])
+        recover_ui._offer_wipe(default_yes=False, reason="  Stopping for now.")
+        for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+            self.assertLessEqual(len(line), 80, line)
 
 
 class CameraGateTests(FlowHarness):

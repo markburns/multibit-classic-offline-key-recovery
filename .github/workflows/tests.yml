@@ -42,33 +42,51 @@ jobs:
   # The tests in test_recover_integration.py run real hashcat against a forged
   # wallet, and skip themselves when hashcat is not installed. On the matrix
   # above that is always, so there they test nothing. This job installs hashcat
-  # the way the README tells each user to and runs them for real.
+  # and runs them for real.
   #
-  # The two Ubuntu releases package different hashcat versions, both from
-  # before version 8, which cannot resume a stopped batch safely. Homebrew's is
-  # current and can. The tool takes a different path for each, so both kinds
-  # need a real run. Ubuntu runners have no GPU, hence the CPU OpenCL runtime.
+  # hashcat before version 8 cannot resume a stopped batch safely, and the tool
+  # takes a different path for each kind, so both kinds need a real run. The
+  # two Ubuntu releases package versions 6 and 7. Homebrew has the current one.
+  #
+  # Homebrew's is installed on Linux because GitHub's macOS runners cannot be
+  # relied on to run it: the one device hashcat finds there is a virtual GPU,
+  # and its Metal compiler failed to build a kernel in two runs out of three.
+  # Ubuntu runners have no GPU at all, hence the CPU OpenCL runtime.
   hashcat:
-    name: real hashcat / ${{ matrix.os }}
+    name: real hashcat / ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-latest, macos-latest]
+        include:
+          - name: ubuntu-24.04
+            os: ubuntu-24.04
+            hashcat-from: apt
+          - name: ubuntu-latest
+            os: ubuntu-latest
+            hashcat-from: apt
+          - name: homebrew on ubuntu-latest
+            os: ubuntu-latest
+            hashcat-from: homebrew
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
-      - name: Install hashcat and a CPU OpenCL runtime
-        if: runner.os == 'Linux'
+      - name: Install hashcat and a CPU OpenCL runtime from Ubuntu
+        if: matrix.hashcat-from == 'apt'
         run: |
           sudo apt-get update
           sudo apt-get install -y hashcat pocl-opencl-icd ocl-icd-libopencl1 openssl
-      - name: Install hashcat
-        if: runner.os == 'macOS'
-        run: brew install hashcat
+      # Only hashcat itself is put on the PATH, so python and openssl stay the
+      # ones every other job uses.
+      - name: Install hashcat and a CPU OpenCL runtime from Homebrew
+        if: matrix.hashcat-from == 'homebrew'
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew install hashcat pocl
+          sudo ln -s "$(brew --prefix)/bin/hashcat" /usr/local/bin/hashcat
       # A missing hashcat would make every test skip and the job pass. These
       # commands fail the job instead, and put on record which hashcat ran and
       # whether it has the option that resuming depends on.

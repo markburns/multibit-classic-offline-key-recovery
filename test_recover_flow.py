@@ -378,6 +378,17 @@ class ClosingNoteTests(FlowHarness):
         self.assertIn("glad", screen.lower())
         self.assertNotIn("love to hear from you", screen)
 
+    def test_the_old_key_is_not_called_finished_while_it_holds_fork_coins(self):
+        self.patch("THANKS_CONTACT", "")
+        self.drive([])
+        recover_ui.closing_note()
+        screen = self.screen()
+        self.assertNotIn("Retire the old wallet", screen)
+        self.assertIn("Keep the old key secret", screen)
+        self.assertIn("before 1 August 2017", screen)
+        self.assertIn("Bitcoin Cash", screen)
+        self.assertIn("offers to claim", screen)
+
     def test_thanks_line_shows_only_when_a_contact_is_set(self):
         self.patch("THANKS_CONTACT", "https://github.com/example/repo/discussions")
         self.drive([])

@@ -1210,7 +1210,14 @@ def _offer_wipe(default_yes, reason):
 
 def closing_note():
     rule()
-    say(paint("  Retire the old wallet. Genuinely glad this worked out. 🎉", BOLD, GREEN))
+    say(paint("  Genuinely glad this worked out. 🎉", BOLD, GREEN))
+    say()
+    say(paint("  Keep the old key secret even now.", BOLD))
+    say("  If these coins were at the old address before 1 August 2017, the same")
+    say("  key also controls the same amount of Bitcoin Cash, and of a few smaller")
+    say("  coins that split off later. Anyone who gets your .key file and its")
+    say("  password can still take those. Guard both as before, and don't put the")
+    say("  key into any site or app that offers to claim them for you.")
     if THANKS_CONTACT:
         say()
         say("  This tool is free, and that won't change. If it helped and you'd like")

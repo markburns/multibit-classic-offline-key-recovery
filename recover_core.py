@@ -484,7 +484,8 @@ __all__ = [
     "log", "load_prefs", "save_prefs", "_human",
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
     "_prepend_rule", "_sample_chunks", "write_prepend_rules", "_mask_escape",
-    "_fast_wordmask", "record_speed", "last_speed", "human_duration",
+    "_fast_wordmask", "typed_text_in_a_file", "TYPED_MASK_FILE",
+    "record_speed", "last_speed", "human_duration",
     "_file_fingerprint", "_signature", "_batch_signature", "_args_seen", "_batch_completed",
     "_batch_cracked", "_batch_crack_position", "_amplifier",
     "restore_path", "resume_flags", "can_resume", "_escape_literal",
@@ -1004,14 +1005,21 @@ def mask_keyspace(mask):
     return total
 
 
-def _mask_lengths(mask):
-    """The mask at every length hashcat's --increment would try: its first
-    position alone, its first two, and so on up to all of it."""
+def _mask_positions(mask):
+    """A mask taken apart: each position is a set such as ?d, or one character
+    that stands for itself."""
     positions, at = [], 0
     while at < len(mask):
         step = 2 if mask[at] == "?" and at + 1 < len(mask) else 1
         positions.append(mask[at:at + step])
         at += step
+    return positions
+
+
+def _mask_lengths(mask):
+    """The mask at every length hashcat's --increment would try: its first
+    position alone, its first two, and so on up to all of it."""
+    positions = _mask_positions(mask)
     return ["".join(positions[:length]) for length in range(1, len(positions) + 1)]
 
 
@@ -1374,6 +1382,65 @@ def _fast_wordmask(args):
         #                      one starting with '#') is still tested
     Path(MASK_FILE).write_text("\n".join(lines) + "\n", encoding="utf-8")
     return kept + ["-a", "3", MASK_FILE]
+
+
+TYPED_MASK_FILE = "typed-mask.hcmask"
+
+# attack mode -> (how many operands follow it, which of them is the mask)
+_MASK_OPERAND = {"3": (1, 0), "6": (2, 1), "7": (2, 0)}
+
+
+def _holds_typed_text(mask):
+    """True if a mask, or a custom set, has a position somebody typed: a
+    character that stands for itself, a doubled question mark included."""
+    return any(len(position) == 1 or position == "??" for position in _mask_positions(mask))
+
+
+def _leading_custom_sets(args):
+    """(values, rest): the '-1 ?l?u' pairs a batch built here starts with,
+    which fill the slots in order, and the words that follow them."""
+    values = []
+    while len(values) < 4 and args[2 * len(values):2 * len(values) + 1] == [f"-{len(values) + 1}"]:
+        values.append(args[2 * len(values) + 1])
+    return values, args[2 * len(values):]
+
+
+def _names_a_file(word):
+    try:
+        return Path(word).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def typed_text_in_a_file(args):
+    """The batch as hashcat is given it. A mask holding text somebody typed is
+    read from TYPED_MASK_FILE: a command line can be read from the process
+    list by every account on the machine for as long as the batch runs, and a
+    file in the working folder only by its owner. The custom sets go into the
+    file with it, since hashcat refuses them beside a mask file.
+
+    Only the layout this tool builds is rewritten: the custom sets in slot
+    order, then -a with mode 3, 6 or 7, then the mask and the list and nothing
+    else. Any other batch was typed after --run, on a command line of this
+    tool's own, and is returned as it came."""
+    sets, rest = _leading_custom_sets(args)
+    if len(rest) < 2 or rest[0] != "-a":
+        return args
+    mode, operands = rest[1], list(rest[2:])
+    expected, mask_at = _MASK_OPERAND.get(mode, (None, None))
+    if len(operands) != expected or any(word.startswith("-") for word in operands):
+        return args
+    mask = operands[mask_at]
+    if _names_a_file(mask) or not any(_holds_typed_text(part) for part in sets + [mask]):
+        return args
+    line = "".join(_in_mask_file(part) + "," for part in sets + [mask])[:-1]
+    if "\n" in line or "\r" in line:
+        return args
+    if line.startswith("#"):
+        line = "\\" + line     # hashcat drops a line that starts with '#' as a comment
+    Path(TYPED_MASK_FILE).write_bytes((line + "\n").encode("utf-8", "surrogateescape"))
+    operands[mask_at] = TYPED_MASK_FILE
+    return ["-a", mode] + operands
 
 
 # The real guesses-per-second this machine reached on the LAST batch we ran,

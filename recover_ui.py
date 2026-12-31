@@ -645,10 +645,24 @@ def _names_the_hash(piece):
     return _HASH_TAG in piece or _HASH_TAG_HEX in piece.lower()
 
 
+def _masks_read_from(mask_file):
+    """How many masks hashcat takes from a mask file: its lines, less the empty
+    ones and the comments. None for a file that cannot be read."""
+    try:
+        lines = Path(mask_file).read_bytes().splitlines()
+    except OSError:
+        return None
+    return sum(1 for line in lines if line and not line.startswith(b"#"))
+
+
 def _runs_several_masks(args):
-    """True for a batch that reads a mask file or grows its mask with
-    --increment. hashcat before version 8 refuses --skip beside either."""
-    return any(arg.endswith(".hcmask") or arg in ("--increment", "-i") for arg in args)
+    """True for a batch hashcat runs as more than one mask: one that grows its
+    mask with --increment, or reads a mask file of several. hashcat before
+    version 8 refuses --skip beside either. A mask file that cannot be counted
+    is taken to hold several, which only costs a run from the start."""
+    if any(arg in ("--increment", "-i") for arg in args):
+        return True
+    return any(_masks_read_from(arg) != 1 for arg in args if arg.endswith(".hcmask"))
 
 
 def _say_how_many_batches_hashcat_stopped(stopped):
@@ -692,6 +706,10 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     The command itself (including --potfile-disable, which stops hashcat writing
     the password anywhere) is built by recover_core.build_cmd. The password is
     read from hashcat's output and kept in memory only - never logged.
+
+    args says what is searched, and is what the run log records. hashcat is
+    given the same batch with any typed text moved into a file (see
+    typed_text_in_a_file), so the two differ by that one word.
     """
     show = (lambda *a, **k: None) if quiet else say
     emit_progress = on_progress or _show_progress
@@ -725,7 +743,8 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         _say_estimate(count)
 
     resumable = can_resume(hashcat)
-    from_the_start = skip is not None and not resumable and _runs_several_masks(args)
+    given = typed_text_in_a_file(args)
+    from_the_start = skip is not None and not resumable and _runs_several_masks(given)
     if from_the_start:
         skip = 0
         show(paint("    (this hashcat cannot jump into a batch of several masks, so it runs"
@@ -736,12 +755,12 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         # Without a restore file of ours to point at, hashcat keeps one under the
         # default session name in its own folder, recording this folder's path
         # and the whole command, and leaves it there if the run is cut short.
-        cmd = build_cmd(hashcat, args) + ["--restore-disable"]
+        cmd = build_cmd(hashcat, given) + ["--restore-disable"]
         cmd += [] if from_the_start else ["--skip", str(skip)]
     else:
         resume = resume_flags(args, resumable)
         resuming = "--restore-position" in resume
-        cmd = build_cmd(hashcat, args) + resume
+        cmd = build_cmd(hashcat, given) + resume
     if resuming:
         show(paint("  ⤸ picking up where this batch left off last time", CYAN))
     shown = " ".join([os.path.basename(cmd[0]), *cmd[1:]])
@@ -841,7 +860,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         restore_path(args).unlink(missing_ok=True)
         show(paint("  ⤸ couldn't pick up last time's progress - running this batch fresh", DIM))
         password, rc, searched, measured, interrupted, base_pos = _consume(
-            build_cmd(hashcat, args) + resume_flags(args, resumable))
+            build_cmd(hashcat, given) + resume_flags(args, resumable))
 
     if interrupted:
         return None

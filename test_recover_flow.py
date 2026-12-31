@@ -594,6 +594,101 @@ class OlderHashcatTests(FlowHarness):
         self.assertNotIn("starts over", self.screen())
 
 
+class TypedTextReachesHashcatInAFileTests(FlowHarness):
+    """hashcat's command line is in the process list for every account on the
+    machine to read, so text typed into a shape goes to it in a file."""
+
+    TYPED = ["-a", "3", "sesame?d?d"]
+
+    class _NoMatchPopen:
+        def __init__(self, cmd, **kw):
+            self.returncode = None
+            self.stdout = iter(['{"progress":[100,100],"devices":[]}\n'])
+
+        def wait(self, timeout=None):
+            self.returncode = 1
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+    def setUp(self):
+        super().setUp()
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        self.commands = []
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", self._spy_on(self._NoMatchPopen), obj=recover_ui.subprocess)
+        self.drive([])
+
+    def _spy_on(self, popen):
+        return lambda cmd, **kw: self.commands.append(list(cmd)) or popen(cmd, **kw)
+
+    def _batches(self):
+        return [command for command in self.commands if "-m" in command]
+
+    def test_hashcat_is_not_given_the_text_typed_into_a_shape(self):
+        recover_ui.run_attack("hashcat", self.TYPED, "x", confirm=False)
+        (batch,) = self._batches()
+        self.assertEqual([word for word in batch if "sesame" in word], [])
+        self.assertIn(recover_ui.TYPED_MASK_FILE, batch)
+        self.assertEqual(Path(recover_ui.TYPED_MASK_FILE).read_text(), "sesame?d?d\n")
+
+    def test_the_run_log_still_names_the_shape_so_it_is_not_searched_twice(self):
+        recover_ui.run_attack("hashcat", self.TYPED, "x", confirm=False)
+        self.assertTrue(recover_ui._batch_completed(self.TYPED))
+        recover_ui.run_attack("hashcat", self.TYPED, "x", confirm=False)
+        self.assertEqual(len(self._batches()), 1)
+        self.assertIn("already searched this batch", self.screen())
+
+    def test_a_batch_already_searched_writes_no_file(self):
+        recover_ui.run_attack("hashcat", self.TYPED, "x", confirm=False)
+        Path(recover_ui.TYPED_MASK_FILE).unlink()
+        recover_ui.run_attack("hashcat", self.TYPED, "x", confirm=False)
+        self.assertFalse(Path(recover_ui.TYPED_MASK_FILE).exists())
+
+    def test_the_command_on_screen_is_the_one_hashcat_is_given(self):
+        recover_ui.run_attack("hashcat", self.TYPED, "x", confirm=False)
+        (shown,) = [line for line in self.said if line.strip().startswith("$ ")]
+        self.assertIn(f"-a 3 {recover_ui.TYPED_MASK_FILE}", shown)
+        self.assertNotIn("sesame", shown)
+
+    def test_a_resume_that_fails_runs_fresh_from_the_file_as_well(self):
+        Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
+        recover_ui.restore_path(self.TYPED).write_text("x")
+        self.commands = commands = []
+        self.patch("Popen", ResumeRetryTests._fake_popen(self, commands),
+                   obj=recover_ui.subprocess)
+        recover_ui.run_attack("hashcat", self.TYPED, "x", confirm=False)
+        batches = self._batches()
+        self.assertEqual(len(batches), 2)
+        for batch in batches:
+            self.assertEqual([word for word in batch if "sesame" in word], [])
+
+    def test_an_older_hashcat_still_jumps_into_the_one_mask_of_that_file(self):
+        self.patch("can_resume", lambda hashcat: False)
+        recover_ui.run_attack("hashcat", self.TYPED, "x", confirm=False, skip=40)
+        (batch,) = self._batches()
+        self.assertEqual(batch[batch.index("--skip") + 1], "40")
+        self.assertIn(recover_ui.TYPED_MASK_FILE, batch)
+
+    def test_a_mask_file_counts_as_several_masks_only_when_it_holds_several(self):
+        Path("one.hcmask").write_text("# a note\n\nsesame?d\n")
+        Path("two.hcmask").write_text("sesame?d\nsesame?d?d\n")
+        self.assertFalse(recover_ui._runs_several_masks(["-a", "3", "one.hcmask"]))
+        self.assertTrue(recover_ui._runs_several_masks(["-a", "3", "two.hcmask"]))
+        self.assertTrue(recover_ui._runs_several_masks(["-a", "6", "w.txt", "two.hcmask"]))
+
+    def test_a_mask_file_that_cannot_be_read_is_not_jumped_into(self):
+        self.assertTrue(recover_ui._runs_several_masks(["-a", "3", "gone.hcmask"]))
+
+    def test_a_growing_mask_is_several_masks(self):
+        self.assertTrue(recover_ui._runs_several_masks(["--increment", "-a", "3", "?d?d"]))
+        self.assertFalse(recover_ui._runs_several_masks(["-a", "3", "?d?d"]))
+
+
 class CrackedBatchRerunTests(FlowHarness):
     class _CrackPopen:
         def __init__(self, cmd, **kw):

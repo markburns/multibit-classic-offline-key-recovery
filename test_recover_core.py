@@ -711,6 +711,132 @@ class DashLeadingMaskTests(unittest.TestCase):
                          ["-,alpha?1?d", "-,bravo?1?d"])
 
 
+class TypedTextInAFileTests(unittest.TestCase):
+    """Text typed into a shape reaches hashcat in a file. A command line can be
+    read from the process list by every account on the machine."""
+
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+
+    def _file(self):
+        return Path(recover.TYPED_MASK_FILE).read_text(encoding="utf-8").splitlines()
+
+    def test_a_mask_holding_typed_text_is_read_from_a_file(self):
+        given = recover.typed_text_in_a_file(["-a", "3", "sesame?d?d"])
+        self.assertEqual(given, ["-a", "3", recover.TYPED_MASK_FILE])
+        self.assertEqual(self._file(), ["sesame?d?d"])
+
+    def test_the_file_takes_the_place_of_the_mask_after_a_word_list(self):
+        given = recover.typed_text_in_a_file(["-a", "6", "rockyou.txt", "sesame?d"])
+        self.assertEqual(given, ["-a", "6", "rockyou.txt", recover.TYPED_MASK_FILE])
+        self.assertEqual(self._file(), ["sesame?d"])
+
+    def test_the_file_takes_the_place_of_the_mask_before_a_word_list(self):
+        given = recover.typed_text_in_a_file(["-a", "7", "?dsesame", "rockyou.txt"])
+        self.assertEqual(given, ["-a", "7", recover.TYPED_MASK_FILE, "rockyou.txt"])
+        self.assertEqual(self._file(), ["?dsesame"])
+
+    def test_no_typed_text_is_left_among_the_words_hashcat_is_given(self):
+        for args in (["-a", "3", "sesame?d?d"],
+                     ["-a", "6", "rockyou.txt", "sesame?d"],
+                     ["-a", "7", "?dsesame", "rockyou.txt"],
+                     ["-1", "?l?u", "-a", "3", "sesame?1?1"],
+                     ["-1", "-", "-a", "3", "?1sesame"]):
+            given = recover.typed_text_in_a_file(args)
+            self.assertFalse([word for word in given if "sesame" in word], args)
+
+    def test_a_mask_of_sets_alone_stays_where_it_is(self):
+        for args in (["-a", "3", "?d?d?d?d"],
+                     ["-a", "6", "rockyou.txt", "?s?s"],
+                     ["-a", "7", "?a?a", "rockyou.txt"],
+                     ["-1", "?l?u", "-a", "3", "?1?1?d"]):
+            self.assertEqual(recover.typed_text_in_a_file(args), args)
+        self.assertFalse(Path(recover.TYPED_MASK_FILE).exists())
+
+    def test_a_typed_question_mark_counts_as_typed_text(self):
+        given = recover.typed_text_in_a_file(["-a", "3", "???d"])
+        self.assertEqual(given, ["-a", "3", recover.TYPED_MASK_FILE])
+        self.assertEqual(self._file(), ["???d"])
+
+    def test_custom_sets_move_into_the_file_as_columns(self):
+        given = recover.typed_text_in_a_file(["-1", "?l?u", "-a", "3", "ab?1?1"])
+        self.assertEqual(given, ["-a", "3", recover.TYPED_MASK_FILE])
+        self.assertEqual(self._file(), ["?l?u,ab?1?1"])
+
+    def test_a_set_that_holds_a_typed_character_goes_into_the_file_too(self):
+        given = recover.typed_text_in_a_file(["-1", "-", "-a", "6", "rockyou.txt", "?1?d"])
+        self.assertEqual(given, ["-a", "6", "rockyou.txt", recover.TYPED_MASK_FILE])
+        self.assertEqual(self._file(), ["-,?1?d"])
+
+    def test_a_comma_and_a_backslash_are_written_as_a_mask_file_reads_them(self):
+        recover.typed_text_in_a_file(["-1", "!,", "-a", "3", "a,b\\c?1"])
+        self.assertEqual(self._file(), ["!\\,,a\\,b\\\\c?1"])
+
+    def test_a_mask_that_starts_with_a_hash_is_not_written_as_a_comment(self):
+        recover.typed_text_in_a_file(["-a", "3", "#tag?d"])
+        self.assertEqual(self._file(), ["\\#tag?d"])
+
+    def test_text_beyond_ascii_is_written_as_utf8(self):
+        recover.typed_text_in_a_file(["-a", "3", "caf\u00e9?d"])
+        self.assertEqual(Path(recover.TYPED_MASK_FILE).read_bytes(), b"caf\xc3\xa9?d\n")
+
+    def test_a_mask_that_is_already_a_file_is_left_alone(self):
+        Path(recover.MASK_FILE).write_text("cat?d\n")
+        args = ["-a", "3", recover.MASK_FILE]
+        self.assertEqual(recover.typed_text_in_a_file(args), args)
+        self.assertFalse(Path(recover.TYPED_MASK_FILE).exists())
+
+    def test_anything_but_the_layout_this_tool_builds_is_left_alone(self):
+        for args in (["-a", "0", "rockyou.txt"],
+                     ["-a", "1", "left.txt", "right.txt"],
+                     ["-a", "0", "rockyou.txt", "-r", "rules/mutations.rule"],
+                     ["--increment", "-a", "3", "sesame?d?d"],
+                     ["-a", "3", "sesame?d?d", "--increment"],
+                     ["-a", "3", "-w", "3"],
+                     ["-w", "3", "-a", "3", "sesame?d"],
+                     ["-a", "3", "sesame?d", "extra"],
+                     ["-a", "6", "rockyou.txt"],
+                     ["--custom-charset1=ab", "-a", "3", "sesame?1"],
+                     ["-1ab", "-a", "3", "sesame?1"],
+                     ["-5", "ab", "-a", "3", "sesame?5"],
+                     ["-1", "20", "--hex-charset", "-a", "3", "sesame?1"],
+                     ["-a", "3"],
+                     []):
+            self.assertEqual(recover.typed_text_in_a_file(args), args, args)
+        self.assertFalse(Path(recover.TYPED_MASK_FILE).exists())
+
+    def test_a_line_break_cannot_be_carried_by_a_line_of_a_file(self):
+        for args in (["-a", "3", "ses\name?d"], ["-a", "3", "ses\rame?d"],
+                     ["-1", "a\nb", "-a", "3", "sesame?1"]):
+            self.assertEqual(recover.typed_text_in_a_file(args), args)
+
+    def test_the_arguments_passed_in_are_not_changed(self):
+        args = ["-1", "?l?u", "-a", "3", "ab?1?1"]
+        recover.typed_text_in_a_file(args)
+        self.assertEqual(args, ["-1", "?l?u", "-a", "3", "ab?1?1"])
+
+    def test_every_shape_with_typed_text_compiles_to_a_batch_with_none_on_its_command_line(self):
+        shapes = [
+            [("lit", "sesame"), ("set", "d", 1, 2)],
+            [("set", "d", 2, 2), ("lit", "sesame")],
+            [("word",), ("lit", "sesame"), ("set", "d", 1, 1)],
+            [("lit", "sesame"), ("word",)],
+            [("lit", "-sesame"), ("set", "L", 2, 2)],
+            [("lit", "sesame")],
+        ]
+        for segments in shapes:
+            plans, reason = recover.compile_shape(segments, "rockyou.txt", 1000)
+            self.assertIsNone(reason, segments)
+            for plan in plans:
+                given = recover.typed_text_in_a_file(plan["args"])
+                self.assertFalse([word for word in given if "sesame" in word], plan["args"])
+                self.assertIn(recover.TYPED_MASK_FILE, given, plan["args"])
+
+
 class CompileAttemptTests(unittest.TestCase):
     def _list(self, words):
         import tempfile

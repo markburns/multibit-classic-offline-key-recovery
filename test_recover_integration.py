@@ -139,6 +139,39 @@ class HashcatIntegrationTests(unittest.TestCase):
         self.assertNotEqual(rc, 254)
         self.assertEqual(pw, "catZZ")
 
+    def test_text_typed_into_a_shape_cracks_from_a_file_in_each_attack_mode(self):
+        # the mask of modes 3, 6 and 7 is read from a file when the word that
+        # stands for it names one, and its custom sets from that file's columns
+        Path("words.txt").write_text("alpha\nbravo\n")
+        for password, segments in (
+                ("sesame42", [("lit", "sesame"), ("set", "d", 2, 2)]),
+                ("bravosesame4", [("word",), ("lit", "sesame"), ("set", "d", 1, 1)]),
+                ("4sesamebravo", [("set", "d", 1, 1), ("lit", "sesame"), ("word",)]),
+                ("sesameQz", [("lit", "sesame"), ("set", "L", 2, 2)]),
+                ("bravo-Qz", [("word",), ("lit", "-"), ("set", "L", 2, 2)])):
+            forge_wallet(password)
+            (plan,), _reason = core.compile_shape(segments, "words.txt", 2)
+            given = core.typed_text_in_a_file(plan["args"])
+            self.assertIn(core.TYPED_MASK_FILE, given, plan["args"])
+            rc, _prog, pw = run_cmd(sessionless(given))
+            self.assertEqual(pw, password, plan["args"])
+
+    def test_typed_text_that_a_mask_file_reads_specially_cracks_as_typed(self):
+        # in a mask file a comma ends a column, a backslash escapes what
+        # follows, and a line that starts with '#' is a comment; the last case
+        # is a line that ends in a space
+        digit = ("set", "d", 1, 1)
+        for password, segments in (
+                ("#a,b\\c?d\u00e97", [("lit", "#a,b\\c?d\u00e9"), digit]),
+                ("7x ", [digit, ("lit", "x ")])):
+            forge_wallet(password)
+            (plan,), _reason = core.compile_shape(segments, "unused", 1)
+            given = core.typed_text_in_a_file(plan["args"])
+            self.assertIn(core.TYPED_MASK_FILE, given, password)
+            rc, _prog, pw = run_cmd(sessionless(given))
+            self.assertIsNotNone(pw, password)
+            self.assertEqual(core.decode_plain(pw), password.encode("utf-8"), password)
+
     RULES_PER_WORD = 250
 
     def _stopped_partway(self, password="not-in-this-wordlist-at-all"):
@@ -300,6 +333,17 @@ class HashcatIntegrationTests(unittest.TestCase):
                               count=None, confirm=False)
         self.assertEqual(found, "742")
         self.assertEqual(self._shown_again_from(1), "742")
+
+    def test_a_win_in_a_shape_with_typed_text_can_be_shown_again_on_this_hashcat(self):
+        # the typed text is in a file of one mask, which hashcat before
+        # version 8 still accepts --skip beside
+        forge_wallet("bravosesame4")
+        Path("words.txt").write_text("alpha\nbravo\n")
+        self._silence_ui()
+        args = ["-a", "6", "words.txt", "sesame?d"]
+        found = ui.run_attack(HASHCAT, args, "x", count=None, confirm=False)
+        self.assertEqual(found, "bravosesame4")
+        self.assertEqual(self._shown_again_from(1), "bravosesame4")
 
     def _shown_again_from(self, position):
         # a batch this small is stored as won at position 0, and a replay from

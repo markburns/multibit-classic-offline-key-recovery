@@ -88,6 +88,7 @@ RAM, if you choose that when it asks; see below):
 | `frags-multibit.txt`                                  | your chunks re-encoded for the non-Latin pass (raw bytes)                                           |
 | `frags-prepend.rule` / `workshop.rule` / `shape.rule` | your chunks baked into hashcat rules                                                                |
 | `chunk-masks.hcmask`                                  | your chunks embedded in hashcat masks                                                               |
+| `typed-mask.hcmask`                                   | exact text you typed into a shape, as a hashcat mask                                                |
 | `runlog.txt`                                          | a log of every batch run and its result (never the password)                                        |
 | `hashcat-details.log`                                 | hashcat's full technical output (never the password)                                                |
 | `shape-baked.txt`                                     | a temporary word list, only when a shape has a word in the middle                                   |

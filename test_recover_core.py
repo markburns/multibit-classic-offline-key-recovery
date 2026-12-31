@@ -2441,6 +2441,38 @@ class DecryptStrippedRoundTripTests(unittest.TestCase):
         self.assertEqual(recover.bytes_from_shown("not\\xZZhex"), b"not\\xZZhex")
         self.assertEqual(recover.bytes_from_shown("caf\u00e9"), "caf\u00e9".encode("utf-8"))
 
+    def test_what_a_typed_password_may_stand_for_starts_with_it_as_typed(self):
+        self.assertEqual(recover.password_bytes_to_try("hunter2")[0], b"hunter2")
+
+    def test_a_typed_password_may_stand_for_itself_with_a_stray_ending(self):
+        self.assertIn(b"hunter2 ", recover.password_bytes_to_try("hunter2"))
+        self.assertIn(b"hunter2\r\n", recover.password_bytes_to_try("hunter2"))
+
+    def test_a_typed_password_may_stand_for_the_bytes_it_writes_out(self):
+        self.assertIn(b" hunter2", recover.password_bytes_to_try("\\x20hunter2"))
+        self.assertIn(b"caf\xe9", recover.password_bytes_to_try("caf\\xe9"))
+
+    def test_a_typed_password_may_stand_for_what_multibit_kept_of_it(self):
+        self.assertIn(recover.multibit_truncate("caf\u00e9"),
+                      recover.password_bytes_to_try("caf\u00e9"))
+
+    def test_a_typed_password_does_not_stand_for_another_one(self):
+        self.assertNotIn(b"hunter3", recover.password_bytes_to_try("hunter2"))
+        self.assertNotIn(b"Hunter2", recover.password_bytes_to_try("hunter2"))
+
+    def test_no_byte_string_is_listed_twice(self):
+        tried = recover.password_bytes_to_try("caf\\xe9")
+        self.assertEqual(len(tried), len(set(tried)))
+
+    def test_raw_bytes_carried_through_text_are_tried_as_they_are(self):
+        found = b"caf\xe9".decode("utf-8", "surrogateescape")
+        self.assertEqual(recover.password_bytes_to_try(found)[0], b"caf\xe9")
+
+    def test_a_found_password_in_raw_bytes_that_opens_nothing_yields_no_key(self):
+        key = self._make_key(b"the-real-one", self.WIF.encode())
+        found = b"caf\xe9".decode("utf-8", "surrogateescape")
+        self.assertEqual(recover.decrypt_best(key, found), (None, None))
+
     def test_a_wrong_password_yields_no_key_not_garbage(self):
         key = self._make_key(b"the-real-one", self.WIF.encode())
         wif, used = recover.decrypt_best(key, "a-wrong-guess")

@@ -479,7 +479,7 @@ __all__ = [
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file", "_require_https", "unsafe_hashcat_args",
     "SEARCH_LONG_OPTIONS", "SEARCH_SHORT_FLAGS", "SEARCH_SHORT_VALUED",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
-    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best", "bytes_from_shown",
+    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best", "bytes_from_shown", "password_bytes_to_try",
     "WS_CHARSET_HEX", "ws_trailings",
     "log", "load_prefs", "save_prefs", "_human",
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
@@ -2419,42 +2419,50 @@ def bytes_from_shown(pw):
                            pw.encode("utf-8", "surrogateescape"))
 
 
-def decrypt_best(key_path, pw):
-    """Reveal the key for a typed or found password, trying the encodings and
-    trailing bytes MultiBit might have stored, and keeping whichever decrypts to a
-    checksum-valid WIF. Returns (wif_text, pw_bytes_used), or (None, None) when no
-    variation produces a real key - so a wrong password never yields garbage that
-    a caller could mistake for the private key. The variations:
+def _carries_raw_bytes(text):
+    """True for a found password that is not text: its bytes were carried
+    through a string by surrogateescape, and there are no characters in it for
+    MultiBit to have cut down."""
+    return any(0xDC80 <= ord(ch) <= 0xDCFF for ch in text)
 
-      - pw as UTF-8 (the ordinary case: tried first, nothing else runs if it works)
-      - pw high-byte-stripped (multibit_truncate), only when pw has non-ASCII
+
+def password_bytes_to_try(pw):
+    """Every byte string a typed or found password may stand for, the password
+    as given first:
+
+      - pw as UTF-8 (the ordinary case)
+      - pw high-byte-stripped (multibit_truncate), only when pw is text with
+        non-ASCII in it
       - pw with each \\xNN read as one byte (bytes_from_shown), only when pw
         holds that notation; a password that really contains those four
-        characters has already been tried as typed
+        characters comes first, as typed
       - any of those plus a trailing space / tab / CR / LF run (1-2 bytes), the
-        invisible paste artifact
-
-    An ordinary password decrypts on the first try, so the extra attempts only run
-    when the plain one fails - they never change a clean result. Success is the
-    Base58Check test (confirmed_wif), not just the WIF shape."""
+        invisible paste artifact"""
     exact = pw.encode("utf-8", "surrogateescape")
-    plain = decrypt_to_wif(key_path, pw)
-    if confirmed_wif(plain):
-        return plain, exact
     bases = [exact]
-    if has_non_ascii(pw):
+    if has_non_ascii(pw) and not _carries_raw_bytes(pw):
         bases.append(multibit_truncate(pw))
     written_out = bytes_from_shown(pw)
     if written_out != exact:
         bases.append(written_out)
-    for base in bases:
-        for tail in [b""] + ws_trailings():
-            cand = base + tail
-            if cand == exact:
-                continue                       # already tried as `plain`
-            wif = decrypt_to_wif(key_path, pw, pw_bytes=cand)
-            if confirmed_wif(wif):
-                return wif, cand
+    in_order = [base + tail for base in bases for tail in [b""] + ws_trailings()]
+    return list(dict.fromkeys(in_order))
+
+
+def decrypt_best(key_path, pw):
+    """Reveal the key for a typed or found password, trying each byte string
+    it may stand for (password_bytes_to_try) and keeping whichever decrypts to
+    a checksum-valid WIF. Returns (wif_text, pw_bytes_used), or (None, None)
+    when none produces a real key - so a wrong password never yields garbage
+    that a caller could mistake for the private key.
+
+    An ordinary password decrypts on the first try, so the extra attempts only run
+    when the plain one fails - they never change a clean result. Success is the
+    Base58Check test (confirmed_wif), not just the WIF shape."""
+    for candidate in password_bytes_to_try(pw):
+        wif = decrypt_to_wif(key_path, pw, pw_bytes=candidate)
+        if confirmed_wif(wif):
+            return wif, candidate
     return None, None
 
 

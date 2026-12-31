@@ -45,8 +45,8 @@ class Scenario:
 
 WALLET = "demo-wallet.key"
 
-# Line 10282 of rockyou.txt with a remembered "hunter" in front of it is what
-# the fourth batch tries, so the search is over in seconds.
+# A remembered "hunter" with one digit after it is what the first batch tries,
+# so the search is over in seconds.
 IN_THE_LIST = "hunter2"
 IN_NO_LIST = "Zq7#vK2m!pX9wL4s"
 
@@ -113,7 +113,7 @@ ON_THIS_MACHINE = Scenario(
         *from_the_start("hunter"),
         Step("1 (here) or 2 (clean machine)?", "1"),
         Step("Offline? Press Enter."),
-        *batches(4),
+        *batches(1),
         *saying_nobody_is_watching(),
         *signing_offline(),
         Step("Wipe the working files now?"),
@@ -127,7 +127,7 @@ ON_A_CLEAN_MACHINE = Scenario(
         *from_the_start("hunter"),
         Step("1 (here) or 2 (clean machine)?", "2"),
         Step("Ready to start the search? Press Enter."),
-        *batches(4),
+        *batches(1),
         *saying_nobody_is_watching(),
         Step("Press Enter to wipe it."),
     ])

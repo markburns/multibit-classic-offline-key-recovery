@@ -71,7 +71,7 @@ This is the first demo in the [README](../README.md), as text. A script ran the
 tool against a wallet forged for the demo, and the same script rewrites this
 block whenever the demos are recorded again (`python3 -m demo.record`). The
 wallet holds a public test key that controls nothing, and its password was
-chosen so that the fourth batch finds it. Every value in your own run differs.
+chosen so that the first batch finds it. Every value in your own run differs.
 
 The session was being recorded, so the tool stops to say so before it shows the
 password. On your own run that screen does not appear. The colours of the
@@ -243,38 +243,10 @@ How to read each batch:
   ============================================================
 ▸ Batch 1: a chunk you remember, then up to 4 digits (a year or PIN).
     e.g. hunter2013, hunter07, hunter1984
-  ≈ 180.0K guesses  ·  speed shows a few seconds in
-    $ hashcat -m 22500 hash.txt -a 3 chunk-masks.hcmask --potfile-disable --logfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbr01dd17949a3f1c3d --restore-file-path .recover-runs/mbr01dd17949a3f1c3d.restore
+  ≈ 200.0K guesses  ·  speed shows a few seconds in
+    $ hashcat -m 22500 hash.txt -a 3 chunk-masks.hcmask --potfile-disable --logfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbre2a3d24487fbe999 --restore-file-path .recover-runs/mbre2a3d24487fbe999.restore
   Run it? [Y/n]
-  working 100.0%   |   180.0K / 180.0K guesses
-  no match - next
-
-  ============================================================
-▸ Batch 2: a chunk you remember, then one or two symbols.
-    e.g. hunter!, hunter!@, hunter#
-  ≈ 19.6K guesses  ·  speed shows a few seconds in
-    $ hashcat -m 22500 hash.txt -a 3 chunk-masks.hcmask --potfile-disable --logfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbr0e15b876ed9463ce --restore-file-path .recover-runs/mbr0e15b876ed9463ce.restore
-  Run it? [Y/n]
-  working 100.0%   |   19.6K / 19.6K guesses
-  no match - next
-
-  ============================================================
-▸ Batch 3: a chunk you remember, then a stray space, tab or line break
-  (an invisible slip from pasting - MultiBit kept those bytes).
-    e.g. 'hunter ', 'hunter' + a line break, 'hunter' + tab
-  ≈ 360 guesses  ·  speed shows a few seconds in
-    $ hashcat -m 22500 hash.txt -1 20090d0a --hex-charset --increment -a 6 frags.txt ?1?1 --potfile-disable --logfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbrf11915a4d61bb450 --restore-file-path .recover-runs/mbrf11915a4d61bb450.restore
-  Run it? [Y/n]
-  working 100.0%   |   360 / 360 guesses
-  no match - next
-
-  ============================================================
-▸ Batch 4: a chunk you remember, then a word from the list.
-    e.g. huntersunshine, hunterdragon, hunterlondon
-  ≈ 258.2M guesses  ·  speed shows a few seconds in
-    $ hashcat -m 22500 hash.txt -a 0 rockyou.txt -r frags-prepend.rule --potfile-disable --logfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbr5d54c290018df88a --restore-file-path .recover-runs/mbr5d54c290018df88a.restore
-  Run it? [Y/n]
-  working   4.1% | 10.6M / 258.2M guesses | 99.3M passwords/sec | ~2s left
+  working  68.1%   |   136.1K / 200.0K guesses
   🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌
 
 ================================================================

@@ -2443,9 +2443,36 @@ def _is_search_option(arg):
     return True
 
 
+# Word list, two lists, mask, and the two hybrids: the attack modes this tool
+# builds. hashcat 8 added mode 8, which loads the library its first word names,
+# so a mode is passed on only if it is one of these.
+ATTACK_MODES = frozenset("01367")
+
+
+def _attack_modes_asked_for(args):
+    """Every value given to -a or --attack-mode, read the way hashcat's getopt
+    reads the words: attached (-a3, -Oa3, --attack-mode=3) or as the word that
+    follows."""
+    asked = []
+    for at, arg in enumerate(args):
+        following = args[at + 1] if at + 1 < len(args) else ""
+        if arg.startswith("--"):
+            name, attached, value = arg[2:].partition("=")
+            if name == "attack-mode":
+                asked.append(value if attached else following)
+        elif arg.startswith("-"):
+            for position, flag in enumerate(arg[1:], 2):
+                if flag in SEARCH_SHORT_VALUED:
+                    if flag == "a":
+                        asked.append(arg[position:] or following)
+                    break
+    return asked
+
+
 def unsafe_hashcat_args(args):
     """The hashcat arguments this tool will not pass on: every option outside
-    SEARCH_LONG_OPTIONS and the two short sets. That takes in the ones that put
+    SEARCH_LONG_OPTIONS and the two short sets, and an attack mode outside
+    ATTACK_MODES. That takes in the ones that put
     the cracked password (or the word and rule that produced it) in a file, the
     ones that change how hashcat prints it, the "brain" options, which send
     every candidate's hash to a server, a different hash mode or a bridge
@@ -2455,8 +2482,10 @@ def unsafe_hashcat_args(args):
     back from the working folder. Masks, word lists and option values are not
     options and pass, unless one starts with a dash; write those as
     --custom-charset1=-_ so the value stays attached."""
-    return [arg for arg in args
-            if arg.startswith("-") and len(arg) > 1 and not _is_search_option(arg)]
+    refused = [arg for arg in args
+               if arg.startswith("-") and len(arg) > 1 and not _is_search_option(arg)]
+    return refused + [f"-a {mode}".rstrip() for mode in _attack_modes_asked_for(args)
+                      if mode not in ATTACK_MODES]
 
 
 def build_cmd(hashcat, args):

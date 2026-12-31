@@ -1722,6 +1722,19 @@ class UnsafeHashcatArgsTests(unittest.TestCase):
                      ["-a", "3", "?d?d", "--remove-timer", "5"]):
             self.assertTrue(recover.unsafe_hashcat_args(args), args)
 
+    def test_an_attack_mode_the_tool_never_builds_is_refused(self):
+        # hashcat 8's mode 8 loads the library its first word names
+        for args in (["-a", "8", "./feed.so"], ["-a8", "./feed.so"], ["-Oa8", "./feed.so"],
+                     ["--attack-mode=8", "./feed.so"], ["--attack-mode", "8", "./feed.so"],
+                     ["-O", "-a", "4", "rules"], ["-a", "5", "w.txt"], ["-a", "9", "w.txt"],
+                     ["-a", "3", "?d?d", "-a", "8"], ["-a", "03", "?d"], ["?d?d", "-a"]):
+            self.assertTrue(recover.unsafe_hashcat_args(args), args)
+
+    def test_the_attack_modes_the_tool_builds_pass_however_they_are_spelled(self):
+        for args in (["-a", "0", "w.txt"], ["-a1", "a.txt", "b.txt"], ["--attack-mode=3", "?d?d"],
+                     ["--attack-mode", "6", "w.txt", "?d"], ["-Oa7", "?d", "w.txt"], ["w.txt"]):
+            self.assertEqual(recover.unsafe_hashcat_args(args), [], args)
+
     def test_switching_the_hash_mode_or_loading_a_bridge_is_refused(self):
         for args in (["-a", "3", "?d?d", "-m", "73000"],
                      ["-a", "3", "?d?d", "-m73000"],

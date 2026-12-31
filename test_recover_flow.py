@@ -1770,6 +1770,12 @@ class WinnerReshowTests(FlowHarness):
         self.assertIsNone(pw)
         self.assertEqual(launched, [])
 
+    def test_reshow_refuses_a_stored_batch_that_has_hashcat_load_a_library(self):
+        pw, launched = self._reshow_with_stored_args(["-a", "8", "./planted-feed.so"])
+        self.assertIsNone(pw)
+        self.assertEqual(launched, [])
+        self.assertIn("recover-prefs.json", self.screen())
+
     def test_reshow_refuses_stored_arguments_that_are_not_a_list_of_text(self):
         for stored in ("-a 3 ?d", [["-a"], "3"], None, [1, 2]):
             pw, launched = self._reshow_with_stored_args(stored)

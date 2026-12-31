@@ -37,6 +37,7 @@ drive the hardware, and refuses the rest, including any it doesn't know:
 | `--json`, `-p`, `--outfile-format`, `--encrypt-with-pubkey`      | the cracked line changes shape and would land in the detail log |
 | `-z` and the `--brain-*` family                                  | every guess's hash goes to a server                             |
 | `-m`, `--bridge-parameter1` to `4`                               | another hash mode, or a plugin hashcat would load and run       |
+| `-a` with a mode other than 0, 1, 3, 6 or 7                      | not needed here; hashcat 8's mode 8 loads a library by path     |
 | `--session`, `--restore-file-path`, `--profile-dir`              | hashcat's own files would move out of the working folder        |
 | a bare `--`                                                      | hashcat would read the safety flags after it as file names      |
 | anything not in the first table                                  | a newer hashcat may give it one of the meanings above           |

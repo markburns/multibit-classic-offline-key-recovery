@@ -82,7 +82,10 @@ wallet with. On Windows the wipe followed a directory junction out of the
 working folder and destroyed what it led to. Checking the doubts showed that a
 restore file planted in the working folder sent hashcat to another folder for
 the wallet's hash and for its compiled kernels, which finding 75 and the
-eighth pass had both said it could not do. Those are fixed, with eight more.
+eighth pass had both said it could not do. One check the reviewer was stopped
+from running was made afterwards: the wipe overwrote a file that has a second
+name in another folder, and so destroyed it there. Those are fixed, with nine
+more.
 Two things stay open: the stray-space batch finds nothing on hashcat 6.2.6,
 and nothing stops two copies of the tool from sharing a working folder.
 
@@ -1076,6 +1079,12 @@ went in. Each doubt was then checked, with hashcat 8.1.0 where hashcat's
 behaviour was the question. Two of the four were faults, 91 and 92, and 93
 turned up beside them. It is not a paid human audit either.
 
+One of its checks did not run. Its script planted links, a file with a second
+name and folders closed to their owner in a scratch working folder, and the
+safety check of its own session refused the script. It reported that and ran
+nothing in its place. The check was made here afterwards, and findings 98 and
+99 came out of it.
+
 ### Found in the ninth review
 
 | #  | Raised                                                                                                                                                                                                                                                                                         | Status                                                 |
@@ -1094,6 +1103,8 @@ turned up beside them. It is not a paid human audit either.
 | 95 | On Windows, text with non-ASCII characters typed into a shape now reaches hashcat as UTF-8. Before the eighth pass it went in the system's code page. The run log names the batch the same way before and after. The reviewer's third doubt.                                                   | **Stated** here. Not run on Windows.                   |
 | 96 | Nothing stops a second copy of the tool from starting in a working folder that a first copy is using. The reviewer's fourth doubt.                                                                                                                                                             | **Stated** in the guide in `4126587`. Open.            |
 | 97 | The stray-space batch finds nothing on hashcat 6.2.6. Found by CI.                                                                                                                                                                                                                             | **Open.**                                              |
+| 98 | The wipe, and the emptying of hashcat's two folders at each start, overwrote a file that has a second name in another folder (a hard link). The two names are one file, so it was destroyed under the other name as well.                                                                      | **Fixed** in `554e463`. Reproduced on macOS.           |
+| 99 | The wipe said how many files went and nothing of those it could not remove: a file another program holds open on Windows, or a folder the tool may not list. The working folder stayed, and the screen read as if it were gone.                                                                | **Fixed** in `1d47f4e`.                                |
 
 **84, a paper that passed and did not open the wallet.** The non-Latin pass
 hands on the password as the text the person remembers, and the wallet opens
@@ -1262,6 +1273,33 @@ nothing against a forged wallet whose password is `sesame` and a space. On
 known. A password that ends in a stray space is therefore not found by that
 batch on the hashcat Ubuntu 24.04 packages, and the tool does not say so.
 
+**98, a file with a second name.** A hard link gives one file a second name,
+and each of the two is an ordinary file to every link test the tool makes. The
+shredder tested for a link and then overwrote in place. A word list linked
+into the working folder to save the space of a copy, or a wallet file kept
+there the same way, was filled with random bytes under the name its owner
+kept, by the wipe. Where hashcat's files are kept in the working folder, the
+emptying of `hashcat-cache` and `hashcat-profile` at each start did the same
+to one under those names, without a question. The tests that show it read
+random bytes back under the other name. The shredder now removes only the name
+of a file that has more than one, as it does for a link. A working folder that
+holds such a file is refused when the tool starts, with the file named and the
+advice to put a copy in its place. The reason is the one for a link: the tool
+writes to fixed names in that folder, and a write to one of them would land in
+the other file too. Making a hard link takes no privilege on Windows, so these
+tests run there as well. hashcat 8.1.0 left no such file in its own folders on
+the machine this was written on.
+
+**99, a wipe that left files and said nothing.** The wipe printed the number
+of files that went. One it could not delete was left out of the number without
+a word. The working folder stays in that case with the file in it, and what
+the screen said before the wipe is that wiping removes the way back to the
+password. After a wipe the tool now looks at what is still under the folder
+and says how many things were left, where they are, and to delete the folder
+by hand, which overwrites nothing. A folder it may not list counts once for
+whatever it holds. A folder closed that way inside `hashcat-cache` already
+stopped the tool at the start, with the folder named.
+
 ### Left as it is in the ninth review
 
 - The search on its own queues typos in a chunk only for a chunk wrapped
@@ -1282,6 +1320,9 @@ batch on the hashcat Ubuntu 24.04 packages, and the tool does not say so.
   "what I've tried" on the home screen, clears both.
 - A lone half of a character at a hidden prompt, which no keyboard sends,
   still raises an error.
+- A hard link made while the tool is running is not seen until the next
+  start. A wipe removes its name, counts it among the files that went, and
+  does not say that the contents live on under the other name.
 
 ### What ran in the ninth review
 
@@ -1306,6 +1347,19 @@ Linux and on both Windows jobs, and the real-hashcat tests passed on hashcat
 which is finding 97. The macOS job passed at `fb7690e` and was still waiting
 for a runner at `4126587`.
 
+Findings 98 and 99 came after the paragraphs above were written. At `1d47f4e`
+the unit suite ran on Python 3.9 and 3.15: 980 tests, 13 more. Eleven of the
+13 failed before their fix. The other two hold that an ordinary working folder
+is accepted and that a clean wipe reports nothing left. The wipe was then run
+by hand in a scratch folder over a list that had a second name outside it,
+once with a folder it could not list in the way. Both times the list read the
+same afterwards under its other name, and the second time the wipe said one
+thing was left. In CI at `1d47f4e` the unit suite passed on Linux, macOS and
+both Windows jobs. The hard-link tests ran on all four, and the two tests of a
+folder that cannot be listed are skipped on Windows. The real-hashcat tests
+stood as before: passing on 7.1.2 and 8.1.0, and failing on 6.2.6 on the
+stray-space test alone.
+
 ### Not checked in the ninth review
 
 - Anything on Windows by hand. Findings 85, 92 and 95 rest on CI, on Python's
@@ -1314,6 +1368,10 @@ for a runner at `4126587`.
   that is wrong, a batch on Windows starts over where it could have resumed,
   and says its progress belongs to another folder.
 - Finding 97 on a real hashcat 6.2.6, other than in CI.
+- Finding 99 on Windows with a file that another program holds open.
+- Finding 98 on a filesystem that reports one name for a file that has two,
+  as some network shares do. The count of names is the filesystem's, and the
+  old behaviour stays where it is wrong.
 - hashcat's behaviour as the reviewer read it, beyond the points a finding or
   a doubt turned on. The reviewer ran no hashcat.
 - The demos have not been recorded again. What they show is unchanged. The new

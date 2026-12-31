@@ -2699,6 +2699,65 @@ class PrivateWorkdirTests(unittest.TestCase):
             recover.enter_workdir()
 
 
+@unittest.skipUnless(os.name == "nt", "a directory junction is a Windows thing")
+class JunctionTests(unittest.TestCase):
+    """On Windows a folder can be a junction: a link to another folder that
+    takes no privilege to make. os.path.islink takes one for a plain folder,
+    and os.walk goes into it."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        for name in ("LAUNCH_DIR", "_IN_WORKDIR", "_RAM_MODE", "_WORKDIR_PATH",
+                     "_HASHCAT_FILES_HERE"):
+            self.addCleanup(setattr, recover, name, getattr(recover, name))
+        recover.LAUNCH_DIR = self.d
+        self.theirs = self.d / "theirs"
+        self.theirs.mkdir()
+        (self.theirs / "keep.txt").write_text("keep me")
+
+    def _junction_to_theirs(self, at):
+        import _winapi
+        _winapi.CreateJunction(str(self.theirs), str(at))
+
+    def _theirs_is_as_it_was(self):
+        self.assertEqual([entry.name for entry in self.theirs.iterdir()], ["keep.txt"])
+        self.assertEqual((self.theirs / "keep.txt").read_text(), "keep me")
+
+    def test_a_wipe_removes_a_junction_and_leaves_the_folder_it_leads_to(self):
+        work = self.d / "tmp"
+        work.mkdir()
+        (work / "hash.txt").write_text("x")
+        self._junction_to_theirs(work / "lists")
+        recover.wipe_workdir(work)
+        self._theirs_is_as_it_was()
+        self.assertFalse(work.exists())
+
+    def test_a_working_folder_holding_a_junction_is_refused(self):
+        planted = self.d / "tmp"
+        planted.mkdir()
+        self._junction_to_theirs(planted / "hashcat-cache")
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover.enter_workdir()
+        self._theirs_is_as_it_was()
+
+    def test_a_junction_where_the_working_folder_should_be_is_refused(self):
+        self._junction_to_theirs(self.d / "tmp")
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover.enter_workdir()
+        self._theirs_is_as_it_was()
+
+    def test_a_junction_under_the_name_of_hashcats_cache_is_removed_and_not_emptied(self):
+        work = self.d / "work"
+        work.mkdir()
+        os.chdir(work)
+        self._junction_to_theirs(work / recover.HASHCAT_CACHE)
+        recover.keep_hashcat_files_here()
+        self._theirs_is_as_it_was()
+        self.assertEqual(os.listdir(recover.HASHCAT_CACHE), [])
+
+
 class FolderOpenToOthersTests(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp())

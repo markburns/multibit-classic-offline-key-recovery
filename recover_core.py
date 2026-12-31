@@ -569,7 +569,8 @@ __all__ = [
     "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best", "bytes_from_shown", "password_bytes_to_try",
     "bytes_a_found_password_may_open_with",
     "WS_CHARSET_HEX", "ws_trailings",
-    "log", "run_log_lines", "batch_started_on", "load_prefs", "save_prefs", "_human",
+    "log", "AS_TYPED", "read_run_log", "run_log_lines", "batch_started_on", "load_prefs", "save_prefs",
+    "measured_rates", "_human",
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
     "_prepend_rule", "_sample_chunks", "write_prepend_rules", "_mask_escape",
     "_fast_wordmask", "typed_text_in_a_file", "TYPED_MASK_FILE",
@@ -1013,9 +1014,24 @@ def looks_like_wif(text):
     return False
 
 
+# A batch can hold a byte that is no UTF-8: --run hands on a mask as it was
+# typed, and what MultiBit kept of an accented letter is one such byte. Python
+# carries it through text as a lone surrogate, and it is written to the run log
+# and read back the same way, so that the batch is known again by its words.
+AS_TYPED = {"encoding": "utf-8", "errors": "surrogateescape"}
+
+
 def log(line):
-    with open("runlog.txt", "a", encoding="utf-8") as f:
+    with open("runlog.txt", "a", **AS_TYPED) as f:
         f.write(line + "\n")
+
+
+def read_run_log():
+    """The run log as text, or empty when nothing has been run."""
+    try:
+        return Path("runlog.txt").read_text(**AS_TYPED)
+    except FileNotFoundError:
+        return ""
 
 
 def run_log_lines(text):
@@ -1038,10 +1054,13 @@ def batch_started_on(line):
 
 
 def load_prefs():
+    """The settings kept in the working folder, or none for a file that is
+    missing, is not JSON, or holds something other than settings."""
     try:
-        return json.loads(Path(PREFS_FILE).read_text(encoding="utf-8"))
+        held = json.loads(Path(PREFS_FILE).read_text(encoding="utf-8"))
     except Exception:
         return {}
+    return held if isinstance(held, dict) else {}
 
 
 def save_prefs(prefs):
@@ -1640,7 +1659,7 @@ def _signature(args):
     line."""
     out = []
     for a in args:
-        fp = _file_fingerprint(a) if Path(a).is_file() else None
+        fp = _file_fingerprint(a) if _names_a_file(a) else None
         out.append(_on_one_line(f"{a}#{fp}" if fp else a))
     return " ".join(out)
 
@@ -1665,7 +1684,7 @@ def _batch_signature(args):
 
 
 def _restore_key(args):
-    return "mbr" + hashlib.sha1(_batch_signature(args).encode()).hexdigest()[:16]
+    return "mbr" + hashlib.sha1(_batch_signature(args).encode(**AS_TYPED)).hexdigest()[:16]
 
 
 def restore_path(args):
@@ -1695,11 +1714,8 @@ def resume_flags(args, resumable):
 def _args_seen(args):
     """True if this batch was already run against THIS wallet (recorded in
     runlog.txt). Different fragments, or a different wallet, count as not seen."""
-    p = Path("runlog.txt")
-    if not p.exists():
-        return False
     sig = _batch_signature(args)
-    started = map(batch_started_on, run_log_lines(p.read_text(encoding="utf-8")))
+    started = map(batch_started_on, run_log_lines(read_run_log()))
     return any(batch and batch[1] == sig for batch in started)
 
 
@@ -1707,12 +1723,9 @@ def _batch_completed(args):
     """True only if a run of this exact batch against THIS wallet FINISHED - a
     'no match' or a crack. A batch that was started and then interrupted does
     not count, so an unattended search resumes it instead of skipping it."""
-    p = Path("runlog.txt")
-    if not p.exists():
-        return False
     sig = _batch_signature(args)
     current = None
-    for line in run_log_lines(p.read_text(encoding="utf-8")):
+    for line in run_log_lines(read_run_log()):
         started = batch_started_on(line)
         if started:
             current = started[1]
@@ -1731,12 +1744,9 @@ def _batch_cracked(args):
     the password (not a 'no match'). An unattended search uses this to re-run the
     winning batch and resurface the password, instead of skipping it like an
     exhausted one."""
-    p = Path("runlog.txt")
-    if not p.exists():
-        return False
     sig = _batch_signature(args)
     current = None
-    for line in run_log_lines(p.read_text(encoding="utf-8")):
+    for line in run_log_lines(read_run_log()):
         started = batch_started_on(line)
         if started:
             current = started[1]
@@ -1786,12 +1796,9 @@ def _batch_crack_position(args):
     'pos=N' straight. Older logs recorded only the candidate count ('tried=N');
     for -a 0 that converts exactly by dividing by the rule count. None when there
     is nothing usable."""
-    p = Path("runlog.txt")
-    if not p.exists():
-        return None
     sig = _batch_signature(args)
     current = pos = tried = None
-    for line in run_log_lines(p.read_text(encoding="utf-8")):
+    for line in run_log_lines(read_run_log()):
         started = batch_started_on(line)
         if started:
             current = started[1]
@@ -1891,11 +1898,11 @@ def _run_key(args):
     for i, a in enumerate(args):
         if i == delta:
             parts.append("delta:" + Path(a).name)
-        elif Path(a).is_file():
+        elif _names_a_file(a):
             parts.append(_file_fingerprint(a) or a)
         else:
             parts.append(a)
-    return hashlib.sha256(" ".join(parts).encode()).hexdigest()[:16]
+    return hashlib.sha256(" ".join(parts).encode(**AS_TYPED)).hexdigest()[:16]
 
 
 def _done_path(run_key):
@@ -2045,13 +2052,25 @@ def parse_speed(text):
     return per_device if per_device > 0 else None
 
 
+def measured_rates(prefs):
+    """The guesses a second measured for each class of batch, as the prefs
+    hold them. Whatever is not a rate is left out: the file is read back from
+    the working folder, which may have arrived from somewhere else."""
+    kept = prefs.get("rates")
+    if not isinstance(kept, dict):
+        return {}
+    return {cls: rate for cls, rate in kept.items()
+            if isinstance(rate, (int, float)) and not isinstance(rate, bool)
+            and 0 < rate < float("inf")}
+
+
 def remember_rate(prefs, args, hs):
     """Store the fastest guesses/sec seen for this batch's class, so the next
     estimate for a like batch uses the real rate. Returns updated prefs."""
     if not hs or hs <= 0:
         return prefs
     cls = attack_class(args)
-    rates = dict(prefs.get("rates", {}))
+    rates = measured_rates(prefs)
     if rates.get(cls, 0) < hs:
         rates[cls] = hs
     out = dict(prefs)

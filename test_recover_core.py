@@ -559,6 +559,14 @@ class SeenBatchTests(unittest.TestCase):
                 self.assertTrue(recover._args_seen(typed))
                 self.assertTrue(recover._batch_completed(typed))
 
+    def test_a_word_too_long_to_be_a_file_name_is_a_word_of_the_batch(self):
+        # Python 3.9 raises for a name over 255 bytes where later ones say no
+        self._in_a_folder_with_chunks()
+        long_mask = ["-a", "3", "?d" * 150]
+        self.assertTrue(recover._batch_signature(long_mask).startswith("-a 3 ?d?d"))
+        self._logged(long_mask, "    no match tried=10")
+        self.assertTrue(recover._batch_completed(long_mask))
+
     def test_a_batch_is_one_line_of_the_log_whatever_its_words_hold(self):
         self._in_a_folder_with_chunks()
         broken = ["-a", "3", "a\nb\rc?d"]
@@ -861,6 +869,39 @@ class AffixStatsTests(unittest.TestCase):
         words = ["1cat", "1dog", "catx"]
         got = recover.affix_stats(self._list(words), side="prefix", top_n=2)
         self.assertEqual(got[0][0], "1")
+
+
+class PrefsFileTests(unittest.TestCase):
+    """The prefs file sits in the working folder, which can arrive from
+    somewhere else, so what it holds is not taken on trust."""
+
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(d)
+
+    def test_a_file_that_holds_something_other_than_settings_reads_as_none_set(self):
+        for held in ("[1, 2]", "7", "null", '"x"', "true"):
+            with self.subTest(held=held):
+                Path(recover.PREFS_FILE).write_text(held)
+                self.assertEqual(recover.load_prefs(), {})
+
+    def test_only_a_rate_is_read_as_a_measured_rate(self):
+        held = {"rates": {"rules": 5e6, "mask": "fast", "hybrid": True, "wordlist": -1,
+                          "combinator": float("inf")}}
+        self.assertEqual(recover.measured_rates(held), {"rules": 5e6})
+
+    def test_rates_of_the_wrong_kind_read_as_none_measured(self):
+        for held in ("x", 7, [1], None, True):
+            with self.subTest(held=held):
+                self.assertEqual(recover.measured_rates({"rates": held}), {})
+                self.assertEqual(recover.remember_rate({"rates": held}, ["-a", "3", "?d"], 9.0),
+                                 {"rates": {"mask": 9.0}})
+
+    def test_settings_are_read_as_they_were_saved(self):
+        recover.save_prefs({"nonlatin": True})
+        self.assertEqual(recover.load_prefs(), {"nonlatin": True})
 
 
 class CumulativeTriedTests(unittest.TestCase):

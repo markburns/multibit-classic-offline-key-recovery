@@ -420,6 +420,16 @@ class HashcatIntegrationTests(unittest.TestCase):
         found = ui.run_attack(HASHCAT, args, "x", count=None, confirm=False)
         self.assertEqual(found, "sesame ", self._what_hashcat_printed())
 
+    def test_a_byte_that_is_no_utf8_in_a_typed_mask_reaches_hashcat_as_that_byte(self):
+        # what MultiBit kept of an e-acute is the one byte 0xe9, and --run
+        # hands on a mask as it was typed
+        forge_wallet(b"caf\xe97".decode("utf-8", "surrogateescape"))
+        self._silence_ui()
+        typed = ["-a", "3", b"caf\xe9?d".decode("utf-8", "surrogateescape")]
+        found = ui.run_attack(HASHCAT, typed, "x", count=None, confirm=False)
+        self.assertIsNotNone(found, self._what_hashcat_printed())
+        self.assertEqual(found.encode("utf-8", "surrogateescape"), b"caf\xe97")
+
     def _what_hashcat_printed(self):
         printed = Path(ui.DETAIL_LOG).read_text(encoding="utf-8", errors="replace")
         return "hashcat printed:\n" + printed[-4000:]

@@ -758,6 +758,28 @@ class WhatAChunkBatchTriedTests(FlowHarness):
         self.assertEqual(entry[2], "ran")
         self.assertIn("each of your chunks, then up to 4 digits", self._history())
 
+    RAW_BYTE = ["-a", "3", b"caf\xe9?d".decode("utf-8", "surrogateescape")]
+
+    def test_a_batch_with_a_byte_that_is_not_utf8_runs_and_goes_on_record(self):
+        # --run hands on a mask as it was typed, and a byte MultiBit stored
+        # (0xe9 for an e-acute) is no UTF-8 by itself
+        self._hashcat_says('{"progress":[10,10],"devices":[]}\n')
+        self.assertIsNone(recover_ui.run_attack("hashcat", self.RAW_BYTE, "x", confirm=False))
+        self.assertTrue(recover_ui._batch_completed(self.RAW_BYTE))
+        self.assertEqual(recover_ui.cumulative_tried(recover_ui.read_run_log()), 10)
+
+    def test_a_batch_with_a_byte_that_is_not_utf8_is_searched_once(self):
+        self._hashcat_says('{"progress":[10,10],"devices":[]}\n')
+        recover_ui.run_attack("hashcat", self.RAW_BYTE, "x", confirm=False)
+        self.said.clear()
+        recover_ui.run_attack("hashcat", self.RAW_BYTE, "x", confirm=False)
+        self.assertIn("already searched this batch", self.prose())
+
+    def test_the_history_shows_a_batch_with_a_byte_that_is_not_utf8(self):
+        self._hashcat_says('{"progress":[10,10],"devices":[]}\n')
+        recover_ui.run_attack("hashcat", self.RAW_BYTE, "x", confirm=False)
+        self.assertIn("no match", self._history())
+
     def test_a_batch_run_with_hashcats_files_in_its_own_folders_is_put_on_record(self):
         self._hashcat_says(self.LAST_MASK_ONLY)
         recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=False)
@@ -2464,6 +2486,56 @@ class UnattendedSearchTests(FlowHarness):
         self.patch("_search_paused", lambda *a, **k: ("stopped", None))
         self.assertIsNone(recover_ui.unattended("hc", "frags.txt", "words.txt", max_shapes=3))
         self.assertEqual(len(runs), 1)
+
+
+class SettingsOfTheWrongKindTests(FlowHarness):
+    """The prefs file is read back from the working folder, which may have
+    arrived from somewhere else."""
+
+    def test_a_saved_path_that_is_no_text_reads_as_none_saved(self):
+        for held in (7, [1], {"a": 1}, True):
+            with self.subTest(held=held):
+                recover_ui.save_prefs({"key_path": held, "wordlist": held})
+                self.assertIsNone(recover_ui._saved_key_path())
+                self.assertIsNone(recover_ui._current_wordlist())
+
+    def test_a_record_of_hashcat_that_is_no_record_gets_the_warning_of_a_changed_one(self):
+        Path("hashcat").write_text("#!/bin/sh\n")
+        recover_ui.save_prefs({"hashcat": "x"})
+        self.drive(["n"])
+        with self.assertRaises(SystemExit):
+            recover_ui._confirm_hashcat_identity("hashcat")
+        self.assertIn("hashcat is not the program I ran last time", self.prose())
+
+
+class TypedNumberTests(FlowHarness):
+    """A superscript two passes str.isdigit() and int() refuses it, so each
+    prompt that takes a number has to take one for something else."""
+
+    def test_the_home_menu_asks_again(self):
+        self.patch("unattended", lambda *a, **k: self.fail("nothing was chosen"))
+        self.drive(["\u00b2", "0"])
+        recover_ui.home("hc")
+        self.assertIn("Type a number from 0 to 6", self.prose())
+
+    def test_the_list_of_parts_asks_again(self):
+        self.drive(["\u00b2", ""])
+        self.assertIsNone(recover_ui._ask_part("frags.txt", None))
+        self.assertIn("Type one of the numbers above.", self.prose())
+
+    def test_the_parked_shapes_ask_again(self):
+        long_shot = ((("chunks",), ("set", "d", 1, 4)), 0)
+        parked = recover_ui.Frontier([long_shot], lambda node: [], lambda node: float(10 ** 9))
+        self.patch("_draw_coverage", lambda *a, **k: None)
+        self.drive(["\u00b2", "q"])
+        self.assertEqual(recover_ui._search_paused("hc", parked, "frags.txt", None),
+                         ("quit", None))
+
+    def test_among_the_chunks_it_is_a_chunk_like_any_other_text(self):
+        Path(recover_ui.FRAG_BASES_FILE).write_text("sun\n", encoding="utf-8")
+        self.drive(["-\u00b2", ""])
+        recover_ui._edit_chunks(None)
+        self.assertEqual(recover_ui._load_bases(), ["sun", "-\u00b2"])
 
 
 class StoppedBatchWordingTests(FlowHarness):

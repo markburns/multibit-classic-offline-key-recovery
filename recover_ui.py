@@ -300,8 +300,9 @@ def _confirm_hashcat_identity(hashcat):
     else:
         rule()
         say(paint("  ⚠  hashcat is not the program I ran last time.", BOLD, RED))
-        say("    before: " + known.get("path", "?"))
-        say("            SHA-256 " + known.get("sha256", "?"))
+        before = known if isinstance(known, dict) else {}
+        say("    before: " + str(before.get("path", "?")))
+        say("            SHA-256 " + str(before.get("sha256", "?")))
         say("    now:    " + seen["path"])
         say("            SHA-256 " + seen["sha256"])
         say("  If you upgraded or reinstalled hashcat yourself, that explains it.")
@@ -370,7 +371,7 @@ def _has_run_hashcat(prefs):
     """True for a working folder that has run a batch or timed hashcat. Before
     that was put on record, it shows in the run log and the measured rates."""
     return bool(prefs.get(HASHCAT_KEPT_FILES_OUTSIDE) or prefs.get("rates")
-                or any(map(batch_started_on, run_log_lines(_runlog_text()))))
+                or any(map(batch_started_on, run_log_lines(read_run_log()))))
 
 
 def settle_where_hashcat_keeps_its_files(hashcat):
@@ -661,6 +662,12 @@ def _load_endings(wordlist):
     return _suggested_endings(wordlist)[0]
 
 
+def _number_typed(raw):
+    """The whole number typed at a prompt, or None for anything else. A
+    superscript two passes str.isdigit(), and int() refuses it."""
+    return int(raw) if raw.isascii() and raw.isdigit() else None
+
+
 def _edit_chunks(wordlist):
     while True:
         bases = _load_bases()
@@ -680,8 +687,8 @@ def _edit_chunks(wordlist):
         raw = ask("  > ").strip()
         if not raw:
             return
-        if raw[0] == "-" and raw[1:].strip().isdigit():
-            n = int(raw[1:].strip())
+        n = _number_typed(raw[1:].strip()) if raw[0] == "-" else None
+        if n is not None:
             if 1 <= n <= len(bases):
                 removed = bases.pop(n - 1)
                 _rebuild_frags(bases, _load_endings(wordlist))
@@ -888,7 +895,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         searched = 0
         base_pos = 0
         measured = 0.0
-        detail = open(DETAIL_LOG, "a", encoding="utf-8")
+        detail = open(DETAIL_LOG, "a", **AS_TYPED)
         detail.write(f"\n===== {stamp}  hashcat {' '.join(args)} =====\n")
         try:
             proc = subprocess.Popen(
@@ -2165,10 +2172,11 @@ def _ask_part(frags, wordlist, segments=()):
     raw = ask("  number (or Enter to finish): ").strip()
     if not raw:
         return None
-    if not (raw.isdigit() and 1 <= int(raw) <= len(opts)):
+    picked = _number_typed(raw)
+    if picked is None or not 1 <= picked <= len(opts):
         say("  Type one of the numbers above.")
         return _ask_part(frags, wordlist, segments)
-    tag = opts[int(raw) - 1][1]
+    tag = opts[picked - 1][1]
     if tag[0] in _WORD_KINDS:
         trial = list(segments) + [(tag[0],)]
         if _node_cost((tuple(trial), 0), frags, wordlist)[1] is None:
@@ -2717,8 +2725,9 @@ def _search_paused(hashcat, frontier, frags, wordlist, current=None, out_of_quic
             return ("quit", None)
         if raw == "":
             return ("resume", None)
-        if raw.isdigit() and parked and 1 <= int(raw) <= len(parked):
-            key, node, _secs = parked[int(raw) - 1]
+        picked = _number_typed(raw)
+        if picked is not None and 1 <= picked <= len(parked):
+            key, node, _secs = parked[picked - 1]
             frontier.unpark(key)
             try:
                 built = _node_plan(node, frags, wordlist)
@@ -2778,7 +2787,7 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
                   "search on my own.", YELLOW))
         return None
     banner("Searching on its own")
-    rates = dict(load_prefs().get("rates", {}))
+    rates = measured_rates(load_prefs())
     rates = _calibrate(hashcat, frags, wordlist, rates)
     frontier = Frontier(seeds, lambda node: _steps_out(node, seeds, frontier, wordlist),
                         lambda node: _node_seconds(node, frags, wordlist, rates),
@@ -2828,7 +2837,7 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
         ran += 1
         if pw:
             return pw
-        rates.update(load_prefs().get("rates", {}))   # fold in what the run just measured
+        rates.update(measured_rates(load_prefs()))   # fold in what the run just measured
         frontier.ran(node)
     # hit the per-run shape cap: say so rather than returning as if exhausted
     _draw_coverage(frontier.snapshot(), frags, wordlist, resumable=resumable)
@@ -2837,9 +2846,6 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
     return None
 
 
-def _runlog_text():
-    p = Path("runlog.txt")
-    return p.read_text(encoding="utf-8") if p.is_file() else ""
 
 
 def _show_suggestions(wordlist):
@@ -2890,7 +2896,7 @@ def _outcome_phrase(line):
 
 def _show_history():
     rule()
-    body = _runlog_text()
+    body = read_run_log()
     if not body.strip():
         say("  Nothing run yet.")
         return
@@ -2907,7 +2913,7 @@ def _show_history():
 
 def _clear_history():
     rule()
-    runs = sum(1 for ln in run_log_lines(_runlog_text()) if batch_started_on(ln))
+    runs = sum(1 for ln in run_log_lines(read_run_log()) if batch_started_on(ln))
     paused = list(Path(RUNS_DIR).glob("*.restore")) if Path(RUNS_DIR).is_dir() else []
     if not runs and not paused:
         say("  Nothing to clear yet.")
@@ -2934,7 +2940,7 @@ def _remember_key_path(path):
 
 def _saved_key_path():
     kp = load_prefs().get("key_path")
-    return kp if kp and Path(kp).exists() else None
+    return kp if kp and isinstance(kp, str) and Path(kp).exists() else None
 
 
 def _remember_wordlist(path):
@@ -2964,7 +2970,7 @@ def _setup_status(frags, wordlist):
              f"{len(bases)} chunk{'' if len(bases) == 1 else 's'}" if bases
              else "no chunks yet",
              "word list ready" if wordlist else "no word list"]
-    tried = cumulative_tried(_runlog_text())
+    tried = cumulative_tried(read_run_log())
     if tried:
         parts.append(f"{_human(tried)} guesses tried")
     return "  " + paint("  ·  ", DIM).join(parts)
@@ -3121,10 +3127,10 @@ def home(hashcat):
                 win(pw)
                 return
             continue
-        if not (raw.isdigit() and 0 <= int(raw) <= 6):
+        choice = _number_typed(raw)
+        if choice is None or not 0 <= choice <= 6:
             say("  Type a number from 0 to 6, or just Enter to search.")
             continue
-        choice = int(raw)
         if choice == 0:
             if _offer_wipe(default_yes=False, reason=paint("  Stopping for now.", BOLD)):
                 say("  All clear. Run " + paint(_launch(), CYAN)

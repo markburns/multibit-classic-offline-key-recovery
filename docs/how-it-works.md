@@ -67,12 +67,19 @@ months into days.
 <details>
 <summary>See a full run, start to finish</summary>
 
-A full session, start to sweep. Every value below is **made up**: the wallet
-path, the hash, the fragment, the password, and the private key are all invented
-for this example. Yours will differ.
+This is the first demo in the [README](../README.md), as text. A script ran the
+tool against a wallet forged for the demo, and the same script rewrites this
+block whenever the demos are recorded again (`python3 -m demo.record`). The
+wallet holds a public test key that controls nothing, and its password was
+chosen so that the fourth batch finds it. Every value in your own run differs.
 
+The session was being recorded, so the tool stops to say so before it shows the
+password. On your own run that screen does not appear. The colours of the
+separator lines and warnings are left out here.
+
+<!-- demo.cast as text: python3 -m demo.record rewrites this -->
 ```
-$ sh run.sh
+$ python3 recover.py
 
 ================================================================
 MultiBit .key password recovery
@@ -89,21 +96,13 @@ Nothing is sent anywhere.
   it first, then tell you to disconnect before any guessing starts.
 
   ============================================================
-  Where will the coins go?  Plan it now; set it up while the search runs.
-  Safest is off this machine - a wallet here can be emptied by malware.
+  One thing worth lining up now: where the coins will land.
+  The safest destination is a hardware wallet, and those ship in days —
+  if you'll want one, order it now (phone's fine) so it's here in time.
+  You'll also need a sweep wallet (Electrum), and optionally a Tails USB.
+  When the password turns up, we lay out the full plan before you touch
+  anything. Nothing secret happens until then.
 
-    1) A hardware wallet                             - safest
-    2) A wallet on a separate, offline computer
-    3) My own exchange deposit address
-    4) A new wallet on THIS computer
-    5) Something else (type it)
-    6) Decide later - set it up while this runs
-    7) Don't ask, and stop showing this at the start
-
-  choose 1-7: 1
-  Write its recovery seed on paper, kept offline.
-  Destination: a hardware wallet.
-  Set it up while the search runs. We'll confirm it before sweeping.
 
   ============================================================
   Ready to start? [Y/n] Y
@@ -115,25 +114,22 @@ Point me at your MultiBit Classic .key file. It's usually inside your
 backup at:  ...-data/key-backup/yourwallet-*.key
 Work on a COPY. I only read it - I never change or send it.
 
-  Path to your .key file: ~/wallets/mywallet-20200115.key
+  Tip: drag the file from Finder into this window to drop its
+  path in, then press Enter. Or paste it (Cmd-V).
+
+Path to your .key file: demo-wallet.key
 
   Done. I saved this one line to 'hash.txt':
-    $multibit$1*a1b2c3d4e5f60718*00112233445566778899aabbccddeefffedcba98765432100123456789abcdef
-  It's a salt and the first 32 bytes of the encrypted file: what
-  hashcat needs to test guesses against. There's no password in it.
-  Keep it as private as the .key file all the same. Once the password
-  is known, those 32 bytes give away most of your first private key.
+    $multibit$1*bf9633902baaaf64*063e7141e1b6f1e7b72354ccd7747f8d14380150ebffa30dba57642120cc9ac0
+  That's just a salt and a scrambled chunk - not your password,
+  not your key. It's what hashcat needs to test guesses against.
+  Press Enter for the next step, or 'b' to go back:
 
 ================================================================
 Step 2 of 4:  get the password list (rockyou)
 ================================================================
   Found rockyou.txt already in this folder. Using it.
-
-  ============================================================
-  The password list is ready. Nothing from here needs the internet
-  until you send the coins at the very end.
-  Switch Wi-Fi off now, and unplug any network cable.
-  Offline? Press Enter.
+  Press Enter for the next step, or 'b' to go back:
 
 ================================================================
 Step 3 of 4:  the bits you remember (optional but powerful)
@@ -145,19 +141,64 @@ the password list and with common endings.
 Press Enter on an empty line when you're done. Or just press Enter now
 to skip this and rely on the password list alone.
 
-  fragment #1 (or Enter to finish): monkey
+  fragment #1 (or Enter to finish): hunter
   fragment #2 (or Enter to finish):
 
   Reading the endings real passwords use most, from your word list...
   I'll try each fragment with these common endings (and the % of words
   in your list that end that way - evidence, not a hunch):
-    1 (5.0%)   123 (1.3%)   2 (1.3%)   12 (0.9%)   3 (0.9%)
+    2 (10.0%)
   Add your own endings too - a year like 2013, or something like !@
   (comma separated, or Enter to keep just those):
-  Built frags.txt with 42 variations (case, o-to-0, endings).
+  Built frags.txt with 6 variations (case, o-to-0, endings).
 
 ================================================================
-Step 4 of 4:  try to recover the password
+Before you go offline
+================================================================
+  Once you disconnect, web pages won't open. So do everything that needs
+  the internet NOW, while you still have it:
+
+  ============================================================
+   • Open the guide pages below and leave them open, or save them.
+     Offline, these links are dead - you'll want them during the sweep:
+       - Sweep a private key in Electrum  (Wallet > Private keys > Sweep)
+         https://electrum.readthedocs.io/en/latest/faq.html
+       - Electrum on Tails  (the built-in one is old; this covers the current one)
+         https://electrum.readthedocs.io/en/latest/tails.html
+       - Tails: the Electrum guide  (opening it, backing up your seed outside Tails)
+         https://tails.net/doc/anonymous_internet/electrum/
+       - Tails: download, verify, and install to a USB stick
+         https://tails.net/
+   • Install your sweep wallet (Electrum), and make a Tails USB if
+     you'll use one.
+   • Write down a receive ADDRESS you control. A hardware wallet is
+     the safest place for the coins to land.
+
+  ============================================================
+  The password list is already here, and the guessing itself needs no
+  internet. Nothing secret happens until the password is found.
+
+  ============================================================
+  When the password turns up, you unlock the private key and sign -
+  the one sensitive part. Where do you want to do that?
+
+   1  Here on this machine. Simplest. You go offline now and do it
+      all here. Fine if you accept that if this machine ever had malware,
+      your key and password were on it.
+   2  On a clean Tails machine. Safest. You still crack here (Tails
+      can't - no GPU), then carry the password on paper and your .key on a
+      USB to Tails, and run python3 recover.py --reveal there.
+
+  1 (here) or 2 (clean machine)?  [1] 1
+
+  ============================================================
+  You'll do everything on this machine, so it stays offline from here.
+  Switch Wi-Fi off now, and unplug any network cable.
+  I'll re-check you're still offline before anything secret shows.
+  Offline? Press Enter.
+
+================================================================
+Try the common shapes first
 ================================================================
 I'll go through batches of password guesses from most to least likely,
 showing how big each batch is before it runs. If one works we stop. You
@@ -170,115 +211,116 @@ How to read each batch:
 
   ============================================================
 ▸ Batch 1: a chunk you remember, then up to 4 digits (a year or PIN).
-    e.g. monkey2013, monkey07, monkey1984
-  ≈ 360.0K guesses  ·  est. under a second
-    $ hashcat -m 22500 hash.txt -a 6 frags.txt ?d?d?d?d --potfile-disable --logfile-disable --status --status-json --status-timer 1
-  Run it? [Y/n] y
-  working 100.0%   |   360.0K / 360.0K guesses   |   speed shows a few seconds in   |   ~0s left
+    e.g. hunter2013, hunter07, hunter1984
+  ≈ 60.0K guesses  ·  speed shows a few seconds in
+    $ hashcat -m 22500 hash.txt -a 3 chunk-masks.hcmask --potfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbr072799494c72cb1f --restore-file-path .recover-runs/mbr072799494c72cb1f.restore
+  Run it? [Y/n] Y
+  working 100.0%   |   60.0K / 60.0K guesses
   no match - next
 
   ============================================================
 ▸ Batch 2: a chunk you remember, then one or two symbols.
-    e.g. monkey!, monkey!@, monkey#
-  ≈ 39.2K guesses  ·  est. under a second
-    $ hashcat -m 22500 hash.txt -a 6 frags.txt ?s?s --potfile-disable --logfile-disable --status --status-json --status-timer 1
-  Run it? [Y/n] y
-  working 100.0%   |   39.2K / 39.2K guesses   |   speed shows a few seconds in   |   ~0s left
+    e.g. hunter!, hunter!@, hunter#
+  ≈ 6.5K guesses  ·  speed shows a few seconds in
+    $ hashcat -m 22500 hash.txt -a 3 chunk-masks.hcmask --potfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbr9459988c12d164d6 --restore-file-path .recover-runs/mbr9459988c12d164d6.restore
+  Run it? [Y/n] Y
+  working 100.0%   |   6.5K / 6.5K guesses
   no match - next
 
   ============================================================
 ▸ Batch 3: a chunk you remember, then a word from the list.
-    e.g. monkeysunshine, monkeydragon, monkeylondon
-  ≈ 515.3M guesses  ·  est. 5 seconds
-    $ hashcat -m 22500 hash.txt -a 0 rockyou.txt -r frags-prepend.rule --potfile-disable --logfile-disable --status --status-json --status-timer 1
-  Run it? [Y/n] y
-  working  70.8%   |   364.8M / 515.3M guesses   |   54.1M passwords/sec   |   ~3s left
+    e.g. huntersunshine, hunterdragon, hunterlondon
+  ≈ 60 guesses  ·  speed shows a few seconds in
+    $ hashcat -m 22500 hash.txt -a 0 rockyou.txt -r frags-prepend.rule --potfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbr25abe0463724c99f --restore-file-path .recover-runs/mbr25abe0463724c99f.restore
+  Run it? [Y/n]
+  working 100.0%   |   60 / 60 guesses
+  no match - next
+
+  ============================================================
+▸ Batch 4: one chunk you remember, then another chunk.
+    e.g. hunterhunter, hunterhunter, hunterhunter
+  ≈ 36 guesses  ·  speed shows a few seconds in
+    $ hashcat -m 22500 hash.txt -a 0 frags.txt -r frags-prepend.rule --potfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbrc71a7704185b3105 --restore-file-path .recover-runs/mbrc71a7704185b3105.restore
+  Run it? [Y/n]
+  working 100.0%   |   36 / 36 guesses
+  no match - next
+
+  ============================================================
+▸ Batch 5: every password in the list, as-is.
+    e.g. sunshine, liverpool, butterfly
+  ≈ 10 guesses  ·  speed shows a few seconds in
+    $ hashcat -m 22500 hash.txt -a 0 rockyou.txt --potfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbrdb154d0866b617a0 --restore-file-path .recover-runs/mbrdb154d0866b617a0.restore
+  Run it? [Y/n]
+  working 100.0%   |   10 / 10 guesses
   🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌
 
 ================================================================
 FOUND IT
 ================================================================
-  Your password is:   monkeyfootball
+  The password is found. 🎉
+  It stays on this computer - in memory, not saved, not sent anywhere.
 
   ============================================================
-  Shown here only. It was NOT written to any file.
-  Write it on paper now, then press Enter.
 
   ============================================================
-  Before you move the coins, get this computer off the network.
-  Switch Wi-Fi off, and unplug any network cable.
-  Offline? Press Enter.
+  About to put your PASSWORD and PRIVATE KEY (they control the coins) on screen.
+  Answer yes only if each is true. The first 'no' stops it - nothing shows.
 
-  ============================================================
-  At the start you planned to send to: a hardware wallet.
-  Still the plan? [Y/n] y
+  Camera and phones away from the screen? [y/N] y
+  Screen-share, calls, and recording all off? [y/N] y
+  TV and second-display mirroring off? [y/N] y
+  Alone, with no one able to read over your shoulder? [y/N] y
 
-  ============================================================
-  Moving the coins. You 'sweep' the old private key: one
-  transaction that empties it into the wallet you chose. The key signs
-  once, in memory, then it's done.
-  Ready? Press Enter.
+  Your password - the one the search found.
+  ON SCREEN ONLY, not saved.
 
-  ============================================================
-  Show your private key here now (on screen only) for the sweep? [y/N] y
-  Path to your .key file: ~/wallets/mywallet-20200115.key
+    hunter2
 
   Your private key(s) - WIF format, starting L/K/5.
-  ON SCREEN ONLY, not saved. Paste into Electrum's Sweep box:
+  ON SCREEN ONLY, not saved. Paste into your wallet's Sweep box:
 
-    L4mXp2qR7sT9vWcZ3bN6dF8gH1jK5nQ4rS7tU2wX9yZ3aB6cD8eF
-
-  ============================================================
-  Keep it on screen for the sweep below. Clear the screen (type:  clear )
-  once the coins have moved.
-  Got the key? Press Enter for the sweep.
+    L4rK9tWxYpQmZnBvCdEfGhJaKmSoTuVwXyZ23456789abcdefghij
 
   ============================================================
-  Now sweep it in Electrum (https://electrum.org), one step at a time.
+  SIGN - you do this in your wallet, still offline. One step at a time.
 
-  1. Open your destination wallet in Electrum. (Exchange or offline
-     address? Open a new wallet here, then forward the balance to it.)
-     Open? Press Enter.
-
-  ============================================================
-  2. Wallet menu -> Private keys -> Sweep.
-     Found the Sweep box? Press Enter.
-
-  ============================================================
-  3. Paste the private key, choose a fee, and create the transaction -
-     but do NOT broadcast it yet.
-     Transaction created? Press Enter.
-
-  ============================================================
-  4. Check the destination matches your wallet's address, character for
-     character - address-swapping malware changes it.
-     Checked it, character for character? Press Enter.
-
-  ============================================================
-  Broadcast it without putting this computer online.
-  The signed transaction is NOT secret: it only moves the coins to your
-  address and holds no private key. So carry it out by QR or USB and
-  send it from somewhere else.
-
-  How will you broadcast it?
-    1) Android phone
-    2) iPhone
-    3) USB stick to another computer
-  choose 1-3 (or Enter to sort it out later): 2
-
-  Save the signed transaction, AirDrop yourself its hex, and open
-  https://mempool.space/tx/push in Safari. Paste the hex into the box
-  there and tap Broadcast transaction. (iOS has no Electrum, and PSBT
-  apps can't read Electrum's sweep, so the hex is the way.)
+  1. Open your wallet's sweep tool:
+       Electrum:  Wallet ▸ Private keys ▸ Sweep
+         https://electrum.readthedocs.io/en/latest/faq.html
+       Sparrow:   Tools ▸ Sweep Private Key
+         https://sparrowwallet.com/docs/
+     Sweep tool open? Press Enter.
+  2. Paste the private key shown above into the sweep box.
+     Pasted? Press Enter.
+  3. Set the destination to your OWN receive address, then check it.
+  Destination matches your address, character for character? [y/N]
+     Don't sign yet. Address-swapping malware rewrites it. Fix the
+     address - a hardware wallet confirms it on its own screen - then yes.
+  Destination matches your address, character for character? [y/N] y
+  4. Read the TOTAL fee, in BTC and in your own currency.
+  Fee read and it looks right? [y/N] y
+  5. Create the transaction - but DON'T send it yet.
+     Transaction created, and NOT sent? Press Enter.
+  Done with the key on screen? Press Enter to wipe it.
 
   ============================================================
-  Broadcast sent? Press Enter.
+  BROADCAST - the signed transaction holds no key, so this part is safe.
+  Broadcast from THIS machine, rather than your phone or another computer? [y/N] y
 
-  Once the transaction confirms, retire the old wallet and this password.
+  ============================================================
+  Careful: this machine had your key and password on it.
+  To broadcast here you turn its wifi back on - the one risky moment.
+  Understand that, and still broadcast from here? [y/N] y
+
+  ============================================================
+  Broadcast it now. Sent? Press Enter.
+  Find it by your receive address on a block explorer. Showing up? Press Enter.
+  Wait for about six confirmations. There yet? Press Enter.
+
+  ============================================================
+  Retire the old wallet. Genuinely glad this worked out. 🎉
 ```
-
-On a terminal the separator lines and key warnings show in colour; piped to a
-file, as here, they come through plain.
+<!-- end of demo.cast -->
 
 </details>
 

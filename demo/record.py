@@ -11,7 +11,8 @@ Each demo runs the real tool from a copy of this checkout against a wallet
 forged for it (demo/forge_wallet.py), with the network denied to that one
 process, so the tool's offline checks pass while this machine stays connected.
 A script types the answers at a human pace, asciinema records the screen, and
-agg turns the recording into the GIF the README shows.
+agg turns the recording into the GIF the README shows. A page in docs/ that
+shows a recording as text (demo/transcript.py lists them) is rewritten from it.
 
 It needs macOS (sandbox-exec is what cuts the network), hashcat, asciinema, agg
 and a rockyou.txt matching CHECKSUMS.txt. By default it looks for the list
@@ -29,7 +30,6 @@ import json
 import os
 import pty
 import random
-import re
 import select
 import shlex
 import shutil
@@ -42,7 +42,7 @@ import termios
 import time
 from pathlib import Path
 
-from demo import forge_wallet, scenarios
+from demo import forge_wallet, scenarios, transcript
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -64,7 +64,7 @@ THEME = {
                 "#707682:#db888a:#afcb92:#d3ac80:#84bcee:#c994df:#7dc0cc:#ffffff"),
 }
 
-ESCAPES = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
+ESCAPES = transcript.ESCAPES
 
 
 class Stuck(Exception):
@@ -292,6 +292,9 @@ def record(name, rockyou, out, quick, keep):
             shutil.copyfile(cast, out / scenario.cast)
             print(f"  {out / scenario.cast}  ({time.monotonic() - started:.0f}s to record)")
             print(f"  {render_gif(scenario, out / scenario.cast)}")
+            page = transcript.refresh(out, scenario.cast)
+            if page:
+                print(f"  {page}")
     finally:
         shutil.rmtree(stage, ignore_errors=True)
 

@@ -220,6 +220,25 @@ def _say_estimate(count):
 # step 1: find hashcat
 # ----------------------------------------------------------------------------
 
+def _hashcat_is_a_windows_program():
+    return sys.platform in ("win32", "cygwin", "msys")
+
+
+def _names_hashcat_goes_by():
+    """The download from hashcat.net holds hashcat.exe for Windows and
+    hashcat.bin for Linux in one folder, so the folder alone does not say
+    which to run."""
+    if _hashcat_is_a_windows_program():
+        return ("hashcat.exe", "hashcat")
+    return ("hashcat", "hashcat.bin")
+
+
+def _say_the_hashcat_net_steps():
+    say("  1. Download the hashcat binaries from https://hashcat.net/hashcat/")
+    say("  2. Unpack them somewhere you'll remember. It is a .7z file.")
+    say("  3. Run me again - I'll ask you for that folder.")
+
+
 def find_hashcat():
     exe = resolve_tool("hashcat")
     if exe:
@@ -232,15 +251,11 @@ def find_hashcat():
     if sys.platform == "darwin":
         say("  1. If you don't have Homebrew yet, install it from https://brew.sh")
         say("  2. Then run:   brew install hashcat")
-    elif sys.platform.startswith("linux"):
-        say("  Run the one that matches your system:")
-        say("     sudo apt install hashcat      (Debian / Ubuntu / Mint)")
-        say("     sudo dnf install hashcat      (Fedora)")
-        say("     sudo pacman -S hashcat        (Arch)")
     else:
-        say("  1. Download the zip from https://hashcat.net/hashcat/")
-        say("  2. Unzip it somewhere you'll remember (your Desktop is fine).")
-        say("  3. Run me again - I'll ask you for that folder.")
+        _say_the_hashcat_net_steps()
+        if not _hashcat_is_a_windows_program():
+            say("  What a Linux system installs for you (apt, dnf) is often older than")
+            say("  version 8, which I can't use.")
     say()
     say("If you already have it, tell me where it is. Otherwise press Enter to")
     say("stop, install it with the steps above, and run me again.")
@@ -249,7 +264,7 @@ def find_hashcat():
         sys.exit(0)
     p = Path(resolve_input(path))
     if p.is_dir():
-        for name in ("hashcat", "hashcat.exe", "hashcat.bin"):
+        for name in _names_hashcat_goes_by():
             if (p / name).exists():
                 return _accept_hashcat_path(p / name)
     if p.exists():
@@ -269,17 +284,6 @@ def _say_no_resume_note(out=None, paint_as=()):
         (out or say)(paint(line, *paint_as))
 
 
-# hashcat's release notes for 8.0 list fixes that "close security issues in
-# v7.1.2 and earlier", one of them a line of an input file written a byte past
-# its buffer (CVE-2026-68767). The lists and rules this tool builds come from
-# what the person typed and rockyou is fingerprint-checked, which leaves a word
-# list fetched from elsewhere as the file an older hashcat should not be given.
-OLDER_HASHCAT_NOTE = (
-    "  Version 8 also fixed security bugs in how hashcat reads files. With this",
-    "  one, use only word lists from a source you trust. docs/trust.md has more.",
-)
-
-
 def _confirm_hashcat_identity(hashcat):
     """hashcat is the one program here that isn't this tool's own code, and it
     runs with the person's full access. We can't vouch for it, so show which
@@ -287,7 +291,11 @@ def _confirm_hashcat_identity(hashcat):
     publisher's, and stop if that file later changes underneath us. The
     fingerprint covers the executable only, not the kernels it loads, and it
     lives in the working folder - a tripwire for a swapped binary, not proof
-    that the first one seen was genuine."""
+    that the first one seen was genuine.
+
+    Only a hashcat this tool will run is remembered. One it refuses as too
+    old never ran a batch, and the hashcat installed in its place should be
+    met as new and not as a swap."""
     path = str(Path(hashcat).resolve())
     try:
         seen = {"path": path, "sha256": sha256_of(path)}
@@ -319,34 +327,65 @@ def _confirm_hashcat_identity(hashcat):
         if not yesno("  Did you change hashcat yourself? Run the new one?", default_yes=False):
             say("  Stopping. Nothing was run.")
             sys.exit(1)
-    prefs["hashcat"] = seen
-    save_prefs(prefs)
-    if not can_resume(hashcat):          # asked only now: it runs the file just shown
-        _say_no_resume_note()
-        for line in OLDER_HASHCAT_NOTE:
-            say(line)
-        pause("  Noted? Press Enter. ")
+    if can_resume(hashcat):              # asked only now: it runs the file just shown
+        prefs["hashcat"] = seen
+        save_prefs(prefs)
 
 
-def _hashcat_is_a_windows_program():
-    return os.name == "nt" or sys.platform in ("cygwin", "msys")
+def _say_hashcat_would_not_start(hashcat, reason):
+    say(paint("  ⚠  hashcat would not start when I asked it what it can do:", BOLD, RED))
+    say("       " + paint(hashcat, CYAN))
+    said = " ".join(reason.split())
+    for start in range(0, min(len(said), 3 * 72), 72):
+        say("     " + said[start:start + 72])
+    say("  Check that it is the download for this computer, and that it runs when")
+    say("  you start it yourself with --version.")
 
 
-def refuse_a_hashcat_that_reads_its_files_from_here(hashcat):
-    """Before version 8, hashcat for Windows took the folder it was started in
-    as the place its own files live, the library for each hash type among
-    them. Here that is the working folder: either the files are missing and
-    every batch fails, or they are there and are not hashcat's."""
-    if not _hashcat_is_a_windows_program() or can_resume(hashcat):
+def _say_how_to_get_hashcat_8():
+    if sys.platform == "darwin":
+        say("  Get the current one with Homebrew:   " + paint("brew upgrade hashcat", CYAN))
+        say("  If Homebrew did not install this one, remove it and run:")
+        say("     " + paint("brew install hashcat", CYAN))
+    elif _hashcat_is_a_windows_program():
+        # Up to 7.1.2 that folder was where hashcat for Windows took its own
+        # files to live, the library for each hash type among them: missing
+        # here, so every batch fails, or present and not hashcat's.
+        say("  Before version 8, hashcat for Windows also looked for its own files in")
+        say("  the folder it is started from, and I start it in my working folder.")
+        say("  Download the current hashcat from https://hashcat.net/hashcat/ and")
+        say("  run me again with that one.")
+    else:
+        say("  What a Linux system installs for you is often older. To get version 8:")
+        _say_the_hashcat_net_steps()
+        say("  Before step 3, remove the old one, or I will find it again:")
+        say("     " + paint("sudo apt remove hashcat", CYAN) + "     (or however it was installed)")
+
+
+def refuse_a_hashcat_i_cannot_use(hashcat):
+    """Stop over a hashcat that will not start, or is older than version 8.
+
+    hashcat's notes for 8.0 list fixes that "close security issues in v7.1.2
+    and earlier": a line of an input file written a byte past its buffer
+    (CVE-2026-68767), and a restore file whose stored command line was run
+    (CVE-2026-68766), which left no safe way to resume a stopped batch. One of
+    this tool's batches also found nothing on 6.2.6 where 7.1.2 and 8.1.0 found
+    the password, for a reason nobody tracked down. Only version 8 is tested.
+
+    Asking runs hashcat, so this comes after its fingerprint has been read."""
+    if can_resume(hashcat):
         return
     rule()
-    say(paint("  ⚠  This hashcat is older than version 8. On Windows I can't use it.",
-              BOLD, RED))
-    say("  Before version 8, hashcat for Windows looks for its own files in the")
-    say("  folder it is started from. I start it in my working folder, where it")
-    say("  would find none of them, or find files that are not its own.")
-    say("  Download the current hashcat from https://hashcat.net/hashcat/ and")
-    say("  run me again with that one.")
+    reason = why_hashcat_would_not_start(hashcat)
+    if reason is not None:
+        _say_hashcat_would_not_start(hashcat, reason)
+        sys.exit(1)
+    say(paint("  ⚠  This hashcat is older than version 8. I can't use it:", BOLD, RED))
+    say("       " + paint(hashcat, CYAN))
+    say("  Version 8 fixed security bugs in how hashcat reads its files, and it is")
+    say("  the first that can safely pick a stopped batch back up. It is also the")
+    say("  only version I am tested with.")
+    _say_how_to_get_hashcat_8()
     sys.exit(1)
 
 
@@ -1997,7 +2036,7 @@ def run_custom(argv):
         return
     hashcat = find_hashcat()
     _confirm_hashcat_identity(hashcat)
-    refuse_a_hashcat_that_reads_its_files_from_here(hashcat)
+    refuse_a_hashcat_i_cannot_use(hashcat)
     settle_where_hashcat_keeps_its_files(hashcat)
     say("  I'll add the safe defaults (" + paint(_by_hand_flags(), DIM) + ")")
     say("  and log this to runlog.txt. Everything else is exactly what you passed.")
@@ -3494,7 +3533,7 @@ def main():
         return run_custom(sys.argv[1:])
     hashcat = find_hashcat()
     _confirm_hashcat_identity(hashcat)
-    refuse_a_hashcat_that_reads_its_files_from_here(hashcat)
+    refuse_a_hashcat_i_cannot_use(hashcat)
     settle_where_hashcat_keeps_its_files(hashcat)
     if not Path("hash.txt").is_file():
         if "--workshop" in sys.argv[1:]:

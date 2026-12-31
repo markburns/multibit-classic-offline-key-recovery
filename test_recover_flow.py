@@ -1997,35 +1997,6 @@ class HashcatIdentityTests(FlowHarness):
         self.assertEqual(recover_ui.load_prefs()["hashcat"]["sha256"],
                          recover_ui.sha256_of(str(self.hc)))
 
-    def test_an_older_hashcat_is_introduced_with_what_it_cannot_do(self):
-        self.patch("can_resume", lambda hashcat: False)
-        self.drive([])
-        recover_ui._confirm_hashcat_identity(str(self.hc))
-        self.assertIn("starts again from its beginning", self.prose())
-
-    def test_a_hashcat_that_resumes_needs_no_such_note(self):
-        self.drive([])
-        recover_ui._confirm_hashcat_identity(str(self.hc))
-        self.assertNotIn("starts again from its beginning", self.prose())
-
-    def test_an_older_hashcat_is_introduced_with_the_security_fixes_it_lacks(self):
-        # hashcat's notes for 8.0 list fixes that "close security issues in
-        # v7.1.2 and earlier", one of them in reading a line of an input file
-        self.patch("can_resume", lambda hashcat: False)
-        self.drive([])
-        recover_ui._confirm_hashcat_identity(str(self.hc))
-        prose = self.prose()
-        self.assertIn("Version 8 also fixed security bugs in how hashcat reads files", prose)
-        self.assertIn("only word lists from a source you trust", prose)
-        self.assertIn("docs/trust.md", prose)
-        for line in recover_ui.NO_RESUME_NOTE + recover_ui.OLDER_HASHCAT_NOTE:
-            self.assertLessEqual(len(line), 80, line)
-
-    def test_a_current_hashcat_gets_no_warning_about_older_versions(self):
-        self.drive([])
-        recover_ui._confirm_hashcat_identity(str(self.hc))
-        self.assertNotIn("security bugs", self.prose())
-
     def test_the_security_note_is_for_first_sight_and_not_for_every_stopped_batch(self):
         said = []
         recover_ui._say_no_resume_note(out=said.append)
@@ -2035,19 +2006,16 @@ class HashcatIdentityTests(FlowHarness):
         self.drive([])
         order = []
         self.patch("pause", lambda prompt="": order.append("read"))
-        self.patch("can_resume", lambda hashcat: order.append("ran hashcat") or False)
+        self.patch("can_resume", lambda hashcat: order.append("ran hashcat") or True)
         recover_ui._confirm_hashcat_identity(str(self.hc))
         self.assertEqual(order[:2], ["read", "ran hashcat"])
 
-    def test_the_notes_about_an_older_hashcat_wait_to_be_read(self):
-        # a first run clears the screen for its first question straight after
+    def test_a_hashcat_i_will_not_run_is_not_remembered_as_the_one_i_ran(self):
+        # the one installed in its place is then met as new, and not as a swap
         self.patch("can_resume", lambda hashcat: False)
         self.drive([])
-        order = []
-        self.patch("say", lambda msg="": order.append("said"))
-        self.patch("pause", lambda prompt="": order.append("waited"))
         recover_ui._confirm_hashcat_identity(str(self.hc))
-        self.assertEqual(order[-2:], ["said", "waited"])
+        self.assertNotIn("hashcat", recover_ui.load_prefs())
 
     def test_a_current_hashcat_waits_for_one_keypress_only(self):
         self.drive([])
@@ -2056,48 +2024,123 @@ class HashcatIdentityTests(FlowHarness):
         recover_ui._confirm_hashcat_identity(str(self.hc))
         self.assertEqual(len(waits), 1)
 
-    def test_the_note_about_an_older_hashcat_is_not_repeated_every_start(self):
-        self.patch("can_resume", lambda hashcat: False)
-        self.drive([])
-        recover_ui._confirm_hashcat_identity(str(self.hc))
-        self.said.clear()
-        recover_ui._confirm_hashcat_identity(str(self.hc))
-        self.assertEqual(self.said, [])
 
+class WhereToGetHashcatTests(FlowHarness):
+    """What the tool says when it finds no hashcat at all."""
 
-class OlderHashcatOnWindowsTests(FlowHarness):
-    """Before version 8, hashcat on Windows looks for its own files in the
-    folder it is started from, the library for each hash type among them. Here
-    that is the working folder: either they are missing and hashcat cannot
-    work, or they are there and are not hashcat's."""
-
-    def test_on_windows_a_hashcat_older_than_8_is_not_run(self):
-        self.patch("_hashcat_is_a_windows_program", lambda: True)
-        self.patch("can_resume", lambda hashcat: False)
-        self.drive([])
+    def _told_on(self, platform):
+        self.patch("platform", platform, obj=sys)
+        self.patch("resolve_tool", lambda name: None)
+        self.drive([""])
         with self.assertRaises(SystemExit):
-            recover_ui.refuse_a_hashcat_that_reads_its_files_from_here("hc")
-        self.assertIn("older than version 8", self.prose())
-        self.assertIn("https://hashcat.net/hashcat/", self.prose())
+            recover_ui.find_hashcat()
+        return self.prose()
 
-    def test_on_windows_hashcat_8_is_run_with_nothing_said(self):
-        self.patch("_hashcat_is_a_windows_program", lambda: True)
-        self.drive([])
-        recover_ui.refuse_a_hashcat_that_reads_its_files_from_here("hc")
-        self.assertEqual(self.said, [])
+    def test_on_linux_it_is_the_hashcat_net_download(self):
+        # what a Linux system packages is often older than version 8
+        prose = self._told_on("linux")
+        self.assertIn("https://hashcat.net/hashcat/", prose)
+        self.assertNotIn("apt install", prose)
 
-    def test_elsewhere_an_older_hashcat_is_run_with_nothing_said(self):
-        self.patch("_hashcat_is_a_windows_program", lambda: False)
+    def test_on_a_mac_it_is_homebrew(self):
+        self.assertIn("brew install hashcat", self._told_on("darwin"))
+
+    def test_on_windows_it_is_the_hashcat_net_download(self):
+        self.assertIn("https://hashcat.net/hashcat/", self._told_on("win32"))
+
+    def _found_in_the_unpacked_download_on(self, platform):
+        """The hashcat.net download holds the program for Linux and the one
+        for Windows side by side."""
+        self.patch("resolve_tool", lambda name: None)
+        self.patch("platform", platform, obj=sys)
+        unpacked = Path.cwd().parent / (Path.cwd().name + "-hashcat")
+        unpacked.mkdir()
+        self.addCleanup(shutil.rmtree, unpacked, ignore_errors=True)
+        for name in ("hashcat.bin", "hashcat.exe"):
+            (unpacked / name).write_text("a program")
+        self.drive([str(unpacked)])
+        return Path(recover_ui.find_hashcat()).name
+
+    def test_on_linux_the_linux_program_is_taken_from_the_unpacked_folder(self):
+        self.assertEqual(self._found_in_the_unpacked_download_on("linux"), "hashcat.bin")
+
+    def test_on_windows_the_windows_program_is_taken_from_the_unpacked_folder(self):
+        self.assertEqual(self._found_in_the_unpacked_download_on("win32"), "hashcat.exe")
+
+
+class AHashcatICannotUseTests(FlowHarness):
+    """A hashcat older than version 8 is not run, on any system. It cannot
+    pick a stopped batch back up, it lacks the security fixes of 8.0, on
+    Windows it reads its own files from the working folder, and 6.2.6 found
+    nothing with one of the tool's batches. Only version 8 is tested."""
+
+    SYSTEMS = {"a Mac": "darwin", "Linux": "linux", "Windows": "win32"}
+
+    def _refused_on(self, platform, would_not_start=None):
+        self.patch("platform", platform, obj=sys)
         self.patch("can_resume", lambda hashcat: False)
+        self.patch("why_hashcat_would_not_start", lambda hashcat: would_not_start)
+        self.said = []
         self.drive([])
-        recover_ui.refuse_a_hashcat_that_reads_its_files_from_here("hc")
-        self.assertEqual(self.said, [])
+        with self.assertRaises(SystemExit) as stopped:
+            recover_ui.refuse_a_hashcat_i_cannot_use("/usr/bin/hashcat")
+        self.assertEqual(stopped.exception.code, 1)
+        return self.prose()
+
+    def test_a_hashcat_older_than_8_is_not_run_on_any_system(self):
+        for system, platform in self.SYSTEMS.items():
+            with self.subTest(system):
+                prose = self._refused_on(platform)
+                self.assertIn("older than version 8", prose)
+                self.assertIn("/usr/bin/hashcat", prose)
+
+    def test_hashcat_8_is_run_with_nothing_said(self):
+        for system, platform in self.SYSTEMS.items():
+            with self.subTest(system):
+                self.patch("platform", platform, obj=sys)
+                self.drive([])
+                recover_ui.refuse_a_hashcat_i_cannot_use("hc")
+                self.assertEqual(self.said, [])
+
+    def test_on_linux_it_points_at_the_hashcat_net_download(self):
+        prose = self._refused_on("linux")
+        self.assertIn("https://hashcat.net/hashcat/", prose)
+        self.assertNotIn("apt install", prose)
+
+    def test_on_linux_it_says_to_remove_the_old_one_or_it_is_found_again(self):
+        self.assertIn("remove the old one", self._refused_on("linux"))
+
+    def test_on_a_mac_it_points_at_homebrew(self):
+        self.assertIn("brew upgrade hashcat", self._refused_on("darwin"))
+
+    def test_on_windows_it_points_at_the_hashcat_net_download(self):
+        self.assertIn("https://hashcat.net/hashcat/", self._refused_on("win32"))
+
+    def test_a_hashcat_that_would_not_start_is_not_called_old(self):
+        prose = self._refused_on("linux", would_not_start="GLIBC_2.99 not found")
+        self.assertIn("would not start", prose)
+        self.assertIn("GLIBC_2.99 not found", prose)
+        self.assertNotIn("older than version 8", prose)
+
+    def test_only_the_start_of_what_it_printed_is_shown(self):
+        printed = "\n".join(f"line {n} of what it printed, at some length" for n in range(40))
+        prose = self._refused_on("linux", would_not_start=printed)
+        self.assertIn("line 2", prose)
+        self.assertNotIn("line 9", prose)
+
+    def test_no_line_of_either_refusal_is_wider_than_a_terminal(self):
+        for system, platform in self.SYSTEMS.items():
+            for would_not_start in (None, "it printed this"):
+                with self.subTest(system, would_not_start=would_not_start):
+                    self._refused_on(platform, would_not_start)
+                    for line in self.said:
+                        self.assertLessEqual(len(recover_ui._OWN_COLOUR.sub("", line)), 80, line)
 
     def _order_of_checks(self):
         order = []
         self.patch("find_hashcat", lambda: "hc")
         self.patch("_confirm_hashcat_identity", lambda hc: order.append("fingerprint read"))
-        self.patch("refuse_a_hashcat_that_reads_its_files_from_here",
+        self.patch("refuse_a_hashcat_i_cannot_use",
                    lambda hc: order.append("version asked"))
         self.patch("settle_where_hashcat_keeps_its_files", lambda hc: None)
         Path("hash.txt").write_text("$multibit$1*a*b")
@@ -2275,7 +2318,7 @@ class HashcatFilesInTheWorkingFolderTests(FlowHarness):
         order = []
         self.patch("find_hashcat", lambda: "hc")
         self.patch("_confirm_hashcat_identity", lambda hc: order.append("fingerprint read"))
-        self.patch("refuse_a_hashcat_that_reads_its_files_from_here", lambda hc: None)
+        self.patch("refuse_a_hashcat_i_cannot_use", lambda hc: None)
         self.patch("settle_where_hashcat_keeps_its_files", lambda hc: order.append("settled"))
         Path("hash.txt").write_text("$multibit$1*a*b")
         return order

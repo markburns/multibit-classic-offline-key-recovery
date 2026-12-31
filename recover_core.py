@@ -628,6 +628,7 @@ __all__ = [
     "_file_fingerprint", "_signature", "_batch_signature", "_args_seen", "_batch_completed",
     "_batch_cracked", "_batch_crack_position", "_amplifier",
     "restore_path", "resume_flags", "recorded_in_this_folder", "can_resume", "_escape_literal",
+    "why_hashcat_would_not_start",
     "can_keep_its_files_here", "keep_hashcat_files_here", "hashcat_files_are_here",
     "hashcat_files_flags",
     "describe_shape", "_length_choices", "_mask_of", "_enumerate_side", "shape_within",
@@ -748,20 +749,36 @@ def backend_flags(hashcat):
 
 
 _HELP_LISTING = None
+_COULD_NOT_RUN = None
 
 
 def _options_listed(hashcat):
-    """hashcat's own list of its options (asked once), or nothing if it would
-    not start."""
-    global _HELP_LISTING
+    """hashcat's own list of its options (asked once), or nothing if it could
+    not be run at all, which _COULD_NOT_RUN then holds the reason for."""
+    global _HELP_LISTING, _COULD_NOT_RUN
     if _HELP_LISTING is None:
+        _COULD_NOT_RUN = None
         try:
             _HELP_LISTING = subprocess.run(
                 [hashcat, "--help"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, errors="replace", timeout=60).stdout
-        except Exception:
-            _HELP_LISTING = ""
+        except Exception as e:
+            _HELP_LISTING, _COULD_NOT_RUN = "", str(e)
     return _HELP_LISTING
+
+
+def why_hashcat_would_not_start(hashcat):
+    """None for a hashcat that started and listed its options. Otherwise what
+    stood in their place: the system's reason if it could not be run, or
+    whatever it printed.
+
+    A program that will not start lists nothing, so it fails every test of
+    what it can do, as a hashcat that is too old does. This tells the two
+    apart."""
+    listed = _options_listed(hashcat)
+    if "--hash-type" in listed:
+        return None
+    return _COULD_NOT_RUN or listed.strip() or "it printed nothing"
 
 
 def can_resume(hashcat):

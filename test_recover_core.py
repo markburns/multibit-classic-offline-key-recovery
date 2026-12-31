@@ -761,6 +761,43 @@ class CanResumeTests(HashcatAsked, unittest.TestCase):
         self.assertEqual(self.asked, [["hashcat", "--help"]])
 
 
+class WouldNotStartTests(HashcatAsked, unittest.TestCase):
+    """A hashcat that will not start lists no options, so it fails every test
+    of what it can do, as an old one does. It has to be told apart from one."""
+
+    def test_a_hashcat_that_listed_its_options_started(self):
+        self.hashcat_answers("  -m, --hash-type | Num | Hash-type\n" + self.NEW_HELP)
+        self.assertIsNone(recover.why_hashcat_would_not_start("hashcat"))
+
+    def test_an_older_hashcat_started_too(self):
+        self.hashcat_answers("  -m, --hash-type | Num | Hash-type\n" + self.OLD_HELP)
+        self.assertIsNone(recover.why_hashcat_would_not_start("hashcat"))
+
+    def test_what_it_printed_in_place_of_its_options_is_the_reason(self):
+        self.hashcat_answers("hashcat.bin: version `GLIBC_2.99' not found\n")
+        self.assertIn("GLIBC_2.99", recover.why_hashcat_would_not_start("hashcat"))
+
+    def test_a_program_that_cannot_be_run_at_all_gives_the_systems_reason(self):
+        def refuse(cmd, **kw):
+            raise OSError(8, "Exec format error")
+
+        old = recover.subprocess.run
+        recover.subprocess.run = refuse
+        self.addCleanup(setattr, recover.subprocess, "run", old)
+        self.assertIn("Exec format error", recover.why_hashcat_would_not_start("hashcat"))
+        self.assertFalse(recover.can_resume("hashcat"))
+
+    def test_a_program_that_printed_nothing_still_has_a_reason(self):
+        self.hashcat_answers("")
+        self.assertTrue(recover.why_hashcat_would_not_start("hashcat"))
+
+    def test_asking_why_does_not_start_hashcat_a_second_time(self):
+        self.hashcat_answers(self.NEW_HELP)
+        recover.can_resume("hashcat")
+        recover.why_hashcat_would_not_start("hashcat")
+        self.assertEqual(self.asked, [["hashcat", "--help"]])
+
+
 class HashcatFilesHereTests(HashcatAsked, unittest.TestCase):
     """hashcat keeps a cache and session folders of its own, which name the
     word lists it read. From version 8 it can be told where to keep them, and

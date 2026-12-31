@@ -38,6 +38,33 @@ import sys
 
 OWN_MODULES = ("recover_core", "recover_ui", "aes_cbc")
 
+
+class OwnModulesOnly:
+    """Stands where Python keeps its finder for the tool's folder, and passes on
+    a search for one of the tool's own modules and for nothing else."""
+
+    def __init__(self, folder):
+        self.finder = self.pythons_own_finder_for(folder)
+
+    @staticmethod
+    def pythons_own_finder_for(folder):
+        for hook in sys.path_hooks:
+            try:
+                return hook(folder)
+            except ImportError:
+                continue
+        return None
+
+    def find_spec(self, name, target=None):
+        if self.finder is None or name not in OWN_MODULES:
+            return None
+        return self.finder.find_spec(name, target)
+
+    def invalidate_caches(self):
+        if self.finder is not None:
+            self.finder.invalidate_caches()
+
+
 if __name__ == "__main__":
     # What runs has to be the source a person can read. This folder may have
     # come in a download, or on a USB stick from a computer that is not
@@ -48,13 +75,15 @@ if __name__ == "__main__":
     # ignores __pycache__, so a planted one is invisible. With no cache tag
     # Python reads no cache and writes none.
     #
-    # A file named after a standard module, json.py say: the script's folder
-    # is searched first. Moved to the end it is searched last. That is done
-    # only when the launcher's -S has left installed packages out, because
-    # otherwise they would come ahead of the tool's own files.
+    # Any other file Python can import. The script's folder is on the search
+    # path, so json.py there would stand in for the real json, and a name the
+    # standard library asks for and this system lacks (subprocess tries msvcrt
+    # everywhere) would be taken from it wherever it sits on the path. So the
+    # folder answers for the tool's own modules only. This has to happen before
+    # anything else is imported.
     sys.implementation.cache_tag = None
-    if sys.flags.no_site and not (sys.version_info >= (3, 11) and sys.flags.safe_path):
-        sys.path.append(sys.path.pop(0))
+    if not (sys.version_info >= (3, 11) and sys.flags.safe_path):
+        sys.path_importer_cache[sys.path[0]] = OwnModulesOnly(sys.path[0])
 
 import os                         # noqa: E402 - only after the lines above
 

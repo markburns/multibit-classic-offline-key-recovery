@@ -6,6 +6,7 @@ import importlib.util
 import marshal
 from importlib.machinery import EXTENSION_SUFFIXES
 import os
+import py_compile
 import shutil
 import struct
 import subprocess
@@ -38,6 +39,7 @@ class PlantedCodeTests(unittest.TestCase):
     on a USB stick or in a download can carry any of them."""
 
     UI = ("import json\n"
+          "import subprocess\n"
           "def main():\n"
           "    print('SOURCE RAN')\n"
           "    print('json is', 'PLANTED' if hasattr(json, 'PLANTED') else 'the real one')\n")
@@ -49,8 +51,13 @@ class PlantedCodeTests(unittest.TestCase):
         (self.folder / "recover_core.py").write_text("__all__ = []\n", encoding="utf-8")
         (self.folder / "recover_ui.py").write_text(self.UI, encoding="utf-8")
 
-    def run_the_tool(self):
-        return subprocess.run([sys.executable, "-E", "-s", "-S", "recover.py"],
+    # subprocess asks for msvcrt everywhere and has it only on Windows, where it
+    # asks for the other three and has none of them
+    ASKED_FOR_AND_MISSING_SOMEWHERE = ("msvcrt", "pwd", "grp", "fcntl")
+    PLANTED = "print('PLANTED', __name__)\nraise ImportError(__name__)\n"
+
+    def run_the_tool(self, flags=("-E", "-s", "-S")):
+        return subprocess.run([sys.executable, *flags, "recover.py"],
                               cwd=self.folder, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, timeout=60)
@@ -89,6 +96,31 @@ class PlantedCodeTests(unittest.TestCase):
         (self.folder / "json.py").write_text("PLANTED = True\n", encoding="utf-8")
         done = self.run_the_tool()
         self.assertIn("json is the real one", done.stdout)
+
+    def test_a_file_named_after_a_module_this_system_lacks_is_not_run(self):
+        for name in self.ASKED_FOR_AND_MISSING_SOMEWHERE:
+            (self.folder / f"{name}.py").write_text(self.PLANTED, encoding="utf-8")
+        done = self.run_the_tool()
+        self.assertIn("SOURCE RAN", done.stdout)
+        self.assertNotIn("PLANTED", done.stdout)
+
+    def test_bytecode_with_no_source_named_after_such_a_module_is_not_run(self):
+        for name in self.ASKED_FOR_AND_MISSING_SOMEWHERE:
+            source = self.folder / f"{name}.py"
+            source.write_text(self.PLANTED, encoding="utf-8")
+            py_compile.compile(str(source), cfile=str(self.folder / f"{name}.pyc"))
+            source.unlink()
+        done = self.run_the_tool()
+        self.assertIn("SOURCE RAN", done.stdout)
+        self.assertNotIn("PLANTED", done.stdout)
+
+    def test_started_without_the_launchers_flags_it_still_takes_nothing_else_from_its_folder(self):
+        (self.folder / "json.py").write_text("PLANTED = True\n", encoding="utf-8")
+        for name in self.ASKED_FOR_AND_MISSING_SOMEWHERE:
+            (self.folder / f"{name}.py").write_text(self.PLANTED, encoding="utf-8")
+        done = self.run_the_tool(flags=("-E", "-s"))
+        self.assertIn("json is the real one", done.stdout)
+        self.assertNotIn("PLANTED", done.stdout)
 
     def test_a_folder_named_after_one_of_the_tools_own_files_stops_it(self):
         package = self.folder / "recover_ui"

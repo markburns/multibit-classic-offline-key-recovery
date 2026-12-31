@@ -1863,6 +1863,24 @@ class AskSecretTests(unittest.TestCase):
         self.assertEqual(recover_ui.ask_secret("  The password: "), "s3cret")
         self.assertEqual(seen, ["  The password: "])
 
+    def _typed(self, text):
+        old = recover_ui.getpass.getpass
+        recover_ui.getpass.getpass = lambda prompt="": text
+        self.addCleanup(setattr, recover_ui.getpass, "getpass", old)
+
+    def test_a_character_windows_hands_over_in_two_halves_arrives_whole(self):
+        # getpass on Windows reads the keyboard one UTF-16 unit at a time, and
+        # a character outside the first 65,536 is two of them. Left in halves
+        # the text cannot be turned into the bytes a wallet opens with.
+        self._typed("pass\ud83d\ude00word")
+        typed = recover_ui.ask_secret("  The password: ")
+        self.assertEqual(typed, "pass\U0001F600word")
+        self.assertIn("pass\U0001F600word".encode("utf-8"), recover_ui.password_bytes_to_try(typed))
+
+    def test_a_byte_carried_in_the_text_is_left_as_it_is(self):
+        self._typed("caf\udce9")
+        self.assertEqual(recover_ui.ask_secret("  The password: "), "caf\udce9")
+
     def test_it_stops_rather_than_let_the_password_echo(self):
         import warnings
 

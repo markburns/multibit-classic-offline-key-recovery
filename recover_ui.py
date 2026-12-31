@@ -114,6 +114,15 @@ def ask(question):
         sys.exit(0)
 
 
+def _halves_joined(typed):
+    """Each character that arrived in two halves, made whole. getpass on
+    Windows reads the keyboard one UTF-16 unit at a time, and a character
+    outside the first 65,536 (an emoji, a rarer Chinese character) is two of
+    them. Left in halves the text cannot be turned into the bytes a wallet
+    opens with. Everything else comes back as it was typed."""
+    return typed.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")
+
+
 def ask_secret(question):
     """Ask for something that must not be echoed as it is typed, so it never
     lands in the terminal's scrollback or a screen capture."""
@@ -123,7 +132,7 @@ def ask_secret(question):
         # warning is turned into a stop before anything is typed.
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
-            return getpass.getpass(_screen_safe(question)).strip()
+            return _halves_joined(getpass.getpass(_screen_safe(question))).strip()
     except getpass.GetPassWarning:
         say(paint("  I can't hide what you type in this terminal, so I won't ask for", RED))
         say(paint("  the password here.", RED))

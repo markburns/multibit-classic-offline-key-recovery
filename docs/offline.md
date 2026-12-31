@@ -14,7 +14,12 @@ needs no network at all. Here's the air-gapped version:
    `shasum -a 256 rockyou.txt` (Mac) or `sha256sum rockyou.txt` (Linux) must
    print `6dfa76aa0e02303994fd1062d0ac983f0b69ece5474d85a5bba36362e19c1076`.
 2. **Copy the whole folder** (helper, `rockyou.txt`, and your copied `.key`) to a
-   USB stick. Also copy the hashcat installer for the offline machine.
+   USB stick. Also copy the hashcat installer for the offline machine. The
+   offline machine will run what is on that stick, so this step trusts your
+   normal computer. Checking the copy with git on the other side does not
+   help, because the copy brings its own git data
+   ([why](trust.md#run-the-commit-you-read)). If your normal computer may not
+   be clean, see the last paragraph of this page.
 3. **On an offline computer,** one with Wi-Fi off and the cable unplugged,
    install hashcat and run the helper from the stick. It generates the hash and
    does the whole search there. Nothing leaves that machine.

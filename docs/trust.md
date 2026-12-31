@@ -149,7 +149,16 @@ git status --short          # prints nothing if no file was altered
 The [Security audit](security-audit.md) lists the commit each outside review
 looked at.
 
-`git status` says nothing about what `.gitignore` leaves out, and Python's
+Those two commands check a copy you cloned yourself, on the machine you cloned
+it to. They cannot check a folder carried over from a computer you don't
+trust, because that folder brings its own `.git` and git answers from it. One
+command run there marks a changed file so that `git status` and `git diff`
+leave it out. One line in the folder's git settings names a program, and git
+runs it the moment you ask for a status. For a carried folder the check is a
+fresh download on the clean machine, which is what the tool asks for when it
+hands over to one.
+
+`git status` also says nothing about what `.gitignore` leaves out, and Python's
 bytecode cache, `__pycache__`, is on that list. Python runs a module's cached
 bytecode in place of its source whenever the cache carries the source's size
 and timestamp. A cache planted in the folder would run code that neither
@@ -159,22 +168,24 @@ is the case the offline steps exist for. So the tool does three things at start:
 
 - It reads no bytecode cache and writes none. What runs is compiled from the
   `.py` files each time.
-- It searches its own folder last when it loads a standard module, so a
-  `json.py` dropped beside it is never loaded. This one needs the launcher:
-  started as plain `python3 recover.py`, Python searches the script's folder
-  first, as it does by default.
+- It takes nothing from its own folder but its three modules. A `json.py`
+  dropped beside it is never loaded, and neither is a file named after a
+  module that Python asks for and this system lacks: `subprocess` looks for
+  `msvcrt` on every start, and only Windows has one. This holds however the
+  tool is started.
 - It stops if the folder holds a folder or a compiled library named after one
   of its own files, because Python prefers both to the `.py`.
 
 The launchers take the same care with the programs they start. `run.bat` tells
 Windows not to look in the current folder for a program, which it otherwise
 does before anywhere else, and `run.sh` drops any `PATH` entry that leads back
-into the tool's folder. A `python.exe` or `python3` dropped beside them is
-therefore not what runs.
+into the tool's folder and ignores `CDPATH`. A `python.exe` or `python3`
+dropped beside them is therefore not what runs. Every Python they start,
+the one that only reports its version included, gets `-E -s -S`.
 
-None of that helps if a `.py` file itself was changed, which is what the two
-commands above are for. `git status --short --ignored` also lists what the
-plain command leaves out.
+None of that helps if a `.py` file itself was changed. In a copy you cloned
+yourself the two commands above show that, and `git status --short --ignored`
+also lists what the plain command leaves out.
 
 **Read the core.** The code is split so the part you must trust is separate.
 [`recover_core.py`](../recover_core.py) holds everything that reads your wallet,

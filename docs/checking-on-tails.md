@@ -84,8 +84,11 @@ Carry on from 1.3, offline.
 
 In 2.6 the wipe is the prompt that ends `Press Enter to wipe it off this
 screen`. Scroll up afterwards with the mouse wheel or Shift+PageUp. If the key
-is still there, note which terminal Tails opened: the tool sends the sequence
-that clears scrollback, and a terminal is free to ignore it.
+is still there, note which terminal Tails opened. The tool clears the screen
+and then empties the scrollback, in that order because GNOME's terminals clear
+a screen by moving it into the scrollback. That order was checked in tmux and
+has not been tried on a GNOME terminal, so this step is the first real test of
+it.
 
 In 2.7, `\x07` is typed as four characters. It is how the hand-off screen
 writes a byte that cannot be typed, and how the reveal reads one back.

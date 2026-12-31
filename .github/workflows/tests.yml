@@ -79,4 +79,6 @@ jobs:
           hashcat --help | grep -e '--restore' -e '--session'
           hashcat -I
       - name: Run the real-hashcat tests
+        env:
+          SHOW_HASHCAT_OUTPUT: "1"
         run: python -m unittest -v test_recover_integration

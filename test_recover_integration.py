@@ -17,6 +17,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -28,6 +29,10 @@ import recover_ui as ui
 HASHCAT = shutil.which("hashcat")
 OPENSSL = shutil.which("openssl")
 REASON = "needs hashcat and openssl on PATH"
+
+# Set in CI, where a failure cannot be re-run by hand: what hashcat itself said
+# is then in the log beside the test that failed.
+SHOW_HASHCAT_OUTPUT = bool(os.environ.get("SHOW_HASHCAT_OUTPUT"))
 
 # A base58-ish plaintext, so a cracked key decodes to something WIF-shaped - the
 # same shape a real MultiBit key holds.
@@ -75,8 +80,15 @@ def run_cmd(cmd, interrupt_when=None):
                 if interrupt_when and not fired and interrupt_when(done):
                     proc.send_signal(signal.SIGINT)
                     fired = True
+                continue
+            if SHOW_HASHCAT_OUTPUT and piece:
+                print("    hashcat: " + piece, file=sys.stderr)
     proc.stdout.close()
     proc.wait()
+    if SHOW_HASHCAT_OUTPUT:
+        if progress:
+            print("    hashcat: last status " + json.dumps(progress[-1])[:400], file=sys.stderr)
+        print(f"    hashcat exit code {proc.returncode}", file=sys.stderr)
     return proc.returncode, progress, cracked
 
 

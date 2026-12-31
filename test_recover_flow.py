@@ -1888,7 +1888,24 @@ class HashcatIdentityTests(FlowHarness):
         self.patch("pause", lambda prompt="": order.append("read"))
         self.patch("can_resume", lambda hashcat: order.append("ran hashcat") or False)
         recover_ui._confirm_hashcat_identity(str(self.hc))
-        self.assertEqual(order, ["read", "ran hashcat"])
+        self.assertEqual(order[:2], ["read", "ran hashcat"])
+
+    def test_the_notes_about_an_older_hashcat_wait_to_be_read(self):
+        # a first run clears the screen for its first question straight after
+        self.patch("can_resume", lambda hashcat: False)
+        self.drive([])
+        order = []
+        self.patch("say", lambda msg="": order.append("said"))
+        self.patch("pause", lambda prompt="": order.append("waited"))
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertEqual(order[-2:], ["said", "waited"])
+
+    def test_a_current_hashcat_waits_for_one_keypress_only(self):
+        self.drive([])
+        waits = []
+        self.patch("pause", lambda prompt="": waits.append(prompt))
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertEqual(len(waits), 1)
 
     def test_the_note_about_an_older_hashcat_is_not_repeated_every_start(self):
         self.patch("can_resume", lambda hashcat: False)

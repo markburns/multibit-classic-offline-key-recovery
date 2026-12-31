@@ -315,6 +315,7 @@ def _confirm_hashcat_identity(hashcat):
         _say_no_resume_note()
         for line in OLDER_HASHCAT_NOTE:
             say(line)
+        pause("  Noted? Press Enter. ")
 
 
 def _hashcat_is_a_windows_program():

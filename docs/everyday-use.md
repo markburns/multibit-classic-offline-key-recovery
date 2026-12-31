@@ -80,6 +80,11 @@ anything, that a stopped batch starts over.
 Most batches take seconds or minutes, so this costs little. It matters for the
 parked long-shots that run for hours: for those, install hashcat 8 or later.
 
+Run one copy of the tool in a working folder at a time. Two copies write the
+same run log, so a result can land under the wrong batch, and they share the
+restore files. Where hashcat's own files are kept in the working folder, each
+start of the tool also empties them, under a hashcat the other copy is running.
+
 ## The files it makes
 
 Everything stays in a `tmp/` folder inside the directory you run it from (or in

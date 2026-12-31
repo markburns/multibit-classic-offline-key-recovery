@@ -34,9 +34,8 @@ year or PIN), then with one or two symbols.
 
 If it finds the password, it shows it to you the way you'd recognise it, and
 handles the mangling for you when you reveal the private key and sweep. The
-reveal uses the stripped bytes automatically on macOS, Linux and Tails. On
-Windows that byte-exact reveal isn't available, so do the reveal step on a Linux
-or Tails machine (which is the safer place for it anyway).
+reveal uses the stripped bytes automatically on every system, Windows included.
+A clean Linux or Tails machine is still the safer place for that step.
 
 ## What it needs from you
 

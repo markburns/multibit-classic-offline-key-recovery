@@ -109,6 +109,7 @@ The guide is split so you only read the part you need:
 | [If it finds your password](docs/moving-your-coins.md)                 | the sweep, step by step, and how to set the fee on an old wallet                                             |
 | [The home screen and the files it makes](docs/everyday-use.md)         | what every run lands on once you're set up, and what it writes to disk                                       |
 | [Non-Latin and accented passwords](docs/non-latin-passwords.md)        | the MultiBit bug that mangles Japanese, Cyrillic, accents, and the pass that works around it                 |
+| [A password typed on another keyboard](docs/keyboard-layouts.md)       | what a computer set to another country's keyboard layout stored, and the pass that retypes your chunks       |
 | [Choosing a wordlist](docs/wordlists.md)                               | when rockyou isn't enough, and which lists to try next                                                       |
 | [Running hashcat by hand](docs/hashcat-by-hand.md)                     | drive hashcat yourself, with the attack modes and mask tokens explained                                      |
 | [How to trust this](docs/trust.md)                                     | the safety claims, the few functions to read, verifying the download, and the tests                          |

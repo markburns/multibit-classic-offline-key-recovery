@@ -3180,6 +3180,26 @@ class SettingsOfTheWrongKindTests(FlowHarness):
         self.assertIn("hashcat is not the program I ran last time", self.prose())
 
 
+    def test_keyboards_of_the_wrong_kind_read_as_none_picked(self):
+        good = {"system": "windows", "layouts": ["de", "us"], "every": False, "left_out": []}
+        for held in (7, "de", ["de"], {},
+                     dict(good, system="amiga"), dict(good, system=["windows"]),
+                     dict(good, layouts="de"), dict(good, layouts=["de", "narnia"]),
+                     dict(good, layouts=[["de"]]), dict(good, every="yes"),
+                     dict(good, left_out=[["de"]]), dict(good, left_out=[["de", 7]]),
+                     dict(good, left_out="de")):
+            with self.subTest(held=held):
+                recover_ui.save_prefs({"keyboards": held})
+                self.assertIsNone(recover_ui._keyboards())
+
+    def test_keyboards_of_the_right_kind_are_read_back(self):
+        for good in ({"system": "windows", "layouts": ["de", "us"], "every": False,
+                      "left_out": [["de", "us"]]},
+                     {"system": None, "layouts": [], "every": True, "left_out": []}):
+            recover_ui.save_prefs({"keyboards": good})
+            self.assertEqual(recover_ui._keyboards(), good)
+
+
 class TypedNumberTests(FlowHarness):
     """A superscript two passes str.isdigit() and int() refuses it, so each
     prompt that takes a number has to take one for something else."""
@@ -3596,20 +3616,26 @@ class KeyboardQuestionTests(FlowHarness):
         self.assertNotIn("keyboards", recover_ui.load_prefs())
         self.assertNotIn("Which system", self.prose())
 
-    def test_yes_asks_the_system_and_the_places_then_proposes_the_mix_ups(self):
+    def test_yes_asks_the_system_and_the_places_then_proposes_pairs_of_layouts(self):
         self.drive(["y", "1", "germany", ""])
         choice = recover_ui._ask_keyboards()
         self.assertEqual(choice, {"system": "windows", "layouts": ["de", "de-mac", "us"],
                                   "every": False, "left_out": []})
         self.assertEqual(recover_ui.load_prefs()["keyboards"], choice)
         self.assertEqual(self.picked(), self.GERMAN_ON_WINDOWS)
-        self.assertIn("German keys, computer set to US English", self.prose())
-        self.assertIn("US English keys, computer set to German", self.prose())
+        self.assertIn("1 German and German (Mac)", self.prose())
+        self.assertIn("2 German and US English", self.prose())
+        self.assertIn("3 German (Mac) and US English", self.prose())
 
-    def test_each_proposed_mix_up_shows_what_it_does_to_a_few_keys(self):
+    def test_each_proposed_pair_shows_what_it_does_to_a_few_keys(self):
         self.drive(["y", "1", "germany", ""])
         recover_ui._ask_keyboards()
-        self.assertIn('Qwertz2" arrives as Qwerty2@', self.prose())
+        self.assertIn('the keys for Qwertz2" type Qwerty2@', self.prose())
+
+    def test_a_pair_is_shown_the_way_round_the_system_allows(self):
+        self.drive(["y", "1", "germany", ""])
+        recover_ui._ask_keyboards()
+        self.assertIn("the keys for |{ type {[", self.prose())
 
     def test_the_places_are_listed_by_number_to_pick_from(self):
         self.drive(["y", "", "3", ""])
@@ -3617,23 +3643,27 @@ class KeyboardQuestionTests(FlowHarness):
         self.assertIn("3 Netherlands", self.prose())
         self.assertEqual(recover_ui.load_prefs()["keyboards"]["layouts"], ["us-intl", "us", "nl"])
 
-    def test_no_mix_up_sets_the_computer_to_a_layout_its_system_lacks(self):
-        self.drive(["y", "1", "uk", ""])
+    def test_us_international_is_explained_where_it_is_proposed(self):
+        self.drive(["y", "", "netherlands", ""])
         recover_ui._ask_keyboards()
-        self.assertNotIn("computer set to UK English (Mac)", self.prose())
-        self.assertIn("UK English (Mac) keys, computer set to UK English", self.prose())
+        self.assertIn("wait for the next key", self.prose())
 
-    def test_a_proposed_mix_up_can_be_left_out_by_its_number(self):
-        self.drive(["y", "1", "germany", "2, 3"])
+    def test_us_international_is_not_explained_where_it_is_not_proposed(self):
+        self.drive(["y", "", "germany", ""])
+        recover_ui._ask_keyboards()
+        self.assertNotIn("wait for the next key", self.prose())
+
+    def test_a_proposed_pair_can_be_left_out_by_its_number(self):
+        self.drive(["y", "1", "germany", "1, 3"])
         choice = recover_ui._ask_keyboards()
-        self.assertEqual(choice["left_out"], [["de-mac", "de"], ["de-mac", "us"]])
+        self.assertEqual(choice["left_out"], [["de", "de-mac"], ["de-mac", "us"]])
         self.assertEqual(self.picked(), [("de", "us"), ("us", "de")])
 
-    def test_a_number_that_is_no_mix_up_is_asked_for_again(self):
-        self.drive(["y", "1", "germany", "9", "x", "4"])
+    def test_a_number_that_is_no_pair_is_asked_for_again(self):
+        self.drive(["y", "1", "germany", "9", "x", "2"])
         choice = recover_ui._ask_keyboards()
-        self.assertEqual(choice["left_out"], [["us", "de"]])
-        self.assertIn("from 1 to 4", self.prose())
+        self.assertEqual(choice["left_out"], [["de", "us"]])
+        self.assertIn("from 1 to 3", self.prose())
 
     def test_a_place_i_do_not_know_is_asked_for_again(self):
         self.drive(["y", "", "narnia, germany", "germany", ""])
@@ -3650,7 +3680,8 @@ class KeyboardQuestionTests(FlowHarness):
     def test_the_offer_to_widen_is_made_with_the_proposal(self):
         self.drive(["y", "1", "germany", ""])
         recover_ui._ask_keyboards()
-        self.assertIn("If none of these is it, I'll offer to try every layout I know",
+        count = len(recover_ui.keyboard_layouts.LAYOUTS)
+        self.assertIn(f"If none of these is it, I'll offer to try all {count} layouts I know",
                       self.prose())
 
     def test_saying_no_later_forgets_the_keyboards_picked_before(self):
@@ -3760,8 +3791,8 @@ class KeyboardPassTests(FlowHarness):
     def test_a_miss_offers_every_other_layout_and_runs_them_on_a_yes(self):
         self.remember(["crazy"], ["de", "us"])
         self.assertIsNone(self.the_pass(["y"]))
-        others = len(recover_ui.keyboard_layouts.every_mixup()) - 2
-        self.assertIn(f"{others} more mix-ups", self.prose())
+        count = len(recover_ui.keyboard_layouts.LAYOUTS)
+        self.assertIn(f"Try all {count} layouts I know, each against every other?", self.prose())
         self.assertEqual(len(self.ran), 8)
         self.assertIn(b"crqwy", self.ran[4][3])
         self.assertIn(b"crayz", self.ran[4][3])
@@ -3780,14 +3811,15 @@ class KeyboardPassTests(FlowHarness):
     def test_there_is_nothing_to_widen_to_when_every_layout_was_tried(self):
         self.remember(["crazy"], [], every=True)
         self.assertIsNone(self.the_pass())
-        self.assertNotIn("more mix-ups", self.prose())
+        self.assertNotIn("each against every other", self.prose())
         self.assertEqual(len(self.ran), 4)
 
     def test_only_layouts_the_system_has_are_widened_to(self):
         self.remember(["crazy"], ["de", "us"], system="windows")
         self.the_pass(["y"])
-        others = len(recover_ui.keyboard_layouts.every_mixup("windows")) - 2
-        self.assertIn(f"{others} more mix-ups", self.prose())
+        every = len(recover_ui.keyboard_layouts.every_mixup("windows"))
+        self.assertLess(every, len(recover_ui.keyboard_layouts.every_mixup()))
+        self.assertIn(f"Retyping your chunks for {every} mix-ups", self.prose())
 
     def test_a_pass_hashcat_stopped_in_is_not_called_a_miss_and_is_not_widened(self):
         self.remember(["crazy"], ["de", "us"])
@@ -3795,14 +3827,14 @@ class KeyboardPassTests(FlowHarness):
         self.assertIsNone(self.the_pass())
         self.assertIn("hashcat stopped one of those batches", self.prose())
         self.assertNotIn("No match from the keyboard pass", self.prose())
-        self.assertNotIn("more mix-ups", self.prose())
+        self.assertNotIn("each against every other", self.prose())
 
     def test_chunks_no_mix_up_changes_run_nothing_and_go_on_to_the_offer(self):
         self.remember(["hello"], ["de", "us"])
         self.assertIsNone(self.the_pass(["n"]))
         self.assertEqual(self.ran, [])
         self.assertIn("None of those mix-ups changes your chunks", self.prose())
-        self.assertIn("more mix-ups", self.prose())
+        self.assertIn("each against every other", self.prose())
 
     def test_with_no_chunks_the_parts_to_retype_are_asked_for(self):
         prefs = {"keyboards": {"system": None, "layouts": ["de", "us"], "every": False,
@@ -3839,13 +3871,13 @@ class KeyboardPassTests(FlowHarness):
         self.assertEqual(recover_ui.load_prefs()["keyboards"]["layouts"], ["de", "us"])
         self.assertEqual(len(self.ran), 4)
 
-    def test_a_mix_up_left_out_is_not_tried(self):
-        self.remember(["2013"], ["fr", "us"])
+    def test_a_pair_left_out_is_tried_neither_way_round(self):
+        self.remember(["crazy"], ["fr", "us", "de"])
         prefs = recover_ui.load_prefs()
-        prefs["keyboards"]["left_out"] = [["fr", "us"]]
+        prefs["keyboards"]["left_out"] = [["fr", "us"], ["fr", "de"]]
         recover_ui.save_prefs(prefs)
         self.the_pass(["n"])
-        self.assertEqual(self.ran[0][3], [b"\xe9\xe0&\""])
+        self.assertEqual(self.ran[0][3], [b"CRAYZ", b"Crayz", b"crayz"])
 
 
 class KeyboardPassIsReachedTests(FlowHarness):

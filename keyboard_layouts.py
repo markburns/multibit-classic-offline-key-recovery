@@ -74,7 +74,7 @@ LAYOUTS = {
         plain=("`1234567890-=", "qwertyuiop[]", "asdfghjkl;'\\", "\\zxcvbnm,./"),
         shift=("~!@#$%^&*()_+", "QWERTYUIOP{}", "ASDFGHJKL:\"|", "|ZXCVBNM<>?")),
     "us-intl": _layout(
-        "US International (dead keys)", ANY,
+        "US International", ANY,
         plain=(GRAVE + "1234567890-=", "qwertyuiop[]", "asdfghjkl;" + ACUTE + "\\",
                "\\zxcvbnm,./"),
         shift=(TILDE + "!@#$%" + CIRCUMFLEX + "&*()_+", "QWERTYUIOP{}",
@@ -551,10 +551,12 @@ def every_mixup(system=None):
     return mixups(LAYOUTS, system)
 
 
-def describe(mixup):
-    pressed_as, set_to = mixup
-    return (f"keys pressed as for {layout_name(pressed_as)}, "
-            f"computer set to {layout_name(set_to)}")
+def pairs(layouts, system=None):
+    """Each two of these layouts, once, that the system could have mixed up
+    one way round or the other."""
+    layouts = list(dict.fromkeys(layouts))
+    return [(one, other) for at, one in enumerate(layouts) for other in layouts[at + 1:]
+            if runs_on(one, system) or runs_on(other, system)]
 
 
 def retyped(texts, pairs, system=None):
@@ -581,18 +583,23 @@ def keys_retyped(characters, pairs, system=None):
     return sorted(typed)
 
 
+# Qwerty2@ on a US keyboard, then caf'e and "e, which a dead key changes, then
+# the keys that differ between two layouts with the same letters.
 _EXAMPLE_KEYS = (
     ((_SHIFT, 13), (_PLAIN, 14), (_PLAIN, 15), (_PLAIN, 16), (_PLAIN, 17), (_PLAIN, 18),
      (_PLAIN, 2), (_SHIFT, 2)),
     ((_PLAIN, 40), (_PLAIN, 25), (_PLAIN, 28), (_PLAIN, 35), (_PLAIN, 15)),
     ((_SHIFT, 35), (_PLAIN, 15)),
-    ((_PLAIN, 0), (_PLAIN, 12), (_PLAIN, 36)),
+    ((_PLAIN, 6), (_PLAIN, 8), (_PLAIN, 12), (_PLAIN, 36)),
+    ((_PLAIN, 0), (_SHIFT, 0), (_PLAIN, 37), (_SHIFT, 37)),
+    ((_THIRD, 7), (_THIRD, 8)),
 )
 
 
 def example_of(mixup, system=None):
     """(what the person meant, what the computer received) for a few keys
-    this mix-up changes, or None where none of the sample keys differ."""
+    this mix-up changes, or None where none of the sample keys differ: two
+    layouts that part only in which keys type something with AltGr."""
     pressed_as, set_to = mixup
     for presses in _EXAMPLE_KEYS:
         meant = sorted(_typed_by(presses, pressed_as, system), key=len)

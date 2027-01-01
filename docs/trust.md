@@ -245,6 +245,10 @@ Windows box or a minimal Tails. It's small, decryption-only, and
 (FIPS-197 and NIST CBC vectors) and, where `openssl` happens to be installed,
 cross-checks a full decrypt against it.
 
+[`keyboard_layouts.py`](../keyboard_layouts.py) is tables of keyboard layouts
+and the functions that work out what one layout types for the keys of another.
+It imports `unicodedata` and nothing else, reads no file and starts nothing.
+
 [`recover_ui.py`](../recover_ui.py) is the prompts, menus and flow; it calls the
 core to do anything sensitive (and writes `hash.txt` from what `extract_hash`
 returns). The long on-screen wording lives as plain text in

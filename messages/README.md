@@ -19,4 +19,5 @@ exactly what is shown and when.
 | `step4-batches.txt` | Step 4, introducing the batches of guesses |
 | `shape-intro.txt`   | the "describe the shape of your password" helper |
 | `nonlatin.txt`      | the MultiBit non-Latin password fix, explaining the bug |
+| `keyboard.txt`      | the keyboard pass, explaining what a layout mix-up does |
 | `no-luck.txt`       | the end screen when nothing matched this round |

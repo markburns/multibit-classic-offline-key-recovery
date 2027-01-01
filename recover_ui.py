@@ -1301,7 +1301,7 @@ def _keys_meant(pw):
     if any(chunk in received.lower() for chunk in chunks):
         return None
     for mixup in _mixups_picked(keyboards):
-        for meant in keyboard_layouts.pressed_for(received, mixup, keyboards.get("system")):
+        for meant in keyboard_layouts.pressed_for(received, mixup, keyboards["system"]):
             if any(chunk in meant.lower() for chunk in chunks):
                 return mixup, meant
     return None
@@ -1314,8 +1314,8 @@ def _say_which_keys_were_meant(pw):
     (pressed_as, set_to), meant = found
     say()
     say("  This is what a computer set to " + paint(keyboard_layouts.layout_name(set_to), BOLD))
-    say("  receives for the keys that type this on a "
-        + paint(keyboard_layouts.layout_name(pressed_as), BOLD) + " keyboard:")
+    say("  receives for the keys that type this on the "
+        + paint(keyboard_layouts.layout_name(pressed_as), BOLD) + " layout:")
     say("    " + paint(meant, BOLD))
     say("  So the password you remember was right, and the keyboard setting changed")
     say("  what was stored. The line to write down is still the first one.")
@@ -2750,25 +2750,35 @@ _SYSTEMS_BY_NUMBER = {"1": "windows", "2": "mac", "3": "linux"}
 LAYOUT_WORDS_CAP = 1_000_000
 
 
+def _is_a_layout(ident):
+    return isinstance(ident, str) and ident in keyboard_layouts.LAYOUTS
+
+
 def _keyboards():
-    """The keyboards picked for the keyboard pass, or None when none were."""
+    """The keyboards picked for the keyboard pass, or None when none were.
+    The prefs file is read back from the working folder, which may have
+    arrived from somewhere else, so anything but what _choose_keyboards
+    writes reads as none picked."""
     picked = load_prefs().get("keyboards")
-    return picked if isinstance(picked, dict) else None
+    if not isinstance(picked, dict):
+        return None
+    system, layouts, left_out = (picked.get(key) for key in ("system", "layouts", "left_out"))
+    sound = ((system is None or system in keyboard_layouts.SYSTEMS)
+             and isinstance(layouts, list) and all(map(_is_a_layout, layouts))
+             and isinstance(picked.get("every"), bool)
+             and isinstance(left_out, list)
+             and all(isinstance(pair, list) and len(pair) == 2 and all(map(_is_a_layout, pair))
+                     for pair in left_out))
+    return picked if sound else None
 
 
 def _mixups_picked(keyboards):
-    system = keyboards.get("system")
-    if keyboards.get("every"):
+    system = keyboards["system"]
+    if keyboards["every"]:
         return keyboard_layouts.every_mixup(system)
-    left_out = {tuple(pair) for pair in keyboards.get("left_out", [])}
-    return [mixup for mixup in keyboard_layouts.mixups(keyboards.get("layouts", []), system)
-            if mixup not in left_out]
-
-
-def _keys_and_setting(mixup):
-    pressed_as, set_to = mixup
-    return (f"{keyboard_layouts.layout_name(pressed_as)} keys, "
-            f"computer set to {keyboard_layouts.layout_name(set_to)}")
+    left_out = {frozenset(pair) for pair in keyboards["left_out"]}
+    return [mixup for mixup in keyboard_layouts.mixups(keyboards["layouts"], system)
+            if frozenset(mixup) not in left_out]
 
 
 def _say_the_places():
@@ -2814,32 +2824,40 @@ def _ask_the_places():
         return keyboard_layouts.layouts_of(places)
 
 
-def _say_the_mixups(mixups, system):
-    for number, mixup in enumerate(mixups, 1):
-        line = "  " + paint(f"{number:>2}", BOLD, CYAN) + "  " + _keys_and_setting(mixup)
-        example = keyboard_layouts.example_of(mixup, system)
-        say(line)
+def _the_way_round_to_show(pair, system):
+    one, other = pair
+    return pair if keyboard_layouts.runs_on(other, system) else (other, one)
+
+
+def _say_the_pairs(pairs, system):
+    for number, pair in enumerate(pairs, 1):
+        say("  " + paint(f"{number:>2}", BOLD, CYAN) + "  "
+            + " and ".join(keyboard_layouts.layout_name(ident) for ident in pair))
+        example = keyboard_layouts.example_of(_the_way_round_to_show(pair, system), system)
         if example:
-            say(paint(f"        {example[0]} arrives as {example[1]}", DIM))
+            say(paint(f"        the keys for {example[0]} type {example[1]}", DIM))
 
 
-def _ask_which_to_leave_out(mixups, system):
+def _ask_which_to_leave_out(pairs, system):
     rule()
-    say(paint("  From that, these are the mix-ups I'd try:", BOLD))
-    say("  US English is in there because it is what a computer is set to until")
-    say("  someone changes it.")
+    say(paint("  From that, these are the pairs of keyboards I'd try:", BOLD))
+    say("  Each both ways round: the keys of one pressed with the computer set to")
+    say("  the other. US English is in there because it is what a computer is set")
+    say("  to until someone changes it.")
+    if any("us-intl" in pair for pair in pairs):
+        say("  US International is US English where the keys ' \" ` ~ ^ wait for the next key")
+        say("  and put an accent on it.")
     say()
-    _say_the_mixups(mixups, system)
+    _say_the_pairs(pairs, system)
     say()
-    others = len(keyboard_layouts.every_mixup(system)) - len(mixups)
-    say(f"  If none of these is it, I'll offer to try every layout I know, which is")
-    say(f"  {others} more mix-ups.")
+    say(f"  If none of these is it, I'll offer to try all {len(keyboard_layouts.LAYOUTS)} "
+        f"layouts I know.")
     while True:
         raw = ask("  Enter to try all of these, or the numbers of any to leave out: ")
         numbers = [_number_typed(part) for part in raw.replace(",", " ").split()]
-        if all(number is not None and 1 <= number <= len(mixups) for number in numbers):
-            return [list(mixups[number - 1]) for number in sorted(set(numbers))]
-        say(f"  Type numbers from 1 to {len(mixups)}, or just Enter.")
+        if all(number is not None and 1 <= number <= len(pairs) for number in numbers):
+            return [list(pairs[number - 1]) for number in sorted(set(numbers))]
+        say(f"  Type numbers from 1 to {len(pairs)}, or just Enter.")
 
 
 def _choose_keyboards():
@@ -2854,7 +2872,8 @@ def _choose_keyboards():
         say(f"  Every layout I know, then: {len(_mixups_picked(keyboards))} mix-ups between "
             f"{len(keyboard_layouts.LAYOUTS)} layouts.")
     else:
-        keyboards["left_out"] = _ask_which_to_leave_out(_mixups_picked(keyboards), system)
+        keyboards["left_out"] = _ask_which_to_leave_out(
+            keyboard_layouts.pairs(layouts, system), system)
     prefs = load_prefs()
     prefs["keyboards"] = keyboards
     save_prefs(prefs)
@@ -2869,11 +2888,12 @@ def _ask_keyboards():
     rule()
     say(paint("  Could the computer have been set to another keyboard than the one you", BOLD))
     say(paint("  typed on?", BOLD))
-    say("  A computer reads key presses by its keyboard setting, not by what is")
-    say("  printed on the keys. A laptop bought abroad, a setting that went back to")
-    say("  US English, a Mac keyboard on a PC: the password stored is then not the")
-    say("  one you remember. Some settings also join a quote and a letter into one")
-    say("  accented letter. That is the usual setting in the Netherlands and Brazil.")
+    say("  A computer reads key presses by its keyboard setting, whatever is printed")
+    say("  on the keys. A laptop bought abroad, a setting that went back to US")
+    say("  English, a Mac keyboard on a PC: each stores a different password from")
+    say("  the one you remember. Some settings also join a quote and a letter into")
+    say("  one accented letter. That is the usual setting in the Netherlands and")
+    say("  Brazil.")
     if yesno("  Could that have happened (or not sure)?", default_yes=False):
         return _choose_keyboards()
     prefs = load_prefs()
@@ -2889,9 +2909,8 @@ def _keyboards_for_the_pass(choose):
     if not choose:
         return keyboards
     rule()
-    names = ("every layout I know" if keyboards.get("every") else
-             ", ".join(keyboard_layouts.layout_name(ident)
-                       for ident in keyboards.get("layouts", [])))
+    names = ("every layout I know" if keyboards["every"] else
+             ", ".join(keyboard_layouts.layout_name(ident) for ident in keyboards["layouts"]))
     say("  The keyboards picked so far: " + paint(names, BOLD))
     return keyboards if yesno("  Use these?") else _choose_keyboards()
 
@@ -2947,7 +2966,7 @@ def _layout_batches(chunks, mixups, system):
     if len(words) * len(mixups) > LAYOUT_WORDS_CAP:
         say(paint("  With this many mix-ups the common words are left out: retyping", DIM))
         say(paint("  each for every mix-up would make millions of lines. They are tried", DIM))
-        say(paint("  when you pick the keyboards by country.", DIM))
+        say(paint("  when fewer keyboards are picked.", DIM))
         return batches
     n_words = write_retyped_list(words, mixups, system, LAYOUT_WORDS) if words else 0
     if n_words:
@@ -2991,7 +3010,7 @@ def keyboard_layout_pass(hashcat, wordlist, choose=True):
     banner("Keyboard layout mix-ups")
     say(text("keyboard"))
     keyboards = _keyboards_for_the_pass(choose)
-    system = keyboards.get("system")
+    system = keyboards["system"]
     chunks = _chunks_for_the_pass(wordlist)
     if not chunks:
         rule()
@@ -3007,7 +3026,8 @@ def keyboard_layout_pass(hashcat, wordlist, choose=True):
         rule()
         if ran:
             say("  No match from those mix-ups.")
-        if yesno(f"  Try every layout I know? That is {len(every) - len(mixups)} more mix-ups."):
+        if yesno(f"  Try all {len(keyboard_layouts.LAYOUTS)} layouts I know, each against "
+                 f"every other?"):
             pw, stopped, ran = _run_the_mixups(hashcat, chunks, every, system)
             if pw:
                 return pw

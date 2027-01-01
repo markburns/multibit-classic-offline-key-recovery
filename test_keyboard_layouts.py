@@ -199,9 +199,23 @@ class MixupTests(unittest.TestCase):
         count = len(kb.LAYOUTS)
         self.assertEqual(len(kb.every_mixup()), count * (count - 1))
 
-    def test_a_mix_up_reads_as_a_sentence(self):
-        self.assertEqual(kb.describe(("de", "us")),
-                         "keys pressed as for German, computer set to US English")
+    def test_the_pairs_to_propose_are_each_two_layouts_once(self):
+        self.assertEqual(kb.pairs(["de", "us", "fr", "us"]),
+                         [("de", "us"), ("de", "fr"), ("us", "fr")])
+
+    def test_a_pair_no_system_could_have_mixed_up_is_not_proposed(self):
+        self.assertEqual(kb.pairs(["gb-mac", "de-mac", "us"], "windows"),
+                         [("gb-mac", "us"), ("de-mac", "us")])
+
+    def test_an_example_shows_keys_the_two_layouts_type_differently(self):
+        self.assertEqual(kb.example_of(("de", "us")), ('Qwertz2"', "Qwerty2@"))
+        self.assertEqual(kb.example_of(("us", "us-intl")), ("caf'e", "caf\u00e9"))
+        self.assertEqual(kb.example_of(("be", "fr")), ("\u00a7!-\u00b5", "-_=*"))
+
+    def test_only_the_two_swiss_german_layouts_have_no_example(self):
+        # they part only in which keys type something with AltGr or Option
+        without = [mixup for mixup in kb.every_mixup() if kb.example_of(mixup) is None]
+        self.assertEqual(without, [("ch-de", "ch-mac"), ("ch-mac", "ch-de")])
 
 
 class PlacesTests(unittest.TestCase):

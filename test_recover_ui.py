@@ -1063,6 +1063,18 @@ class SafeSecretTests(unittest.TestCase):
             shown, _ = recover_ui._safe_secret(raw.decode("utf-8", "surrogateescape"))
             self.assertEqual(recover_core.bytes_from_shown(shown), raw, shown)
 
+    def test_bytes_that_are_no_text_come_with_text_multibit_stored_the_same(self):
+        printed = self._capture(lambda: recover_ui._print_password("caf\udce907"))
+        self.assertIn("caf\\xe907", printed)
+        self.assertIn("caf\u00e907", printed)
+        self.assertIn("that line is the one to write", printed)
+        self.assertTrue(recover_ui._reads_back_as("caf\u00e907", "caf\udce907"))
+        self.assertTrue(recover_ui._reads_back_as("caf\\xe907", "caf\udce907"))
+
+    def test_a_password_that_is_text_comes_with_no_second_line(self):
+        printed = self._capture(lambda: recover_ui._print_password("hunter2"))
+        self.assertNotIn("stored as the same bytes", printed)
+
     def test_the_note_on_unprintable_bytes_says_how_to_carry_them(self):
         printed = self._capture(lambda: recover_ui._print_password("caf\udce9"))
         self.assertIn("caf\\xe9", printed)

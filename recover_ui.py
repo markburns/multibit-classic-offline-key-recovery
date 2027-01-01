@@ -946,16 +946,6 @@ def _remembered_texts():
     return texts
 
 
-def _as_the_person_typed_it(stored):
-    """The bytes hashcat found as a password to show and to reveal with. Text
-    is returned only where MultiBit would have stored it as those bytes, or
-    where it is those bytes in UTF-8. Anything else keeps its exact bytes."""
-    typed = as_it_was_typed(stored, _remembered_texts())
-    if stored in (typed.encode("utf-8"), multibit_truncate(typed)):
-        return typed
-    return stored.decode("utf-8", "surrogateescape")
-
-
 def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                interruptible=False, skip=None, quiet=False, on_progress=None, left_out=0):
     """Run one batch of password guesses. Return the cracked password, None
@@ -1080,7 +1070,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                 for piece in raw.replace("\r", "\n").split("\n"):
                     found = _plain_hashcat_found(piece)   # memory only, never logged
                     if found is not None:
-                        password = _as_the_person_typed_it(decode_plain(found))
+                        password = decode_plain(found).decode("utf-8", "surrogateescape")
                         continue
                     piece = piece.strip()
                     if not piece:
@@ -1235,6 +1225,32 @@ def _print_password(pw):
         say(paint("  a byte that could disturb the terminal. Each is written above as \\xNN,", DIM))
         say(paint("  one real byte apiece. Write it down exactly as shown. Typed that way,", DIM))
         say(paint("  here or into --reveal, each \\xNN is read back as that byte.)", DIM))
+    _say_how_the_stored_bytes_read_as_text(pw)
+
+
+def _as_text_multibit_stored_that_way(pw):
+    """Text that MultiBit would have stored as the bytes found, with a
+    remembered chunk put back where it fits, or None where the password is
+    text already or no text can be written down for it."""
+    if not any(0xDC80 <= ord(ch) <= 0xDCFF for ch in pw):
+        return None
+    stored = pw.encode("utf-8", "surrogateescape")
+    typed = as_it_was_typed(stored, _remembered_texts())
+    fits = multibit_truncate(typed) == stored and typed.isprintable() and typed == typed.strip()
+    return typed if fits else None
+
+
+def _say_how_the_stored_bytes_read_as_text(pw):
+    typed = _as_text_multibit_stored_that_way(pw)
+    if not typed:
+        return
+    say()
+    say("  MultiBit kept one byte of each character, and the line above is those")
+    say("  bytes. They are what opens the wallet, so that line is the one to write")
+    say("  down. Typed as text, this is stored as the same bytes:")
+    say("    " + paint(typed, BOLD))
+    say("  It may not be what you first typed: different characters can be stored")
+    say("  as the same byte. Either line opens the wallet here and in --reveal.")
 
 
 def _say_the_paper_will_be_the_only_copy():

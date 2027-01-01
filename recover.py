@@ -36,7 +36,7 @@ Recover a wallet YOU OWN. Keep the computer offline and work on a COPY of the
 
 import sys
 
-OWN_MODULES = ("recover_core", "recover_ui", "aes_cbc")
+OWN_MODULES = ("recover_core", "recover_ui", "aes_cbc", "keyboard_layouts")
 
 
 class OwnModulesOnly:

@@ -55,8 +55,8 @@ MODE = "22500"  # hashcat's number for "MultiBit Classic .key"
 RULES = HERE / "rules" / "mutations.rule"
 
 # Everything the tool generates (hash.txt, the word list, logs, prefs, paused
-# batches) lives in ./tmp under wherever recover.py was launched, so the repo
-# root stays clean and clearing state is one `rm -rf tmp`. Shipped assets
+# batches) lives in ./tmp under the tool's own folder, where it is started, so
+# the repo root stays clean and clearing state is one `rm -rf tmp`. Shipped assets
 # (rules/, messages/) resolve through HERE, so they survive the chdir.
 WORK_DIR = "tmp"
 LAUNCH_DIR = Path.cwd()
@@ -378,11 +378,12 @@ def unsafe_wipe_target(workdir):
     return any(target in anchor.parents for anchor in (HERE, launch))
 
 
-def wipe_workdir(workdir):
+def wipe_workdir(workdir, keep=()):
     """Shred every file under `workdir` (overwrite then unlink) and remove the
     tree. Returns the count of files removed, or -1 if `workdir` is not a safe
     dedicated working folder (see unsafe_wipe_target) and nothing was touched.
-    Idempotent: a missing directory is zero. The caller must not be inside
+    Idempotent: a missing directory is zero. A path in `keep` is left as it
+    is, and so is each folder above it. The caller must not be inside
     `workdir` (chdir out first), or the directory itself can't be removed on
     some systems."""
     workdir = Path(workdir)
@@ -390,7 +391,7 @@ def wipe_workdir(workdir):
         return 0
     if unsafe_wipe_target(workdir):
         return -1
-    return _shred_tree(workdir)
+    return _shred_tree(workdir, keep)
 
 
 def _folders_under(top):
@@ -420,16 +421,18 @@ def _folders_under(top):
         yield folder, files
 
 
-def _shred_tree(top):
+def _shred_tree(top, keep=()):
     """Shred every file under the folder `top` and remove its folders, `top`
     included. A link is removed and never followed, whether it is inside
-    `top` or is `top`. Returns how many files and links went."""
+    `top` or is `top`. A path in `keep` stays, and so the folders above it
+    stay too. Returns how many files and links went."""
     if _is_a_link(top):
         return int(secure_delete(top))
     removed, emptied = 0, []
     for folder, files in _folders_under(top):
         emptied.append(folder)
-        removed += sum(1 for path in files or () if secure_delete(path))
+        removed += sum(1 for path in files or ()
+                       if path not in keep and secure_delete(path))
     for folder in reversed(emptied):
         try:
             folder.rmdir()
@@ -438,23 +441,70 @@ def _shred_tree(top):
     return removed
 
 
-def files_a_wipe_only_removes(workdir):
+def files_a_wipe_only_removes(workdir, keep=()):
     """How many files a wipe of `workdir` will remove without overwriting,
     each for having a second name (_has_a_second_name). A folder the wipe
-    refuses is not searched."""
+    refuses is not searched, and a path in `keep` is not removed at all."""
     if unsafe_wipe_target(workdir):
         return 0
-    return sum(1 for _, files in _folders_under(workdir)
-               for path in files or () if _has_a_second_name(path))
+    return sum(1 for _, files in _folders_under(workdir) for path in files or ()
+               if path not in keep and _has_a_second_name(path))
 
 
-def left_behind(folder):
-    """How many things a wipe of `folder` did not remove: each file still
-    under it, each link (which is not gone into), and each folder that cannot
-    be listed, which counts once for whatever it holds."""
+def left_behind(folder, kept=()):
+    """How many things a wipe of `folder` did not remove and was not told to
+    keep: each file still under it, each link (which is not gone into), and
+    each folder that cannot be listed, which counts once for whatever it
+    holds."""
     if _is_a_link(folder):
         return 1
-    return sum(1 if files is None else len(files) for _, files in _folders_under(folder))
+    return sum(1 if files is None else len([path for path in files if path not in kept])
+               for _, files in _folders_under(folder))
+
+
+KEY_FILE_NAME_HOLDS = ".key"
+_KEY_EXPORT_OPENS_WITH = b"U2FsdGVkX1"      # 'Salted__' in base64
+_KEY_EXPORT_HEAD = 4096
+_UTF8_BYTE_ORDER_MARK = b"\xef\xbb\xbf"
+
+
+def _opens_as_a_key_export(path):
+    """True for a file that starts as a MultiBit Classic key export does,
+    whatever it is called. Only its start is read: the word list that shares
+    the folder is over a hundred megabytes."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(_KEY_EXPORT_HEAD)
+    except OSError:
+        return False
+    if head.startswith(_UTF8_BYTE_ORDER_MARK):
+        head = head[len(_UTF8_BYTE_ORDER_MARK):]
+    return b"".join(head.split()).startswith(_KEY_EXPORT_OPENS_WITH)
+
+
+def _is_a_key_file(path):
+    try:
+        regular = stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+    if not regular or _is_a_link(path):
+        return False
+    return KEY_FILE_NAME_HOLDS in path.name.lower() or _opens_as_a_key_export(path)
+
+
+def key_files_under(workdir):
+    """The wallet key files a wipe of `workdir` would destroy, in the order of
+    their paths: each file with .key in its name, and each that starts as a
+    key export does under any other name. None of them is a working file, and
+    nothing here can tell a copy from the only one there is, so a wipe asks
+    about them on their own.
+
+    A link is left out, since a wipe removes the link and leaves what it
+    leads to. A folder the wipe refuses is not searched."""
+    if unsafe_wipe_target(workdir):
+        return []
+    return sorted(path for _, files in _folders_under(workdir) for path in files or ()
+                  if _is_a_key_file(path))
 
 
 # hashcat keeps files of its own: the kernels it compiled, an entry for each
@@ -603,19 +653,21 @@ __all__ = [
     "ram_workdir_base", "ram_workdir", "in_ram_mode", "current_workdir", "secure_delete", "SHRED_BLOCK",
     "UnsafeWorkdir",
     "unsafe_wipe_target", "wipe_workdir", "files_a_wipe_only_removes", "left_behind",
+    "key_files_under",
     "network_reachable", "PROBE_HOSTS", "ROUTE_PROBES", "forbid_core_dumps",
     "folder_open_to_others", "FOLDER_IGNORES_PERMISSIONS", "FOLDER_OUTSIDE_HOME",
     "sync_service_for", "SYNC_FOLDER_NAMES",
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
     "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",
     "FRAG_ENDINGS_FILE", "MASK_FILE", "growing_mask_keyspace",
-    "RULE_FUNCTIONS_MAX", "chunks_a_rule_can_carry",
+    "RULE_FUNCTIONS_MAX", "chunks_a_rule_can_carry", "count_a_rule_can_carry", "count_no_rule_can_carry",
+    "rule_functions", "ways_too_long_to_wrap",
     "SMALL_BASE", "MALWARE_PHRASE", "THANKS_CONTACT", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
     "read_pinned_checksum", "resolve_tool", "_inside_workdir", "platform_label", "_wants_ignore_opencl",
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file", "_require_https", "unsafe_hashcat_args",
     "SEARCH_LONG_OPTIONS", "SEARCH_SHORT_FLAGS", "SEARCH_SHORT_VALUED",
-    "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
+    "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate", "as_it_was_typed",
     "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best", "bytes_from_shown", "password_bytes_to_try",
     "bytes_a_found_password_may_open_with",
     "WS_CHARSET_HEX", "ws_trailings",
@@ -624,6 +676,7 @@ __all__ = [
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
     "_prepend_rule", "_sample_chunks", "write_prepend_rules", "_mask_escape",
     "_fast_wordmask", "typed_text_in_a_file", "TYPED_MASK_FILE",
+    "chunk_lists_as_multibit_stored", "STORED_CHUNK_LISTS",
     "record_speed", "last_speed", "human_duration",
     "_file_fingerprint", "_signature", "_batch_signature", "_args_seen", "_batch_completed",
     "_batch_cracked", "_batch_crack_position", "_amplifier",
@@ -636,7 +689,7 @@ __all__ = [
     "_append_rule", "affix_stats", "cumulative_tried", "explain_run",
     "NO_PART", "list_part", "mask_part", "write_append_rules", "compile_attempt",
     "WORKSHOP_RULE_FILE", "WORKSHOP_RULE_CAP", "AFFIX_RULE_FILE",
-    "write_affix_rules", "ways_to_wrap", "_side_count",
+    "write_affix_rules", "ways_to_wrap", "_side_count", "_parse_field",
     "RUNS_DIR", "DELTA_FILE", "plan_incremental", "mark_completed",
     "completed_hashes",
     "DEFAULT_RATES", "PARK_CEILING_DEFAULT", "attack_class", "class_rate",
@@ -948,29 +1001,52 @@ def multibit_truncate(text):
     return text.encode("utf-16-be")[1::2]
 
 
+def as_it_was_typed(stored, remembered):
+    """A found password as text a person would know. hashcat reports the bytes
+    MultiBit stored. Where a remembered chunk with characters outside ASCII
+    was stored as some of them, the chunk is put back. Other bytes that are
+    not UTF-8 read as the characters with those code points, which MultiBit
+    stored as exactly those bytes, so the reveal opens the wallet with the
+    text either way."""
+    for text in sorted({chunk for chunk in remembered if has_non_ascii(chunk)},
+                       key=len, reverse=True):
+        kept = multibit_truncate(text)
+        at = stored.find(kept)
+        if at >= 0:
+            return (as_it_was_typed(stored[:at], remembered) + text
+                    + as_it_was_typed(stored[at + len(kept):], remembered))
+    try:
+        return stored.decode("utf-8")
+    except UnicodeDecodeError:
+        return stored.decode("latin-1")
+
+
 def has_non_ascii(text):
     return any(ord(c) > 0x7F for c in text)
 
 
+def _as_a_wordlist_line(stored):
+    """Stored bytes as hashcat reads them back from one line of a word list.
+    hashcat ends a line at a line break, cannot hold a NUL, trims a carriage
+    return or space off the end, and decodes a line written as $HEX[...], so
+    bytes any of that would change are written in that hex form."""
+    awkward = (any(byte in stored for byte in (0x00, 0x0A, 0x0D))
+               or stored.startswith(b"$HEX[") or stored != stored.strip())
+    return b"$HEX[" + stored.hex().encode() + b"]" if awkward else stored
+
+
 def write_truncated_wordlist(words, out_path=MULTIBIT_WORDLIST):
-    """Write each candidate as the raw bytes MultiBit would have hashed, one per
-    line, for hashcat to test. Deduped. Skips any whose stripped bytes contain a
-    NUL, newline or carriage return, which a line-based wordlist can't carry.
-    Returns (written, skipped)."""
+    """Write each candidate as the bytes MultiBit would have hashed, one per
+    line, for hashcat to test. Deduped. Returns how many were written."""
     seen = set()
-    written = skipped = 0
     with open(out_path, "wb") as f:
         for w in words:
             b = multibit_truncate(w)
             if not b or b in seen:
                 continue
-            if any(c in b for c in (0x00, 0x0A, 0x0D)):
-                skipped += 1
-                continue
             seen.add(b)
-            f.write(b + b"\n")
-            written += 1
-    return written, skipped
+            f.write(_as_a_wordlist_line(b) + b"\n")
+    return len(seen)
 
 
 # A password pasted from a spreadsheet or another field often carries a stray
@@ -1262,21 +1338,57 @@ def rule_count(path):
 RULE_FUNCTIONS_MAX = 31
 
 
+def rule_functions(text):
+    """How many functions a rule spends on putting `text` beside a word: one
+    for each byte MultiBit stored."""
+    return len(multibit_truncate(text))
+
+
+def _in_a_rule(byte):
+    """One stored byte as the character a rule function adds. hashcat reads
+    \\xNN there as the byte itself, which carries what is not plain text."""
+    return chr(byte) if 0x20 <= byte < 0x7F else f"\\x{byte:02x}"
+
+
 def chunks_a_rule_can_carry(words_path):
     """The chunks in a file that fit in one hashcat rule."""
     chunks = Path(words_path).read_text(encoding="utf-8").splitlines()
-    return [chunk for chunk in chunks if chunk and len(chunk) <= RULE_FUNCTIONS_MAX]
+    return [chunk for chunk in chunks if chunk and rule_functions(chunk) <= RULE_FUNCTIONS_MAX]
+
+
+def count_no_rule_can_carry(words_path):
+    """How many chunks in a file are too long for one hashcat rule."""
+    chunks = Path(words_path).read_text(encoding="utf-8").splitlines()
+    return sum(1 for chunk in chunks if rule_functions(chunk) > RULE_FUNCTIONS_MAX)
+
+
+_CARRIED_COUNTS = {}
+
+
+def count_a_rule_can_carry(words_path):
+    """How many lines of a list fit in one hashcat rule each, which is how
+    many rules the list makes. Nothing for a list that cannot be read. The
+    search sizes every shape it might run, so the count is kept for as long
+    as the file stays as it is."""
+    try:
+        stat = os.stat(words_path)
+        key = (str(words_path), stat.st_size, stat.st_mtime)
+        if key not in _CARRIED_COUNTS:
+            _CARRIED_COUNTS[key] = len(chunks_a_rule_can_carry(words_path))
+    except (OSError, UnicodeError):
+        return 0
+    return _CARRIED_COUNTS[key]
 
 
 def _prepend_rule(word):
     """A hashcat rule that prepends `word` to each candidate (insert each
     character at the front, last first, so the order comes out right)."""
-    return "".join("^" + c for c in reversed(word))
+    return "".join("^" + _in_a_rule(byte) for byte in reversed(multibit_truncate(word)))
 
 
 def _append_rule(word):
     """A hashcat rule that appends `word` to each candidate."""
-    return "".join("$" + c for c in word)
+    return "".join("$" + _in_a_rule(byte) for byte in multibit_truncate(word))
 
 
 # ----------------------------------------------------------------------------
@@ -1289,11 +1401,11 @@ def _append_rule(word):
 # the same mechanism that recovered the real wallet.
 
 AFFIX_RULE_FILE = "shape.rule"
-# The symbols we can BAKE into a rule file: the 32 printable ASCII punctuation
-# marks, minus space. A space can't go in here - it separates tokens in a rule
-# file - so a baked "symbol" slot covers one fewer character than a hashcat ?s
-# mask, which does include space (see _SYMBOLS / SET_CHARS below, used for masks).
-_RULE_SYMBOLS = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+# The symbols baked into a rule file are the 33 a hashcat ?s mask tries, the
+# space among them (see _SYMBOLS below). hashcat reads the character after ^
+# or $ as the one to add, so a space there is the space itself and not the
+# gap between two functions.
+_RULE_SYMBOLS = " !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 _CHARSETS = {
     "d": string.digits,
     "l": string.ascii_lowercase,
@@ -1303,21 +1415,29 @@ _CHARSETS = {
 _CHARSETS["a"] = _CHARSETS["l"] + _CHARSETS["u"] + _CHARSETS["d"] + _CHARSETS["s"]
 
 
-def _segment_count(seg, chunk_words):
-    """How many concrete strings a wrap segment stands for, or None if it isn't
-    a kind we can bake (anything but the big word)."""
+def _segment_costs(seg, chunk_words):
+    """How many of a wrap segment's concrete strings cost each number of rule
+    functions, as {functions: strings}, or None if it isn't a kind we can
+    bake (anything but the big word)."""
     kind = seg[0]
     if kind == "lit":
-        return 1
+        return {rule_functions(seg[1]): 1}
     if kind == "chunks":
-        return len(chunk_words)
-    if kind == "set":
+        costs = {}
+        for chunk in chunk_words:
+            costs[rule_functions(chunk)] = costs.get(rule_functions(chunk), 0) + 1
+        return costs
+    if kind == "set" and seg[1] in _CHARSETS:
         _cls, lo, hi = seg[1], seg[2], seg[3]
-        chars = _CHARSETS.get(seg[1])
-        if chars is None:
-            return None
-        return sum(len(chars) ** length for length in range(lo, hi + 1))
+        return {length: len(_CHARSETS[seg[1]]) ** length for length in range(lo, hi + 1)}
     return None
+
+
+def _segment_count(seg, chunk_words):
+    """How many concrete strings a wrap segment stands for, or None if it isn't
+    a kind we can bake."""
+    costs = _segment_costs(seg, chunk_words)
+    return None if costs is None else sum(costs.values())
 
 
 def _segment_strings(seg, chunk_words):
@@ -1351,43 +1471,94 @@ def _side_strings(segments, chunk_words):
     return ["".join(combo) for combo in itertools.product(*options)]
 
 
-def ways_to_wrap(prefix_segs, suffix_segs, chunk_words, cap):
-    """How many ways the parts before and after a word go around it, each of
-    them one rule to bake. Raises ValueError if a part can't be baked, if
-    there is nothing to wrap with, or if there are more ways than cap."""
+def _side_costs(segments, chunk_words):
+    """How many of one side's concrete strings cost each number of rule
+    functions, as {functions: strings}. An empty side is one string that
+    costs nothing."""
+    side = {0: 1}
+    for seg in segments:
+        joined = {}
+        for so_far, ways in side.items():
+            for more, strings in _segment_costs(seg, chunk_words).items():
+                joined[so_far + more] = joined.get(so_far + more, 0) + ways * strings
+        side = joined
+    return side
+
+
+def _all_ways_to_wrap(prefix_segs, suffix_segs, chunk_words):
+    """Every way the parts before and after a word go around it, whether or
+    not hashcat can run it. Raises ValueError if a part can't be baked or
+    there is nothing to wrap with."""
     before = _side_count(prefix_segs, chunk_words)
     after = _side_count(suffix_segs, chunk_words)
     if before is None or after is None:
         raise ValueError(
             "I can't bake that kind of part around a word. Use your chunks, "
             "digits, symbols, letters, or exact text around 'a word from the list'.")
-    total = before * after
-    if total == 0:
+    if before * after == 0:
         raise ValueError("there's nothing to wrap around the word (did you add any chunks?)")
+    return before * after
+
+
+def _ways_a_rule_can_carry(prefix_segs, suffix_segs, chunk_words):
+    after = _side_costs(suffix_segs, chunk_words)
+    return sum(prefixes * suffixes
+               for before, prefixes in _side_costs(prefix_segs, chunk_words).items()
+               for behind, suffixes in after.items()
+               if before + behind <= RULE_FUNCTIONS_MAX)
+
+
+def ways_too_long_to_wrap(prefix_segs, suffix_segs, chunk_words):
+    """How many ways to wrap the word a batch leaves out, each for costing
+    more functions than hashcat takes in one rule."""
+    return (_all_ways_to_wrap(prefix_segs, suffix_segs, chunk_words)
+            - _ways_a_rule_can_carry(prefix_segs, suffix_segs, chunk_words))
+
+
+def ways_to_wrap(prefix_segs, suffix_segs, chunk_words, cap):
+    """How many ways the parts before and after a word go around it in a rule
+    hashcat will run, each of them one rule to bake. The ways that come to
+    more than RULE_FUNCTIONS_MAX characters are not among them (see
+    ways_too_long_to_wrap). Raises ValueError if a part can't be baked, if
+    there is nothing to wrap with, if there are more ways than cap, or if
+    every way is too long."""
+    total = _all_ways_to_wrap(prefix_segs, suffix_segs, chunk_words)
     if total > cap:
         raise ValueError(
             f"that would make {total:,} ways to wrap the word, too many to bake in "
             f"(limit {cap:,}). Narrow it: fewer symbols or letters, a known length "
             f"instead of a range, or exact text if you remember it.")
-    return total
+    carried = _ways_a_rule_can_carry(prefix_segs, suffix_segs, chunk_words)
+    if not carried:
+        raise ValueError(
+            f"everything this shape puts around the word comes to more than "
+            f"{RULE_FUNCTIONS_MAX} characters, and hashcat takes no more than that "
+            f"around one word. Put less around the word, or use shorter chunks.")
+    return carried
 
 
 def write_affix_rules(prefix_segs, suffix_segs, chunk_words, out_path, cap):
     """Bake the parts before and after the word into a rule file: one rule per
-    (prefix, suffix) pair, prepending the prefix and appending the suffix.
-    Returns the number of rules. Raises ValueError where ways_to_wrap does."""
-    total = ways_to_wrap(prefix_segs, suffix_segs, chunk_words, cap)
+    (prefix, suffix) pair hashcat will run, prepending the prefix and
+    appending the suffix. Returns the number of rules. Raises ValueError
+    where ways_to_wrap does.
+
+    A pair that costs more than RULE_FUNCTIONS_MAX functions is not written.
+    hashcat would drop its rule and end the batch as searched all the same."""
+    ways_to_wrap(prefix_segs, suffix_segs, chunk_words, cap)
     prefixes = _side_strings(prefix_segs, chunk_words)
     suffixes = _side_strings(suffix_segs, chunk_words)
     lines = []
     for pre in prefixes:
         pre_rule = _prepend_rule(pre)
         for suf in suffixes:
+            if rule_functions(pre) + rule_functions(suf) > RULE_FUNCTIONS_MAX:
+                continue
             suf_rule = _append_rule(suf)
             rule = " ".join(part for part in (pre_rule, suf_rule) if part)
             lines.append(rule or ":")
     Path(out_path).write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return total
+    return len(lines)
 
 
 def affix_stats(path, side="suffix", top_n=12, limit=2_000_000):
@@ -1451,8 +1622,9 @@ def mask_part(tokens, label=None):
 
 
 def write_append_rules(words_path, out_path=WORKSHOP_RULE_FILE):
-    """Turn a list of chunks into a rule file that appends each one."""
-    rules = [_append_rule(w) for w in Path(words_path).read_text(encoding="utf-8").splitlines() if w]
+    """Turn a list of chunks into a rule file that appends each one hashcat
+    would accept, and return how many that is."""
+    rules = [_append_rule(chunk) for chunk in chunks_a_rule_can_carry(words_path)]
     Path(out_path).write_text("\n".join(rules) + "\n", encoding="utf-8")
     return len(rules)
 
@@ -1501,11 +1673,16 @@ def compile_attempt(left, right):
         # both sides are big word lists: the combinator glues every word of one
         # to every word of the other. The caller shows the (large) size first.
         return (["-a", "1", av, bv], size, label)
+    baked, listed, listed_size = (av, bv, bsz) if asz <= bsz else (bv, av, asz)
+    if not count_a_rule_can_carry(baked):
+        raise ValueError(
+            f"every line of {Path(baked).name} is longer than {RULE_FUNCTIONS_MAX} "
+            f"characters, and hashcat puts no more than that beside a word.")
     if asz <= bsz:
-        write_prepend_rules(av, WORKSHOP_RULE_FILE)      # av in front of each bv word
-        return (["-a", "0", bv, "-r", WORKSHOP_RULE_FILE], size, label)
-    write_append_rules(bv, WORKSHOP_RULE_FILE)           # bv after each av word
-    return (["-a", "0", av, "-r", WORKSHOP_RULE_FILE], size, label)
+        rules = write_prepend_rules(av, WORKSHOP_RULE_FILE)      # av in front of each bv word
+    else:
+        rules = write_append_rules(bv, WORKSHOP_RULE_FILE)       # bv after each av word
+    return (["-a", "0", listed, "-r", WORKSHOP_RULE_FILE], rules * listed_size, label)
 
 
 def _sample_chunks(frags, n=3):
@@ -1582,11 +1759,18 @@ def _fast_wordmask(args):
     wordlist, mask = rest
     if not Path(wordlist).is_file() or count_lines(wordlist) > SMALL_BASE:
         return args
+    if any(has_non_ascii(word) for word in args):
+        return args          # typed text outside ASCII reaches hashcat as the
+        #                      bytes MultiBit stored (see typed_text_in_a_file)
     try:
         text = Path(wordlist).read_text(encoding="utf-8")
     except UnicodeDecodeError:
         return args          # a raw-byte list (the MultiBit non-Latin one): let
         #                      hashcat read it natively instead of rewriting it
+    if "$HEX[" in text or not text.isascii():
+        return args          # hashcat decodes such a line of a word list and
+        #                      would read it as plain text in a mask, and text
+        #                      outside ASCII is tested as the bytes of its list
     charsets, kept = _split_custom_charsets(args[:i])
     masks = [mask]
     if "--increment" in kept or "-i" in kept:
@@ -1636,6 +1820,24 @@ def _names_a_file(word):
         return False
 
 
+def _stored_bytes(character):
+    """The bytes MultiBit stored for one typed character. A byte that came in
+    as itself, carried by surrogateescape, stays that byte."""
+    if 0xDC80 <= ord(character) <= 0xDCFF:
+        return bytes([ord(character) - 0xDC00])
+    return multibit_truncate(character)
+
+
+def _mask_in_stored_bytes(mask):
+    """A mask or custom set as hashcat reads it under --hex-charset: each
+    typed character as the hex of the bytes MultiBit stored for it, and each
+    set such as ?d as it is."""
+    return "".join(
+        position if len(position) == 2 and position != "??"
+        else _stored_bytes(position[-1]).hex()
+        for position in _mask_positions(mask))
+
+
 def typed_text_in_a_file(args):
     """The batch as hashcat is given it. A mask holding text somebody typed is
     read from TYPED_MASK_FILE: a command line can be read from the process
@@ -1657,6 +1859,11 @@ def typed_text_in_a_file(args):
     mask = operands[mask_at]
     if _names_a_file(mask) or not any(_holds_typed_text(part) for part in sets + [mask]):
         return args
+    if any(has_non_ascii(part) for part in sets + [mask]):
+        line = ",".join(_mask_in_stored_bytes(part) for part in sets + [mask])
+        Path(TYPED_MASK_FILE).write_text(line + "\n", encoding="ascii")
+        operands[mask_at] = TYPED_MASK_FILE
+        return ["--hex-charset", "-a", mode] + operands
     line = "".join(_in_mask_file(part) + "," for part in sets + [mask])[:-1]
     if "\n" in line or "\r" in line:
         return args
@@ -1702,6 +1909,53 @@ def human_duration(seconds):
     return "many years (probably not worth it on this computer)"
 
 
+# The lists this tool writes from the chunks, and the copy of each that
+# hashcat reads when a line holds text MultiBit stored as other bytes.
+STORED_CHUNK_LISTS = {"frags.txt": "frags-stored.txt",
+                      "shape-baked.txt": "shape-baked-stored.txt"}
+
+
+def _as_multibit_stored(path):
+    """A chunk list as the bytes MultiBit stored, a line for a line, or None
+    for a list of plain text, one that is no chunk list, or one that cannot
+    be read. Words from any other list are tested as the bytes in the file."""
+    if str(path) not in STORED_CHUNK_LISTS:
+        return None
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+    if text.isascii():
+        return None
+    return b"".join(_as_a_wordlist_line(multibit_truncate(line)) + b"\n"
+                    for line in text.splitlines())
+
+
+def chunk_lists_as_multibit_stored(args):
+    """The batch with each chunk list that holds text outside ASCII swapped
+    for a copy in the bytes MultiBit stored. MultiBit kept the low byte of
+    each character, so the text as typed cannot open a wallet it made."""
+    given = []
+    for arg in args:
+        stored = _as_multibit_stored(arg)
+        if stored is not None:
+            Path(STORED_CHUNK_LISTS[arg]).write_bytes(stored)
+            arg = STORED_CHUNK_LISTS[arg]
+        given.append(arg)
+    return given
+
+
+def _fingerprint_as_searched(path):
+    """A short hash of the guesses a list stands for: the stored bytes of a
+    chunk list that has them, the file's contents otherwise. A batch logged
+    when such a list was searched as typed text keeps its old identity, so
+    it does not count as searched."""
+    stored = _as_multibit_stored(path)
+    if stored is None:
+        return _file_fingerprint(path)
+    return hashlib.sha256(stored).hexdigest()[:12]
+
+
 def _file_fingerprint(path):
     """A short hash of a file's CONTENTS, so a batch counts as 'already run'
     only when the actual guesses match - not just the file name. Change the
@@ -1726,7 +1980,7 @@ def _signature(args):
     line."""
     out = []
     for a in args:
-        fp = _file_fingerprint(a) if _names_a_file(a) else None
+        fp = _fingerprint_as_searched(a) if _names_a_file(a) else None
         out.append(_on_one_line(f"{a}#{fp}" if fp else a))
     return " ".join(out)
 
@@ -1742,12 +1996,17 @@ def _current_hash_id():
 
 
 _HASH_MARKER = " ##"
+# Ends the identity of a batch whose typed text went to hashcat as the bytes
+# MultiBit stored. One logged before that searched the text as UTF-8, and
+# does not count as searched.
+_AS_STORED = "~stored"
 
 
 def _batch_signature(args):
     """The runlog identity of a batch: its flags and list contents, tied to the
     wallet it ran against."""
-    return f"{_signature(args)}{_HASH_MARKER}{_current_hash_id()}"
+    typed = [word for word in args if has_non_ascii(word) and not _names_a_file(word)]
+    return f"{_signature(args)}{_HASH_MARKER}{_current_hash_id()}{_AS_STORED if typed else ''}"
 
 
 def _restore_key(args):

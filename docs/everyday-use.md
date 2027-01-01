@@ -34,6 +34,13 @@ disk, nothing re-asked, and leads with the search:
   type. It builds and runs *exactly* that, sized in plain English first. No
   pattern is baked in; you compose whatever shape you suspect. (A chunk followed
   by a few unknown characters? That's a chunk, then "anything" with a length.)
+
+  hashcat takes at most 31 characters around one word from a list. A shape
+  that puts more around the word, such as a long chunk on each side of it, is
+  searched without those combinations. The tool says how many it leaves out
+  before it runs, sizes the shape without them, and keeps the figure beside
+  the result in `runlog.txt`. The search on its own counts its shapes the same
+  way.
 - **Edit my setup** is where you add or remove chunks (type a new one to add it,
   or its number with a minus like `-2`), re-point the word list or the wallet, or
   see the common endings measured from *your* word list.
@@ -89,6 +96,7 @@ RAM, if you choose that when it asks; see below):
 | `frags-bases.txt`                                     | the chunks you typed, exactly as entered                                                             |
 | `frags-endings.json`                                  | the endings you chose or it suggested                                                                |
 | `frags-multibit.txt`                                  | your chunks re-encoded for the non-Latin pass (raw bytes)                                            |
+| `frags-stored.txt` / `shape-baked-stored.txt`         | a chunk list in the bytes MultiBit stored, made when a chunk has accented or non-Latin text          |
 | `frags-prepend.rule` / `workshop.rule` / `shape.rule` | your chunks baked into hashcat rules                                                                 |
 | `chunk-masks.hcmask`                                  | your chunks embedded in hashcat masks                                                                |
 | `typed-mask.hcmask`                                   | exact text you typed into a shape, as a hashcat mask                                                 |
@@ -115,6 +123,18 @@ overwrites each working file with random bytes and deletes the `tmp/` folder.
 The wipe only ever touches that working folder — never the directory you launched
 from, your tool copy, or anything above it. The `--reveal` step writes nothing to
 disk, so there it has nothing to wipe and doesn't ask.
+
+A `.key` file inside `tmp/` gets a step of its own. It is the one thing in
+there the tool did not make, and the tool cannot tell a copy from the only one
+you have. The offer to wipe says a `.key` file is in the folder. Say yes to
+the wipe and the tool names the file, says what deleting the only copy costs,
+and asks whether to delete that too. Enter keeps it, whatever Enter did at the
+question before: the working files go, and the `.key` file stays where it was,
+in a `tmp/` that holds nothing else. It goes only when you type `y` there.
+The step covers any file with `.key` in its name, and any file that starts the
+way a MultiBit key export does under another name. It does not cover other
+files you put in `tmp/` yourself, which go with the rest. Keeping your `.key`
+copy outside `tmp/` avoids the question altogether.
 
 A file can have a second name in another folder (a hard link). The two names
 are one file, so overwriting it in `tmp/` would destroy it under the other name

@@ -1186,10 +1186,6 @@ class TypedTextInAFileTests(unittest.TestCase):
         recover.typed_text_in_a_file(["-a", "3", "#tag?d"])
         self.assertEqual(self._file(), ["\\#tag?d"])
 
-    def test_text_beyond_ascii_is_written_as_utf8(self):
-        recover.typed_text_in_a_file(["-a", "3", "caf\u00e9?d"])
-        self.assertEqual(Path(recover.TYPED_MASK_FILE).read_bytes(), b"caf\xc3\xa9?d\n")
-
     def test_a_mask_that_is_already_a_file_is_left_alone(self):
         Path(recover.MASK_FILE).write_text("cat?d\n")
         args = ["-a", "3", recover.MASK_FILE]
@@ -1297,6 +1293,42 @@ class CompileAttemptTests(unittest.TestCase):
                          recover._prepend_rule("pre"))        # the small one, prepended
         self.assertEqual(size, 1 * 3)
 
+    def _in_a_folder_of_its_own(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(d)
+
+    def test_a_line_no_rule_can_carry_is_left_out_of_the_rules_and_of_the_size(self):
+        self._in_a_folder_of_its_own()
+        chunks = ["pre", "x" * 32, "y" * 31]
+        big = ["aa", "bb", "cc", "dd"]
+        for small_first in (True, False):
+            small, large = recover.list_part(self._list(chunks)), recover.list_part(self._list(big))
+            parts = (small, large) if small_first else (large, small)
+            args, size, _ = recover.compile_attempt(*parts)
+            rules = Path(args[args.index("-r") + 1]).read_text().splitlines()
+            self.assertEqual([len(rule) // 2 for rule in rules], [3, 31], small_first)
+            self.assertEqual(rules[0], "^e^r^p" if small_first else "$p$r$e")
+            self.assertEqual(size, 2 * 4, small_first)
+
+    def test_two_lists_with_nothing_a_rule_can_carry_are_refused(self):
+        self._in_a_folder_of_its_own()
+        small = recover.list_part(self._list(["x" * 40]))
+        big = recover.list_part(self._list(["aa", "bb"]))
+        for parts in ((small, big), (big, small)):
+            with self.assertRaises(ValueError) as refused:
+                recover.compile_attempt(*parts)
+            self.assertIn("31 characters", str(refused.exception))
+
+    def test_how_many_lines_a_rule_can_carry_is_counted_afresh_when_the_list_changes(self):
+        self._in_a_folder_of_its_own()
+        Path("chunks.txt").write_text("pre\n" + "x" * 32 + "\n")
+        self.assertEqual(recover.count_a_rule_can_carry("chunks.txt"), 1)
+        Path("chunks.txt").write_text("pre\npost\n\n" + "x" * 32 + "\n")
+        self.assertEqual(recover.count_a_rule_can_carry("chunks.txt"), 2)
+        self.assertEqual(recover.count_a_rule_can_carry("no-such-list.txt"), 0)
+
     def test_two_big_lists_use_the_combinator(self):
         a = recover.list_part(self._list([str(i) for i in range(5)]))
         b = recover.list_part(self._list([str(i) for i in range(5)]))
@@ -1307,6 +1339,114 @@ class CompileAttemptTests(unittest.TestCase):
         args, size, _label = recover.compile_attempt(a, b)
         self.assertEqual(args[:2], ["-a", "1"])
         self.assertEqual(size, 25)
+
+
+class AChunkListAsMultiBitStoredItTests(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(d)
+
+    def _chunks(self, text, name="frags.txt"):
+        Path(name).write_text(text, encoding="utf-8")
+
+    def test_hashcat_is_given_the_chunk_list_in_the_bytes_multibit_stored(self):
+        self._chunks("caf\u00e9\nhunter\n\u010dab\n")
+        given = recover.chunk_lists_as_multibit_stored(["-a", "6", "frags.txt", "?d"])
+        self.assertEqual(given, ["-a", "6", recover.STORED_CHUNK_LISTS["frags.txt"], "?d"])
+        self.assertEqual(Path(given[2]).read_bytes(), b"caf\xe9\nhunter\n$HEX[0d6162]\n")
+
+    def test_a_chunk_list_of_plain_text_is_given_as_it_is(self):
+        self._chunks("hunter\n")
+        args = ["-a", "0", "frags.txt"]
+        self.assertEqual(recover.chunk_lists_as_multibit_stored(args), args)
+        self.assertFalse(Path(recover.STORED_CHUNK_LISTS["frags.txt"]).exists())
+
+    def test_any_other_list_is_given_as_the_bytes_in_the_file(self):
+        self._chunks("caf\u00e9\n", name="words.txt")
+        args = ["-a", "0", "words.txt"]
+        self.assertEqual(recover.chunk_lists_as_multibit_stored(args), args)
+
+    def test_the_list_baked_for_a_shape_is_given_in_stored_bytes_too(self):
+        self._chunks("caf\u00e9!\n", name="shape-baked.txt")
+        given = recover.chunk_lists_as_multibit_stored(["-a", "7", "?d", "shape-baked.txt"])
+        self.assertEqual(Path(given[3]).read_bytes(), b"caf\xe9!\n")
+
+    def test_a_batch_once_searched_as_typed_text_does_not_count_as_searched(self):
+        self._chunks("caf\u00e9\n")
+        as_it_was_logged = "frags.txt#" + recover._file_fingerprint("frags.txt")
+        self.assertNotEqual(recover._signature(["frags.txt"]), as_it_was_logged)
+
+    def test_a_plain_chunk_list_keeps_the_identity_it_was_logged_under(self):
+        self._chunks("hunter\n")
+        self.assertEqual(recover._signature(["frags.txt"]),
+                         "frags.txt#" + recover._file_fingerprint("frags.txt"))
+
+    def test_a_list_with_text_outside_ascii_is_not_folded_into_a_mask_file(self):
+        self._chunks("caf\u00e9\n")
+        args = ["-a", "6", "frags.txt", "?d"]
+        self.assertEqual(recover._fast_wordmask(args), args)
+
+
+class TypedTextAsMultiBitStoredItTests(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(d)
+
+    def _line(self):
+        return Path(recover.TYPED_MASK_FILE).read_text(encoding="ascii")
+
+    def test_typed_text_outside_ascii_goes_to_hashcat_as_the_bytes_multibit_stored(self):
+        given = recover.typed_text_in_a_file(["-a", "3", "caf\u00e9?d??"])
+        self.assertEqual(given, ["--hex-charset", "-a", "3", recover.TYPED_MASK_FILE])
+        self.assertEqual(self._line(), "636166e9?d3f\n")
+
+    def test_the_custom_sets_are_written_in_the_same_bytes(self):
+        given = recover.typed_text_in_a_file(["-1", "?l\u00e9", "-a", "6", "words.txt", "\u010d?1"])
+        self.assertEqual(given, ["--hex-charset", "-a", "6", "words.txt", recover.TYPED_MASK_FILE])
+        self.assertEqual(self._line(), "?le9,0d?1\n")
+
+    def test_plain_typed_text_is_written_as_it_always_was(self):
+        given = recover.typed_text_in_a_file(["-a", "3", "cafe?d"])
+        self.assertEqual(given, ["-a", "3", recover.TYPED_MASK_FILE])
+        self.assertEqual(self._line(), "cafe?d\n")
+
+    def test_a_short_list_is_not_folded_into_a_mask_file_with_such_text(self):
+        Path("words.txt").write_text("hunter\n")
+        args = ["-a", "6", "words.txt", "\u00e9?d"]
+        self.assertEqual(recover._fast_wordmask(args), args)
+
+    def test_a_mask_once_searched_as_typed_text_does_not_count_as_searched(self):
+        plain = recover._batch_signature(["-a", "3", "cafe?d"])
+        accented = recover._batch_signature(["-a", "3", "caf\u00e9?d"])
+        self.assertFalse(plain.endswith(recover._AS_STORED))
+        self.assertTrue(accented.endswith(recover._AS_STORED))
+        self.assertEqual(recover.explain_run(accented), recover.explain_run(
+            accented[:-len(recover._AS_STORED)]))
+
+
+class AFindAsItWasTypedTests(unittest.TestCase):
+    def test_plain_text_reads_as_it_is(self):
+        self.assertEqual(recover.as_it_was_typed(b"hunter2", ["caf\u00e9"]), "hunter2")
+
+    def test_a_remembered_chunk_is_put_back_where_its_stored_bytes_are(self):
+        # U+043F U+0440 were stored as their low bytes, which read as "?@"
+        self.assertEqual(recover.as_it_was_typed(b"x?@07", ["\u043f\u0440"]), "x\u043f\u044007")
+        self.assertEqual(recover.as_it_was_typed(b"\rab!", ["\u010dab"]), "\u010dab!")
+
+    def test_bytes_no_chunk_accounts_for_read_as_the_characters_of_those_bytes(self):
+        self.assertEqual(recover.as_it_was_typed(b"caf\xe907", []), "caf\u00e907")
+
+    def test_what_comes_back_is_stored_as_the_bytes_found(self):
+        for stored, chunks in ((b"a\xe9?@\xff", ["\u043f\u0440", "\u00e9"]), (b"\x00\x80", [])):
+            typed = recover.as_it_was_typed(stored, chunks)
+            self.assertEqual(recover.multibit_truncate(typed), stored)
+
+    def test_text_that_is_utf8_reads_as_utf8(self):
+        self.assertEqual(recover.as_it_was_typed("caf\u00e9".encode(), []), "caf\u00e9")
 
 
 class CleanPathTests(unittest.TestCase):
@@ -1449,12 +1589,18 @@ class AffixRulesTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d)
         return d
 
-    def test_symbol_pool_has_32_marks_so_two_symbols_is_1024(self):
-        self.assertEqual(recover._side_count([("set", "s", 2, 2)], []), 1024)
+    def test_a_baked_symbol_is_any_of_the_33_a_mask_tries_the_space_among_them(self):
+        self.assertEqual(recover._side_count([("set", "s", 2, 2)], []), 33 * 33)
+        self.assertEqual(set(recover._CHARSETS["s"]), set(recover._SYMBOLS))
+
+    def test_a_space_is_baked_beside_the_word(self):
+        out = Path(self._tmp()) / "r.rule"
+        recover.write_affix_rules([("chunks",), ("set", "s", 1, 1)], [], ["hunter"], str(out), 100)
+        self.assertIn("^ ^r^e^t^n^u^h", out.read_text().split("\n"))
 
     def test_chunk_then_symbol_counts_multiply(self):
         self.assertEqual(recover._side_count([("chunks",), ("set", "s", 1, 1)],
-                                             ["a", "b", "c"]), 3 * 32)
+                                             ["a", "b", "c"]), 3 * 33)
 
     def test_suffix_only_writes_append_rules(self):
         out = Path(self._tmp()) / "r.rule"
@@ -1481,6 +1627,68 @@ class AffixRulesTests(unittest.TestCase):
     def test_over_cap_raises(self):
         with self.assertRaises(ValueError):
             recover.write_affix_rules([("set", "a", 3, 3)], [], [], "x.rule", 1000)
+
+    def test_a_rule_adds_the_bytes_multibit_stored_and_not_the_text_typed(self):
+        # MultiBit kept the low byte of each character: U+00E9 as e9, U+010D as 0d
+        self.assertEqual(recover._append_rule("caf\u00e9"), "$c$a$f$\\xe9")
+        self.assertEqual(recover._prepend_rule("\u010da"), "^a^\\x0d")
+        self.assertEqual(recover._append_rule("a b~"), "$a$ $b$~")
+
+    def test_a_rule_is_as_long_as_the_bytes_it_adds(self):
+        self.assertEqual(recover.rule_functions("caf\u00e9"), 4)
+        self.assertEqual(recover.rule_functions("\U0001f600"), 2)
+
+    LONG, SHORT = "a" * 19, "b" * 12
+    BOTH_SIDES = ([("chunks",)], [("chunks",)])
+
+    def _functions(self, rule):
+        return rule.count("^") + rule.count("$")
+
+    def test_a_way_hashcat_would_drop_is_left_out_of_the_file_and_of_the_count(self):
+        out = Path(self._tmp()) / "r.rule"
+        written = recover.write_affix_rules(*self.BOTH_SIDES, [self.LONG, self.SHORT],
+                                            str(out), 100)
+        rules = out.read_text().splitlines()
+        self.assertEqual(sorted(map(self._functions, rules)), [24, 31, 31])
+        self.assertEqual(written, 3)
+        self.assertEqual(recover.ways_to_wrap(*self.BOTH_SIDES, [self.LONG, self.SHORT], 100), 3)
+
+    def test_the_ways_left_out_are_counted_too(self):
+        chunks = [self.LONG, self.SHORT]
+        self.assertEqual(recover.ways_too_long_to_wrap(*self.BOTH_SIDES, chunks), 1)
+        self.assertEqual(recover.ways_too_long_to_wrap(*self.BOTH_SIDES, [self.SHORT]), 0)
+
+    def test_a_shape_with_no_way_short_enough_is_refused_and_writes_nothing(self):
+        out = Path(self._tmp()) / "r.rule"
+        for ask in (lambda: recover.ways_to_wrap(*self.BOTH_SIDES, [self.LONG], 100),
+                    lambda: recover.write_affix_rules(*self.BOTH_SIDES, [self.LONG],
+                                                      str(out), 100)):
+            with self.assertRaises(ValueError) as refused:
+                ask()
+            self.assertIn("31 characters", str(refused.exception))
+        self.assertFalse(out.exists())
+
+    def test_the_ways_are_counted_without_being_listed(self):
+        twelve_digits = [("lit", "x" * 20), ("set", "d", 1, 12)]
+        self.assertEqual(recover.ways_to_wrap(twelve_digits, [], [], 10 ** 13),
+                         sum(10 ** digits for digits in range(1, 12)))
+        self.assertEqual(recover.ways_too_long_to_wrap(twelve_digits, [], []), 10 ** 12)
+
+    def test_the_count_promised_is_the_count_written(self):
+        chunks = ["correcthorsebattery", "staple2013xyz", "hunter"]
+        shapes = (([("chunks",), ("set", "s", 0, 1)], [("chunks",)]),
+                  ([("chunks",), ("lit", "--")], [("set", "d", 1, 2), ("chunks",)]),
+                  ([], [("chunks",), ("chunks",)]))
+        for prefix, suffix in shapes:
+            out = Path(self._tmp()) / "r.rule"
+            promised = recover.ways_to_wrap(prefix, suffix, chunks, 10 ** 6)
+            written = recover.write_affix_rules(prefix, suffix, chunks, str(out), 10 ** 6)
+            rules = out.read_text().splitlines()
+            self.assertEqual((promised, written), (len(rules), len(rules)), (prefix, suffix))
+            self.assertLessEqual(max(map(self._functions, rules)), 31)
+            self.assertEqual(promised + recover.ways_too_long_to_wrap(prefix, suffix, chunks),
+                             recover._side_count(prefix, chunks)
+                             * recover._side_count(suffix, chunks))
 
 
 class IncrementalRunTests(unittest.TestCase):
@@ -2190,21 +2398,27 @@ class WriteTruncatedWordlistTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
 
     def test_writes_raw_bytes_one_per_line(self):
-        written, skipped = recover.write_truncated_wordlist(["t", "\u20ac"], "out.txt")
-        self.assertEqual((written, skipped), (2, 0))
+        self.assertEqual(recover.write_truncated_wordlist(["t", "\u20ac"], "out.txt"), 2)
         self.assertEqual(Path("out.txt").read_bytes(), b"t\n\xac\n")
 
     def test_dedupes_identical_byte_forms(self):
         # two different strings whose truncation collides keep only the first
-        written, _ = recover.write_truncated_wordlist(["\u0141", "A"], "out.txt")  # both -> 0x41
+        written = recover.write_truncated_wordlist(["\u0141", "A"], "out.txt")  # both -> 0x41
         self.assertEqual(written, 1)
         self.assertEqual(Path("out.txt").read_bytes(), b"A\n")
 
-    def test_skips_candidates_with_newline_or_null_bytes(self):
-        # U+010A -> 0x0A (newline), U+0100 -> 0x00 (null): both unusable in a list
-        written, skipped = recover.write_truncated_wordlist(["\u010a", "\u0100", "ok"], "out.txt")
-        self.assertEqual((written, skipped), (1, 2))
-        self.assertEqual(Path("out.txt").read_bytes(), b"ok\n")
+    def test_bytes_a_line_cannot_hold_are_written_in_hex_for_hashcat_to_decode(self):
+        # U+010A -> 0x0A, U+0100 -> 0x00, U+010D -> 0x0D
+        written = recover.write_truncated_wordlist(
+            ["a\u010ab", "\u0100", "\u010dx", "ok"], "out.txt")
+        self.assertEqual(written, 4)
+        self.assertEqual(Path("out.txt").read_bytes(),
+                         b"$HEX[610a62]\n$HEX[00]\n$HEX[0d78]\nok\n")
+
+    def test_a_line_hashcat_would_decode_or_trim_is_written_in_hex_too(self):
+        recover.write_truncated_wordlist(["$HEX[41]", "\u00e9 "], "out.txt")
+        self.assertEqual(Path("out.txt").read_bytes(),
+                         b"$HEX[244845585b34315d]\n$HEX[e920]\n")
 
 
 class SafeExtractTests(unittest.TestCase):
@@ -3056,6 +3270,117 @@ class WhatAWipeLeftTests(unittest.TestCase):
         self.addCleanup(closed.chmod, 0o700)
         self.assertEqual(recover._shred_tree(work), 1)
         self.assertEqual(recover.left_behind(work), 1)
+
+
+class AKeyFileInTheWorkingFolderTests(unittest.TestCase):
+    """A wipe destroys whatever the working folder holds. A wallet's key file
+    is no working file, and the one in there may be the only copy."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.work = self.d / "tmp"
+        self.work.mkdir()
+        (self.work / "hash.txt").write_text("$multibit$1*aa*bb\n")
+        (self.work / "frags.txt").write_text("hunter\n")
+
+    def _export(self, name):
+        path = self.work / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(base64.encodebytes(b"Salted__" + bytes(8) + bytes(range(96))))
+        return path
+
+    def test_a_folder_of_working_files_holds_none(self):
+        self.assertEqual(recover.key_files_under(self.work), [])
+
+    def test_an_export_is_one_and_reads_as_the_wallet_it_is(self):
+        key = self._export("mywallet.key")
+        self.assertIsNotNone(recover.extract_hash(key))
+        self.assertEqual(recover.key_files_under(self.work), [key])
+
+    def test_a_file_named_as_one_is_one_whatever_it_holds(self):
+        unencrypted = self.work / "exported.key"
+        unencrypted.write_text("# KEEP YOUR PRIVATE KEYS SAFE !\nKwDi 2013-01-01T00:00:00Z\n")
+        self.assertEqual(recover.key_files_under(self.work), [unencrypted])
+
+    def test_the_name_counts_in_any_capitals_and_with_more_after_it(self):
+        named = [self.work / name for name in ("WALLET.KEY", "wallet.key.bak", "wallet.key~")]
+        for path in named:
+            path.write_text("x")
+        self.assertEqual(recover.key_files_under(self.work), sorted(named))
+
+    def test_an_export_under_another_name_is_one_by_what_it_holds(self):
+        renamed = self._export("backup-2013.txt")
+        self.assertEqual(recover.key_files_under(self.work), [renamed])
+
+    def test_an_export_that_opens_with_a_byte_order_mark_is_still_one(self):
+        marked = self._export("backup-2013.txt")
+        marked.write_bytes(b"\xef\xbb\xbf" + marked.read_bytes())
+        self.assertEqual(recover.key_files_under(self.work), [marked])
+
+    def test_one_further_down_is_found(self):
+        deep = self._export(os.path.join("from-usb", "key-backup", "mywallet.key"))
+        self.assertEqual(recover.key_files_under(self.work), [deep])
+
+    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                     "needs a file this user cannot read")
+    def test_a_file_that_cannot_be_read_is_one_only_by_its_name(self):
+        for name in ("locked.txt", "locked.key"):
+            path = self._export(name)
+            path.chmod(0)
+            self.addCleanup(path.chmod, 0o600)
+        self.assertEqual(recover.key_files_under(self.work), [self.work / "locked.key"])
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_a_link_to_one_kept_elsewhere_is_not_one(self):
+        elsewhere = self.d / "mywallet.key"
+        elsewhere.write_text("x")
+        (self.work / "mywallet.key").symlink_to(elsewhere)
+        self.assertEqual(recover.key_files_under(self.work), [])
+
+    def test_a_folder_a_wipe_refuses_is_not_searched(self):
+        self._export("mywallet.key")
+        self.addCleanup(setattr, recover, "LAUNCH_DIR", recover.LAUNCH_DIR)
+        recover.LAUNCH_DIR = self.work
+        self.assertEqual(recover.key_files_under(self.work), [])
+
+    def test_a_wipe_told_to_keep_one_leaves_it_as_it_was(self):
+        key = self._export("mywallet.key")
+        as_it_was = key.read_bytes()
+        self.assertEqual(recover.wipe_workdir(self.work, keep=[key]), 2)
+        self.assertEqual(os.listdir(self.work), ["mywallet.key"])
+        self.assertEqual(key.read_bytes(), as_it_was)
+
+    def test_one_kept_further_down_keeps_only_the_folders_above_it(self):
+        key = self._export(os.path.join("from-usb", "mywallet.key"))
+        (self.work / "from-usb" / "notes.txt").write_text("x")
+        (self.work / "runs").mkdir()
+        (self.work / "runs" / "a.restore").write_text("x")
+        self.assertEqual(recover.wipe_workdir(self.work, keep=[key]), 4)
+        self.assertEqual(os.listdir(self.work), ["from-usb"])
+        self.assertEqual(os.listdir(self.work / "from-usb"), ["mywallet.key"])
+
+    def test_a_wipe_told_to_keep_nothing_destroys_it_with_the_rest(self):
+        self._export("mywallet.key")
+        self.assertEqual(recover.wipe_workdir(self.work), 3)
+        self.assertFalse(self.work.exists())
+
+    def test_one_that_was_kept_is_not_counted_as_left_behind(self):
+        key = self._export("mywallet.key")
+        recover.wipe_workdir(self.work, keep=[key])
+        self.assertEqual(recover.left_behind(self.work), 1)
+        self.assertEqual(recover.left_behind(self.work, kept=[key]), 0)
+
+    def test_one_that_is_kept_is_not_counted_as_only_removed(self):
+        elsewhere = self.d / "kept-elsewhere.key"
+        elsewhere.write_text("the only copy")
+        key = self.work / "mywallet.key"
+        try:
+            os.link(elsewhere, key)
+        except (OSError, NotImplementedError) as e:
+            self.skipTest(f"this folder takes no hard links: {e}")
+        self.assertEqual(recover.files_a_wipe_only_removes(self.work), 1)
+        self.assertEqual(recover.files_a_wipe_only_removes(self.work, keep=[key]), 0)
 
 
 @unittest.skipUnless(os.name == "nt", "a directory junction is a Windows thing")

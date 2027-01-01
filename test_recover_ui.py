@@ -5,6 +5,7 @@ run, not a unit test; what's worth pinning here is the message loader and the
 colour helpers.
 """
 
+import base64
 import builtins
 import contextlib
 import io
@@ -163,7 +164,7 @@ class CompileBuiltTests(unittest.TestCase):
         self.assertEqual(built["kind"], "two")
         self.assertIn("-r", built["args"])
         chunks = len(recover_core.expand_fragments(["ab"], [""]))
-        self.assertEqual(built["size"], chunks * 32 * 3)   # chunk forms x symbols x words
+        self.assertEqual(built["size"], chunks * 33 * 3)   # chunk forms x symbols x words
 
     def test_injected_typo_pool_widens_the_baked_chunks(self):
         self._in_tmp()
@@ -175,7 +176,7 @@ class CompileBuiltTests(unittest.TestCase):
         pool = recover_core.chunk_pool(["ab"], 1)                 # ab + its typos
         widened = recover_ui._compile_built(shape, fr, wl, chunk_bases=pool)
         self.assertGreater(widened["size"], base["size"])        # more chunks baked
-        expected = len(recover_core.expand_fragments(sorted(pool), [""])) * 32 * 3
+        expected = len(recover_core.expand_fragments(sorted(pool), [""])) * 33 * 3
         self.assertEqual(widened["size"], expected)
 
     def test_word_in_the_middle_bakes_prefix_and_suffix(self):
@@ -763,7 +764,7 @@ class WipeFlowTests(unittest.TestCase):
         for name in names:
             (work / name).write_text("x")
         recover_ui.current_workdir = lambda: work
-        recover_ui.wipe_workdir = lambda workdir: 3
+        recover_ui.wipe_workdir = lambda workdir, keep=(): 3
         recover_ui._do_wipe()
         return work, " ".join(" ".join(self.said).split())
 
@@ -782,8 +783,8 @@ class WipeFlowTests(unittest.TestCase):
 
     def _wipe_of_five_files(self, only_removed):
         recover_ui.current_workdir = lambda: Path("/some/launch/tmp")
-        recover_ui.files_a_wipe_only_removes = lambda workdir: only_removed
-        recover_ui.wipe_workdir = lambda workdir: 5
+        recover_ui.files_a_wipe_only_removes = lambda workdir, keep=(): only_removed
+        recover_ui.wipe_workdir = lambda workdir, keep=(): 5
         recover_ui._do_wipe()
         return " ".join(" ".join(self.said).split())
 
@@ -799,14 +800,14 @@ class WipeFlowTests(unittest.TestCase):
         target = Path("/some/launch/tmp")
         got = []
         recover_ui.current_workdir = lambda: target
-        recover_ui.wipe_workdir = lambda wd: got.append(wd) or 3
+        recover_ui.wipe_workdir = lambda wd, keep=(): got.append(wd) or 3
         recover_ui._do_wipe()
         self.assertEqual(got, [target])
         self.assertIn("Wiped 3 working file(s).", "\n".join(self.said))
 
     def test_the_note_about_ssds_fits_an_80_column_terminal(self):
         recover_ui.current_workdir = lambda: Path("/some/launch/tmp")
-        recover_ui.wipe_workdir = lambda wd: 3
+        recover_ui.wipe_workdir = lambda wd, keep=(): 3
         recover_ui._do_wipe()
         plain = [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in self.said]
         self.assertIn("wear-levelling", " ".join(plain))
@@ -815,7 +816,7 @@ class WipeFlowTests(unittest.TestCase):
 
     def _wiped(self):
         recover_ui.current_workdir = lambda: Path("/some/launch/tmp")
-        recover_ui.wipe_workdir = lambda wd: 3
+        recover_ui.wipe_workdir = lambda wd, keep=(): 3
         recover_ui._do_wipe()
         return " ".join(" ".join(self.said).split())
 
@@ -843,16 +844,188 @@ class WipeFlowTests(unittest.TestCase):
         record = [{"hashcat_kept_files_outside": True}]
         recover_ui.load_prefs = lambda: record[0]
         recover_ui.current_workdir = lambda: Path("/some/launch/tmp")
-        recover_ui.wipe_workdir = lambda wd: record.__setitem__(0, {}) or 3
+        recover_ui.wipe_workdir = lambda wd, keep=(): record.__setitem__(0, {}) or 3
         recover_ui._do_wipe()
         self.assertIn("is still in its own folders", " ".join(" ".join(self.said).split()))
 
     def test_do_wipe_reports_a_guard_refusal(self):
         recover_ui.current_workdir = lambda: Path("/not/the/workdir")
-        recover_ui.wipe_workdir = lambda wd: -1
+        recover_ui.wipe_workdir = lambda wd, keep=(): -1
         recover_ui._do_wipe()
         self.assertIn("won't shred it", "\n".join(self.said))
 
+
+class AKeyFileInTheWipeTests(unittest.TestCase):
+    """A wipe takes whatever the working folder holds. A .key file in there
+    is asked about in a step of its own, and Enter keeps it."""
+
+    def setUp(self):
+        self.said, self.asked, self.answers = [], [], []
+        self.addCleanup(os.chdir, os.getcwd())   # _do_wipe chdirs to LAUNCH_DIR
+        for name in ("current_workdir", "say", "ask", "rule", "in_ram_mode",
+                     "hashcat_files_are_here", "load_prefs"):
+            self.addCleanup(setattr, recover_ui, name, getattr(recover_ui, name))
+        recover_ui.say = lambda msg="": self.said.append(msg)
+        recover_ui.ask = self._answer
+        recover_ui.rule = lambda: None
+        recover_ui.in_ram_mode = lambda: False
+        recover_ui.hashcat_files_are_here = lambda: True
+        recover_ui.load_prefs = lambda: {}
+        self.work = Path(tempfile.mkdtemp()) / "tmp"
+        self.addCleanup(shutil.rmtree, self.work.parent, ignore_errors=True)
+        self.work.mkdir()
+        (self.work / "hash.txt").write_text("$multibit$1*aa*bb\n")
+        (self.work / "frags.txt").write_text("hunter\n")
+        recover_ui.current_workdir = lambda: self.work
+
+    def _answer(self, question=""):
+        self.asked.append(question)
+        self.said.append(question)
+        return self.answers.pop(0) if self.answers else ""
+
+    def _key_file(self, name="mywallet.key"):
+        path = self.work / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(base64.encodebytes(b"Salted__" + bytes(8) + bytes(range(96))))
+        return path
+
+    def _prose(self):
+        return " ".join(re.sub(r"\x1b\[[0-9;]*m", "", " ".join(self.said)).split())
+
+    def _wipe(self, *answers, default_yes=False):
+        self.answers = list(answers)
+        return recover_ui._wipe_if_told_to(default_yes=default_yes)
+
+    def test_enter_at_its_own_question_keeps_the_key_file(self):
+        key = self._key_file()
+        as_it_was = key.read_bytes()
+        self.assertTrue(self._wipe("y", ""))
+        self.assertEqual(len(self.asked), 2)
+        self.assertIn("Delete this .key file too? [y/N]", self.asked[1])
+        self.assertEqual(os.listdir(self.work), ["mywallet.key"])
+        self.assertEqual(key.read_bytes(), as_it_was)
+
+    def test_a_kept_key_file_is_said_to_be_where_it_was(self):
+        key = self._key_file()
+        self._wipe("y", "")
+        prose = self._prose()
+        self.assertIn("Wiped 2 working file(s).", prose)
+        self.assertIn(f"Left the .key file where it was: {key}", prose)
+        self.assertNotIn("would not go", prose)
+
+    def test_the_file_and_the_cost_of_deleting_the_only_copy_come_before_the_question(self):
+        key = self._key_file()
+        self._wipe("y", "")
+        prose = self._prose()
+        asked_at = prose.index("Delete this .key file too?")
+        self.assertLess(prose.index(f"in the folder I am about to wipe: {key}"), asked_at)
+        self.assertLess(prose.index("loses its coins for good"), asked_at)
+        self.assertLess(prose.index("Wipe the working files now?"),
+                        prose.index("in the folder I am about to wipe"))
+
+    def test_a_yes_deletes_the_key_file_and_says_so(self):
+        self._key_file()
+        self._wipe("y", "y")
+        self.assertFalse(self.work.exists())
+        self.assertIn("Wiped 2 working file(s).", self._prose())
+        self.assertIn("Deleted the .key file too, as you asked.", self._prose())
+
+    def test_a_wipe_that_enter_starts_keeps_the_key_file_on_enter_as_well(self):
+        key = self._key_file()
+        self._wipe("", "", default_yes=True)
+        self.assertTrue(key.exists())
+        self.assertFalse((self.work / "hash.txt").exists())
+
+    def test_a_folder_with_no_key_file_is_wiped_on_the_one_question(self):
+        self._wipe("y")
+        self.assertEqual(len(self.asked), 1)
+        self.assertFalse(self.work.exists())
+        self.assertNotIn(".key", self._prose())
+
+    def test_a_wipe_that_is_declined_asks_nothing_about_the_key_file(self):
+        self._key_file()
+        self.assertFalse(self._wipe("n", default_yes=True))
+        self.assertEqual(len(self.asked), 1)
+        self.assertEqual(sorted(os.listdir(self.work)),
+                         ["frags.txt", "hash.txt", "mywallet.key"])
+
+    def test_several_are_each_named_and_asked_about_together(self):
+        first, second = self._key_file("a.key"), self._key_file(os.path.join("old", "b.key"))
+        self._wipe("y", "")
+        prose = self._prose()
+        self.assertIn(f"2 .key files are in the folder I am about to wipe: {first} {second}",
+                      prose)
+        self.assertIn("Delete these .key files too? [y/N]", self.asked[1])
+        self.assertIn("Left the 2 .key files where they were:", prose)
+        self.assertTrue(first.exists() and second.exists())
+
+    def test_more_than_a_few_are_counted_and_the_first_of_them_named(self):
+        for n in range(8):
+            self._key_file(f"wallet-{n}.key")
+        self._wipe("y", "y")
+        prose = self._prose()
+        self.assertIn(str(self.work / "wallet-4.key"), prose)
+        self.assertNotIn(str(self.work / "wallet-5.key"), prose)
+        self.assertIn("and 3 more", prose)
+        self.assertIn("Deleted the 8 .key files too, as you asked.", prose)
+
+    def test_a_name_that_would_steer_the_terminal_is_shown_without_its_control_characters(self):
+        if os.name == "nt":
+            self.skipTest("Windows file names hold no control characters")
+        self._key_file("evil\x1b[2J.key")
+        self._wipe("y", "")
+        self.assertNotIn("\x1b[2J", " ".join(self.said))
+
+    def _offers(self):
+        return (lambda: recover_ui._offer_wipe(False, "  Stopping for now."),
+                lambda: recover_ui._offer_wipe_of_the_way_back("  Stopping for now.", "  !"),
+                lambda: recover_ui._offer_wipe_now_it_is_found(True, "  Found."))
+
+    def test_no_offer_promises_to_leave_a_key_file_that_is_in_the_folder(self):
+        self._key_file()
+        for offer in self._offers():
+            self.said.clear()
+            self.answers = ["n"]
+            offer()
+            prose = self._prose()
+            self.assertNotIn("are not touched", prose)
+            self.assertIn("into this folder. A word list you keep elsewhere is not touched.",
+                          prose)
+            self.assertIn("A .key file is in this folder too. I ask about it separately.",
+                          prose)
+
+    def test_each_offer_says_how_many_key_files_get_their_own_question(self):
+        self._key_file("a.key")
+        self._key_file("b.key")
+        for offer in self._offers():
+            self.said.clear()
+            self.answers = ["n"]
+            offer()
+            self.assertIn("2 .key files are in this folder too. I ask about them separately.",
+                          self._prose())
+
+    def test_each_offer_keeps_its_promise_with_the_key_file_kept_elsewhere(self):
+        for offer in self._offers():
+            self.said.clear()
+            self.answers = ["n"]
+            offer()
+            self.assertIn("into this folder. Your .key file, and a word list you keep "
+                          "elsewhere, are not touched.", self._prose())
+
+    def test_every_line_about_a_key_file_fits_an_80_column_terminal(self):
+        for n in range(8):
+            self._key_file(f"wallet-{n}.key")
+        for offer in self._offers():
+            self.answers = ["n"]
+            offer()
+        self._wipe("y", "")
+        self._key_file()
+        (self.work / "hash.txt").write_text("x")
+        self._wipe("y", "y")
+        for line in self.said:
+            plain = re.sub(r"\x1b\[[0-9;]*m", "", line)
+            if str(self.work) not in plain:
+                self.assertLessEqual(len(plain), 80, plain)
 
 
 class SafeSecretTests(unittest.TestCase):
@@ -889,6 +1062,18 @@ class SafeSecretTests(unittest.TestCase):
         for raw in (b"caf\xe9", b"pw\x1b[31m\x07", b"zero\xe2\x80\x8bwidth", b"\x00\xff", b"plain"):
             shown, _ = recover_ui._safe_secret(raw.decode("utf-8", "surrogateescape"))
             self.assertEqual(recover_core.bytes_from_shown(shown), raw, shown)
+
+    def test_bytes_that_are_no_text_come_with_text_multibit_stored_the_same(self):
+        printed = self._capture(lambda: recover_ui._print_password("caf\udce907"))
+        self.assertIn("caf\\xe907", printed)
+        self.assertIn("caf\u00e907", printed)
+        self.assertIn("that line is the one to write", printed)
+        self.assertTrue(recover_ui._reads_back_as("caf\u00e907", "caf\udce907"))
+        self.assertTrue(recover_ui._reads_back_as("caf\\xe907", "caf\udce907"))
+
+    def test_a_password_that_is_text_comes_with_no_second_line(self):
+        printed = self._capture(lambda: recover_ui._print_password("hunter2"))
+        self.assertNotIn("stored as the same bytes", printed)
 
     def test_the_note_on_unprintable_bytes_says_how_to_carry_them(self):
         printed = self._capture(lambda: recover_ui._print_password("caf\udce9"))

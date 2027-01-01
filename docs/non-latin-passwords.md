@@ -32,6 +32,25 @@ did (keeping the low byte of each character), and tests those exact bytes with
 hashcat. It tries the parts on their own, then with up to four trailing digits (a
 year or PIN), then with one or two symbols.
 
+Every other batch treats your own text the same way. A chunk with accented
+or non-Latin characters, and exact text you type into a shape, reach hashcat as
+the bytes MultiBit stored, whether the chunk stands alone, beside a word from
+the list, or around one. A batch logged before the tool did this searched the
+typed text, so it runs again.
+
+A password found this way is shown as the bytes MultiBit stored, with each
+byte that is not plain text written as `\\xNN` (`caf\\xe9` for "café"). Those
+bytes are what open the wallet, so that is the line to write on paper, and any
+keyboard can type it back. Under it the tool shows text that MultiBit would
+store as the same bytes, with your chunk put back where it fits. That text may
+not be what you first typed, because different characters can be stored as the
+same byte.
+
+Two things are still tested as the bytes in the file: the words of a password
+list such as `rockyou.txt`, and anything you run by hand with the scripts from
+"write hashcat scripts". If a word you need has such characters, give it as a
+chunk.
+
 If it finds the password, it shows it to you the way you'd recognise it, and
 handles the mangling for you when you reveal the private key and sweep. The
 reveal uses the stripped bytes automatically on every system, Windows included.

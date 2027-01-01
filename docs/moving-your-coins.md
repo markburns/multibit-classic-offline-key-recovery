@@ -72,7 +72,8 @@ password on paper are all you need to carry between restarts.
 4. **Give the online machine that address.** An address is public, so paper or
    a USB stick is fine. On the online machine, make a second wallet the same
    way, pasting the address where the key went. Electrum calls it
-   watching-only: it shows your balance and cannot spend it.
+   watching-only: it shows your balance and cannot spend it. Write the
+   balance down; you check the transaction against it in step 6.
 5. **Write the transaction online.** In the watching-only wallet, send the whole
    balance to your receive address and set a fee (see below). Preview it
    instead of sending, and save it to a file on a USB stick. Use a file and not
@@ -81,10 +82,16 @@ password on paper are all you need to carry between restarts.
 6. **Check it and sign it offline.** Load the file into the offline wallet
    (`Tools → Load transaction → From file`). What that machine shows is what
    you are signing, and the online machine could have written anything. The
-   destination must match your receive address character for character, and
-   the total fee must be the one you chose. If the wallet warns that it could
-   not verify the fee, don't sign. Then sign, and save the signed transaction
-   back to the stick.
+   helper stops at four checks and won't go on until each is a yes:
+   - The destination matches your receive address, character for character.
+   - It pays that one address and no other. A second output sends part of
+     your coins somewhere else.
+   - The amount plus the fee comes to the whole balance you wrote down.
+     Anything left out stays at the old address, where it is easy to forget.
+   - The total fee is the one you chose. If the wallet warns that it could
+     not verify the fee, don't sign.
+
+   Then sign, and save the signed transaction back to the stick.
 7. **Broadcast it online.** Load the signed file into the watching-only wallet
    and press Broadcast. A signed transaction holds no key and can only do what
    you just checked.
@@ -96,6 +103,26 @@ password on paper are all you need to carry between restarts.
 The exact buttons move between Electrum versions (saving a transaction is under
 *Export* in older ones and *Share* in newer ones), so follow Electrum's guide
 for the clicks and use the list above for what each step has to achieve.
+
+### Getting a real copy of Electrum
+
+Fake copies of Electrum have stolen coins, and a fake one on the offline
+machine would be handed your key. Download it from
+[electrum.org](https://electrum.org) and nowhere else: type the address, and
+don't follow an advert or a search result. Then check the download's signature
+before you open it, as
+[Electrum's guide](https://electrum.readthedocs.io/en/latest/gpg-check.html)
+describes:
+
+```
+gpg --verify Electrum-X.Y.Z.tar.gz.asc Electrum-X.Y.Z.tar.gz
+```
+
+gpg names the key that made the signature. On 2027-01-01 electrum.org and that
+guide both gave the fingerprint of ThomasV's key as
+`6694 D8DE 7BE8 EE56 31BE D950 2BD5 824B 7F94 70E6`. Read it from electrum.org
+yourself as well, since a page like this one can be out of date. The Electrum
+inside Tails came with Tails, so checking Tails covers it.
 
 ### Why not just use Sweep?
 

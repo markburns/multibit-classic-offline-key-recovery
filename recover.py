@@ -25,8 +25,8 @@ For your safety this tool:
     system for a route off this machine (no packet) and, only if there is
     none, tries a bare TCP connect to a few fixed public IPs (1.1.1.1 /
     8.8.8.8 / 9.9.9.9) on port 443;
-  - writes its working files into a dedicated folder (tmp/ under where you launch
-    it, or RAM on Linux/Tails), created private to your user. hashcat keeps its
+  - writes its working files into a dedicated folder (tmp/ in its own folder,
+    which is the only place it starts from, or RAM on Linux/Tails), created private to your user. hashcat keeps its
     own cache and session files under its profile folder;
   - uses only the Python standard library.
 

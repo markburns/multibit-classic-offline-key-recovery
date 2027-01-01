@@ -175,18 +175,20 @@ class HashcatIntegrationTests(unittest.TestCase):
     def test_typed_text_that_a_mask_file_reads_specially_cracks_as_typed(self):
         # in a mask file a comma ends a column, a backslash escapes what
         # follows, and a line that starts with '#' is a comment; the last case
-        # is a line that ends in a space
+        # is a line that ends in a space. The accented letter makes the third
+        # a mask in hex, holding the byte MultiBit stored for it.
         digit = ("set", "d", 1, 1)
-        for password, segments in (
-                ("#a,b\\c?d\u00e97", [("lit", "#a,b\\c?d\u00e9"), digit]),
-                ("7x ", [digit, ("lit", "x ")])):
-            forge_wallet(password)
+        for stored, segments in (
+                (b"#a,b\\c?d7", [("lit", "#a,b\\c?d"), digit]),
+                (b"7x ", [digit, ("lit", "x ")]),
+                (b"#a,b\\c?d\xe97", [("lit", "#a,b\\c?d\u00e9"), digit])):
+            forge_wallet(stored.decode("utf-8", "surrogateescape"))
             (plan,), _reason = core.compile_shape(segments, "unused", 1)
             given = core.typed_text_in_a_file(plan["args"])
-            self.assertIn(core.TYPED_MASK_FILE, given, password)
+            self.assertIn(core.TYPED_MASK_FILE, given, stored)
             rc, _prog, pw = run_cmd(sessionless(given))
-            self.assertIsNotNone(pw, password)
-            self.assertEqual(core.decode_plain(pw), password.encode("utf-8"), password)
+            self.assertIsNotNone(pw, stored)
+            self.assertEqual(core.decode_plain(pw), stored, stored)
 
     RULES_PER_WORD = 250
 
@@ -340,6 +342,83 @@ class HashcatIntegrationTests(unittest.TestCase):
         _rc, _prog, pw = run_cmd(sessionless(built["args"]))
         self.assertEqual(pw, "myprefix!@andmore")
 
+    AROUND_A_WORD = [("chunks",), ("list",), ("chunks",)]
+
+    def test_a_wrap_of_31_characters_is_found(self):
+        # 18 characters before the word and 13 after it: the most one rule carries
+        forge_wallet("correcthorsebatter" + "bravo" + "staple2013xyz")
+        Path("words.txt").write_text("alpha\nbravo\n")
+        self._silence_ui()
+        ui._rebuild_frags(["correcthorsebatter", "staple2013xyz"], [""])
+        built = ui._compile_built(self.AROUND_A_WORD, "frags.txt", "words.txt")
+        self.assertEqual(ui._run_built(HASHCAT, built, "x"),
+                         "correcthorsebatterbravostaple2013xyz", self._what_hashcat_printed())
+
+    def test_a_shape_built_without_its_longer_wraps_runs_the_rest_to_its_end(self):
+        # one character more in front, and the same pair no longer fits a rule.
+        # hashcat is given only the rules it runs, so it drops none and the
+        # batch ends as a no match for the wraps it did try.
+        forge_wallet("correcthorsebattery" + "bravo" + "staple2013xyz")
+        Path("words.txt").write_text("alpha\nbravo\n")
+        self._silence_ui()
+        ui._rebuild_frags(["correcthorsebattery", "staple2013xyz"], [""])
+        built = ui._compile_built(self.AROUND_A_WORD, "frags.txt", "words.txt")
+        self.assertGreater(built["left_out"], 0)
+        self.assertIsNone(ui._run_built(HASHCAT, built, "x"), self._what_hashcat_printed())
+
+    def test_a_space_between_a_chunk_and_a_list_word_is_found(self):
+        forge_wallet("hunter sunshine")
+        Path("words.txt").write_text("dragon\nsunshine\n")
+        self._silence_ui()
+        ui._rebuild_frags(["hunter"], [""])
+        built = ui._compile_built([("chunks",), ("set", "s", 1, 1), ("list",)],
+                                  "frags.txt", "words.txt")
+        self.assertEqual(ui._run_built(HASHCAT, built, "x"), "hunter sunshine",
+                         self._what_hashcat_printed())
+
+    def test_text_stored_as_a_carriage_return_is_found_with_two_digits_after_it(self):
+        # MultiBit kept the low byte of each character: U+010D was stored as 0x0D
+        forge_wallet("\rab07")
+        self._silence_ui()
+        core.write_truncated_wordlist(["\u010dab", "other"], core.MULTIBIT_WORDLIST)
+        found = ui.run_attack(HASHCAT, ["--increment", "-a", "6", core.MULTIBIT_WORDLIST,
+                                        "?d?d?d?d"], "x", confirm=False)
+        self.assertIsNotNone(found, self._what_hashcat_printed())
+        self.assertEqual(ui._multibit_hit(["\u010dab"], found, 4), "\u010dab07")
+
+    def test_an_accented_chunk_in_front_of_a_list_word_is_found_as_multibit_stored_it(self):
+        forge_wallet("caf\udce9sunshine")
+        Path("words.txt").write_text("".join(f"word{n}\n" for n in range(60)) + "sunshine\n")
+        self._silence_ui()
+        ui._rebuild_frags(["caf\u00e9"], [""])
+        built = ui._compile_built([("chunks",), ("list",)], "frags.txt", "words.txt")
+        found = ui._run_built(HASHCAT, built, "x")
+        self.assertEqual(found, "caf\udce9sunshine", self._what_hashcat_printed())
+
+    def test_an_accented_chunk_then_digits_is_found_as_multibit_stored_it(self):
+        forge_wallet("caf\udce907")
+        self._silence_ui()
+        ui._rebuild_frags(["caf\u00e9"], [""])
+        found = ui.run_attack(HASHCAT, ["--increment", "-a", "6", "frags.txt", "?d?d?d?d"],
+                              "x", confirm=False)
+        self.assertEqual(found, "caf\udce907", self._what_hashcat_printed())
+
+    def test_an_accented_chunk_behind_a_list_word_is_found_as_multibit_stored_it(self):
+        forge_wallet("sunshinecaf\udce9")
+        Path("words.txt").write_text("dragon\nsunshine\n")
+        self._silence_ui()
+        ui._rebuild_frags(["caf\u00e9"], [""])
+        built = ui._compile_built([("list",), ("chunks",)], "frags.txt", "words.txt")
+        found = ui._run_built(HASHCAT, built, "x")
+        self.assertEqual(found, "sunshinecaf\udce9", self._what_hashcat_printed())
+
+    def test_accented_text_typed_into_a_shape_is_found_as_multibit_stored_it(self):
+        forge_wallet("caf\udce9?42")
+        self._silence_ui()
+        built = ui._compile_built([("lit", "caf\u00e9?"), ("set", "d", 2, 2)], None, None)
+        found = ui._run_built(HASHCAT, built, "x")
+        self.assertEqual(found, "caf\udce9?42", self._what_hashcat_printed())
+
     def _silence_ui(self):
         said = []
         for name, fn in [("say", lambda m="": said.append(str(m))),
@@ -428,8 +507,32 @@ class HashcatIntegrationTests(unittest.TestCase):
         self._silence_ui()
         typed = ["-a", "3", b"caf\xe9?d".decode("utf-8", "surrogateescape")]
         found = ui.run_attack(HASHCAT, typed, "x", count=None, confirm=False)
-        self.assertIsNotNone(found, self._what_hashcat_printed())
-        self.assertEqual(found.encode("utf-8", "surrogateescape"), b"caf\xe97")
+        self.assertEqual(found, "caf\udce97", self._what_hashcat_printed())
+
+    def test_a_rule_hashcat_drops_keeps_the_batch_from_reading_as_searched(self):
+        # hashcat runs no rule of more than 31 functions. It says so in a line,
+        # goes on with the other rules, and ends the batch as exhausted, with
+        # the exit code of a batch it searched in full.
+        forge_wallet("not-in-this-wordlist-at-all")
+        Path("words.txt").write_text("alpha\nbravo\n")
+        Path("r.rule").write_text(":\n" + "$x" * 32 + "\n")
+        said = self._silence_ui()
+        found = ui.run_attack(HASHCAT, ["-a", "0", "words.txt", "-r", "r.rule"], "x",
+                              count=None, confirm=False)
+        self.assertIs(found, ui.DID_NOT_FINISH, self._what_hashcat_printed())
+        self.assertIn("hashcat left part of this batch out", "\n".join(said))
+
+    def test_a_mask_hashcat_drops_keeps_the_batch_from_reading_as_searched(self):
+        # a mask too long to run is passed over when another follows it, and
+        # the batch ends as exhausted. As the last mask of its file it ends
+        # the batch with an error instead.
+        forge_wallet("not-found-by-these-masks")
+        Path("masks.hcmask").write_text("?d\n" + "?d" * 300 + "\n?d?d\n")
+        said = self._silence_ui()
+        found = ui.run_attack(HASHCAT, ["-a", "3", "masks.hcmask"], "x",
+                              count=None, confirm=False)
+        self.assertIs(found, ui.DID_NOT_FINISH, self._what_hashcat_printed())
+        self.assertIn("hashcat left part of this batch out", "\n".join(said))
 
     def _what_hashcat_printed(self):
         printed = Path(ui.DETAIL_LOG).read_text(encoding="utf-8", errors="replace")

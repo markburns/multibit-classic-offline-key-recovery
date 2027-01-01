@@ -8,6 +8,7 @@ the tests replace those with a scripted queue and a capture, and stub the heavy
 actions (search, build, sweep) to record that they were reached.
 """
 
+import base64
 import builtins
 import json
 import os
@@ -25,6 +26,8 @@ from test_recover_core import restore_file_recording
 # The private key 1 in WIF, a public test value: it passes the Base58Check test
 # the key display applies, and controls nothing anyone would keep coins on.
 FORGED_KEY = "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn"
+
+THE_WIPE_ITSELF = recover_ui._do_wipe
 
 class FlowHarness(unittest.TestCase):
     def setUp(self):
@@ -155,6 +158,40 @@ class EntryRoutingTests(FlowHarness):
         self.patch("argv", ["recover.py"], obj=sys)
         recover_ui.main()
         self.assertEqual(ran, ["home"])          # setup NOT re-run
+
+    def test_started_from_another_folder_it_stops_before_it_makes_a_working_folder(self):
+        elsewhere = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
+        self.patch("LAUNCH_DIR", elsewhere)
+        entered = []
+        self.patch("enter_workdir", lambda *a, **k: entered.append("entered"))
+        self.patch("argv", ["recover.py"], obj=sys)
+        self.drive([])
+        with self.assertRaises(SystemExit) as stop:
+            recover_ui.main()
+        self.assertEqual(stop.exception.code, 1)
+        self.assertEqual(entered, [])
+        self.assertFalse((elsewhere / "tmp").exists())
+        prose = self.prose()
+        self.assertIn("Start me from my own folder", prose)
+        self.assertIn(str(recover_ui.HERE), prose)
+
+    def test_started_from_its_own_folder_through_a_link_it_carries_on(self):
+        holder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, holder, ignore_errors=True)
+        link = holder / "tool"
+        os.symlink(recover_ui.HERE, link)
+        self.patch("LAUNCH_DIR", link)
+        self.drive([])
+        recover_ui.refuse_to_start_outside_my_folder()
+
+    def test_the_reveal_writes_nothing_and_starts_from_anywhere(self):
+        self.patch("LAUNCH_DIR", Path(tempfile.gettempdir()))
+        ran = []
+        self.patch("reveal_standalone", lambda: ran.append("reveal"))
+        self.patch("argv", ["recover.py", "--reveal"], obj=sys)
+        recover_ui.main()
+        self.assertEqual(ran, ["reveal"])
 
     def test_an_unsafe_working_folder_stops_with_a_plain_message(self):
         def refuse(*a, **k):
@@ -872,6 +909,279 @@ class WhatAChunkBatchTriedTests(FlowHarness):
         self.assertIn("no match tried=10005", self._log())
 
 
+class ABatchHashcatLeftPartOfOutTests(FlowHarness):
+    """hashcat drops a rule or a mask it cannot run, says so in one line, and
+    still ends the batch as exhausted, with the exit code of a batch it
+    searched in full. Such a batch is no 'no match'."""
+
+    WRAPPED = ["-a", "0", "words.txt", "-r", "shape.rule"]
+    RAN_TO_ITS_END = '{"progress":[54,54],"devices":[]}\n'
+    RULE_TOO_LONG = ("Cannot convert rule for use on OpenCL device in file shape.rule "
+                     "on line 2: ^a^b\n")
+    RULE_MALFORMED = "Skipping invalid or unsupported rule in file my.rule on line 1: $\n"
+    MASK_TOO_LONG = "Invalid mask length.\n"
+    MASK_OUT_OF_RANGE = ("Skipping mask '?d?d' because it is larger than the maximum "
+                         "password length.\n")
+
+    def setUp(self):
+        super().setUp()
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        Path("words.txt").write_text("sunshine\n")
+        Path("shape.rule").write_text(":\n^a^b\n")
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.drive([])
+
+    def _run(self, *lines, code=1):
+        class Popen:
+            def __init__(self, cmd, **kw):
+                self.returncode = None
+                self.stdout = iter(lines)
+
+            def wait(self, timeout=None):
+                self.returncode = code
+
+            def terminate(self):
+                pass
+
+            def kill(self):
+                pass
+        self.patch("Popen", Popen, obj=recover_ui.subprocess)
+        return recover_ui.run_attack("hashcat", self.WRAPPED, "x", count=1350, confirm=False)
+
+    def _log(self):
+        return Path("runlog.txt").read_text(encoding="utf-8")
+
+    def test_it_is_not_called_a_no_match_on_screen_or_in_the_log(self):
+        found = self._run(self.RULE_TOO_LONG, self.RAN_TO_ITS_END)
+        self.assertIs(found, recover_ui.DID_NOT_FINISH)
+        self.assertNotIn("no match", self.prose())
+        self.assertNotIn("no match", self._log())
+
+    def test_it_is_not_counted_as_searched_and_runs_again_when_asked(self):
+        self._run(self.RULE_TOO_LONG, self.RAN_TO_ITS_END)
+        self.assertFalse(recover_ui._batch_completed(self.WRAPPED))
+        self.assertIs(self._run(self.RULE_TOO_LONG, self.RAN_TO_ITS_END),
+                      recover_ui.DID_NOT_FINISH)
+        self.assertNotIn("already searched", self.prose())
+
+    def test_the_screen_says_it_was_not_searched_in_full_and_where_to_read_why(self):
+        self._run(self.RULE_TOO_LONG, self.RULE_TOO_LONG, self.RULE_MALFORMED,
+                  self.RAN_TO_ITS_END)
+        self.assertIn("hashcat left part of this batch out, so it was not searched in full. "
+                      f"{recover_ui.DETAIL_LOG} has what hashcat said.", self.prose())
+
+    def test_each_of_hashcats_notices_counts(self):
+        for notice in (self.RULE_TOO_LONG, self.RULE_MALFORMED, self.MASK_TOO_LONG,
+                       self.MASK_OUT_OF_RANGE):
+            with self.subTest(notice=notice):
+                self.assertIs(self._run(notice, self.RAN_TO_ITS_END),
+                              recover_ui.DID_NOT_FINISH)
+
+    def test_a_notice_counts_where_it_follows_hashcats_key_prompt_on_the_line(self):
+        prompted = "[s]tatus [p]ause [b]ypass [c]heckpoint [f]inish [q]uit => Invalid mask length.\n"
+        self.assertIs(self._run(prompted, self.RAN_TO_ITS_END), recover_ui.DID_NOT_FINISH)
+
+    def test_the_notices_are_kept_in_the_detail_log(self):
+        self._run(self.RULE_TOO_LONG, self.RAN_TO_ITS_END)
+        self.assertIn("on line 2: ^a^b", Path(recover_ui.DETAIL_LOG).read_text())
+
+    def test_the_history_says_part_of_it_was_left_out(self):
+        self._run(self.RULE_TOO_LONG, self.RAN_TO_ITS_END)
+        self.said.clear()
+        recover_ui._show_history()
+        self.assertIn("hashcat left part of it out", self.prose())
+        self.assertNotIn("no match", self.prose())
+
+    def test_its_guesses_are_not_added_to_the_count_of_those_tried(self):
+        self._run(self.RULE_TOO_LONG, self.RAN_TO_ITS_END)
+        self.assertEqual(recover_ui.cumulative_tried(self._log()), 0)
+
+    def test_a_status_line_that_quotes_a_mask_reading_like_a_notice_is_no_notice(self):
+        quoting = ('{"progress":[54,54],"guess":{"guess_mask":"Invalid mask"},'
+                   '"devices":[]}\n')
+        self.assertIsNone(self._run(quoting))
+        self.assertIn("no match tried=54", self._log())
+
+    def test_a_password_found_with_a_rule_left_out_is_still_found(self):
+        found = self._run(self.RULE_TOO_LONG, "$multibit$1*aa*bb:hunter2\n", code=0)
+        self.assertEqual(found, "hunter2")
+
+    def test_a_batch_searched_in_full_is_still_a_no_match(self):
+        self.assertIsNone(self._run(self.RAN_TO_ITS_END))
+        self.assertTrue(recover_ui._batch_completed(self.WRAPPED))
+        self.assertNotIn("left out", self.prose())
+
+    def test_a_batch_hashcat_gave_up_on_is_still_reported_as_stopped(self):
+        found = self._run(self.RULE_MALFORMED, "No valid rules left.\n", code=255)
+        self.assertIs(found, recover_ui.DID_NOT_FINISH)
+        self.assertIn("hashcat stopped (code 255)", self.prose())
+        self.assertNotIn("left out", self.prose())
+
+
+class AWrapTooLongForARuleTests(FlowHarness):
+    """hashcat takes 31 functions in a rule, one for each character put around
+    a word. A shape's longer ways to wrap the word are left out before hashcat
+    is run, counted out of its size, and put on record."""
+
+    BOTH_SIDES = [("chunks",), ("list",), ("chunks",)]
+    RAN_TO_ITS_END = '{"progress":[54,54],"devices":[]}\n'
+
+    def setUp(self):
+        super().setUp()
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        Path("words.txt").write_text("sunshine\ndragon\n")
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.drive([])
+        self._chunks("correcthorsebattery", "staple2013xyz")
+
+    def _chunks(self, *bases):
+        recover_ui._rebuild_frags(list(bases), [""])
+        self.around = recover_ui._affix_chunk_words("frags.txt")
+        sides = ([("chunks",)], [("chunks",)], self.around)
+        self.too_long = recover_ui.ways_too_long_to_wrap(*sides)
+        self.every_way = len(self.around) ** 2
+
+    def _built(self):
+        return recover_ui._compile_built(self.BOTH_SIDES, "frags.txt", "words.txt")
+
+    def _hashcat_runs_to_its_end(self):
+        class Popen:
+            def __init__(self, cmd, **kw):
+                self.returncode = None
+                self.stdout = iter([AWrapTooLongForARuleTests.RAN_TO_ITS_END])
+
+            def wait(self, timeout=None):
+                self.returncode = 1
+
+            def terminate(self):
+                pass
+
+            def kill(self):
+                pass
+        self.patch("Popen", Popen, obj=recover_ui.subprocess)
+
+    def test_these_chunks_have_ways_that_fit_and_ways_that_do_not(self):
+        self.assertGreater(self.too_long, 0)
+        self.assertGreater(self.every_way, self.too_long)
+
+    def test_the_rule_file_holds_only_the_ways_hashcat_will_run(self):
+        self._built()
+        rules = Path(recover_ui.AFFIX_RULE_FILE).read_text().splitlines()
+        self.assertEqual(len(rules), self.every_way - self.too_long)
+        self.assertLessEqual(max(rule.count("^") + rule.count("$") for rule in rules), 31)
+
+    def test_the_shape_is_sized_by_the_ways_it_will_run(self):
+        built = self._built()
+        self.assertEqual(built["size"], (self.every_way - self.too_long) * 2)
+        self.assertEqual(built["left_out"], self.too_long)
+
+    def test_the_search_sizes_the_shape_the_same_before_it_builds_it(self):
+        size, kind = recover_ui._node_cost((tuple(self.BOTH_SIDES), 0), "frags.txt", "words.txt")
+        self.assertEqual((size, kind), (self._built()["size"], "rules"))
+
+    def test_a_shape_with_no_way_short_enough_is_refused_and_never_queued(self):
+        self._chunks("correcthorsebattery")
+        with self.assertRaises(ValueError) as refused:
+            self._built()
+        self.assertIn("31 characters", str(refused.exception))
+        node = (tuple(self.BOTH_SIDES), 0)
+        self.assertEqual(recover_ui._node_cost(node, "frags.txt", "words.txt"),
+                         (float("inf"), None))
+
+    def _build_it_by_hand(self):
+        parts = list(reversed(self.BOTH_SIDES))
+        self.patch("_ask_part", lambda *a, **k: parts.pop() if parts else None)
+        self.patch("_say_estimate", lambda *a, **k: None)
+        self.patch("_run_built", lambda *a, **k: None)
+        self.drive(["y", "n"])
+        recover_ui.build_attempt("hc", "frags.txt", "words.txt")
+        return self.prose()
+
+    def test_building_the_shape_says_how_many_ways_are_left_out_and_why(self):
+        prose = self._build_it_by_hand()
+        self.assertIn(f"{self.too_long} of the {self.every_way} ways to wrap the word "
+                      "are left out", prose)
+        self.assertIn("more than 31 characters", prose)
+        self.assertLess(prose.index("are left out"), prose.index("Run it?"))
+
+    def test_a_shape_with_every_way_short_enough_says_nothing_of_it(self):
+        self._chunks("hunter")
+        self.assertNotIn("left out", self._build_it_by_hand())
+
+    def test_the_run_log_keeps_how_many_ways_were_left_out(self):
+        self._hashcat_runs_to_its_end()
+        self.assertIsNone(recover_ui._run_built("hashcat", self._built(), "x"))
+        log = Path("runlog.txt").read_text(encoding="utf-8")
+        self.assertIn(f"no match tried=54 left_out={self.too_long * 2}", log)
+
+    def test_the_history_says_ways_were_left_out_of_a_batch_that_found_nothing(self):
+        self._hashcat_runs_to_its_end()
+        recover_ui._run_built("hashcat", self._built(), "x")
+        self.said.clear()
+        recover_ui._show_history()
+        self.assertIn(f"no match ({self.too_long * 2} guesses too long for hashcat were left out)",
+                      self.prose())
+
+    def test_a_batch_with_nothing_left_out_is_logged_as_it_always_was(self):
+        self._chunks("hunter")
+        self._hashcat_runs_to_its_end()
+        recover_ui._run_built("hashcat", self._built(), "x")
+        self.assertIn("no match tried=54\n", Path("runlog.txt").read_text(encoding="utf-8"))
+
+    def test_the_search_sizes_two_lists_by_the_rules_that_will_be_written(self):
+        Path("frags.txt").write_text("hunter\n" + "x" * 32 + "\n")
+        Path("words.txt").write_text("sunshine\ndragon\nlondon\n")
+        for shape in ([("chunks",), ("list",)], [("list",), ("chunks",)]):
+            built = recover_ui._compile_built(shape, "frags.txt", "words.txt")
+            self.assertEqual(built["size"], 1 * 3, shape)
+            self.assertEqual(recover_ui._node_cost((tuple(shape), 0), "frags.txt", "words.txt"),
+                             (built["size"], "rules"), shape)
+
+    def test_the_run_log_keeps_the_guesses_a_long_chunk_took_out_of_two_lists(self):
+        Path("frags.txt").write_text("hunter\n" + "x" * 32 + "\n")
+        Path("words.txt").write_text("sunshine\ndragon\nlondon\n")
+        self._hashcat_runs_to_its_end()
+        for shape in ([("chunks",), ("list",)], [("list",), ("chunks",)]):
+            built = recover_ui._compile_built(shape, "frags.txt", "words.txt")
+            recover_ui._run_built("hashcat", built, "x")
+        log = Path("runlog.txt").read_text(encoding="utf-8")
+        self.assertEqual(log.count("no match tried=54 left_out=3\n"), 2)
+
+    def test_two_big_lists_glued_whole_leave_nothing_out(self):
+        self.patch("WORKSHOP_RULE_CAP", 1, obj=sys.modules[recover_ui.compile_attempt.__module__])
+        Path("frags.txt").write_text("hunter\n" + "x" * 32 + "\n")
+        Path("words.txt").write_text("sunshine\ndragon\nlondon\n")
+        built = recover_ui._compile_built([("chunks",), ("list",)], "frags.txt", "words.txt")
+        self.assertEqual(built["args"][:2], ["-a", "1"])
+        self.assertEqual(built["guesses_left_out"], 0)
+
+    def test_the_first_run_logs_what_a_long_chunk_took_out_of_its_rule_batches(self):
+        Path("frags.txt").write_text("hunter\nHunter\n" + "x" * 32 + "\n")
+        Path("words.txt").write_text("sunshine\ndragon\n")
+        given = {}
+        self.patch("run_attack", lambda hashcat, args, *a, left_out=0, **k:
+                   given.__setitem__(tuple(args), left_out))
+        self.patch("pause", lambda *a, **k: None)
+        recover_ui._run_the_common_shapes("hashcat", "frags.txt", "words.txt")
+        rule = recover_ui.FRAG_RULE_FILE
+        self.assertEqual(given[("-a", "0", "words.txt", "-r", rule)], 1 * 2)
+        self.assertEqual(given[("-a", "0", "frags.txt", "-r", rule)], 1 * 3)
+        self.assertEqual(given[("-a", "0", "frags.txt")], 0)
+
+    def test_two_lists_with_nothing_a_rule_can_carry_are_never_queued(self):
+        Path("frags.txt").write_text("x" * 32 + "\n")
+        shape = (("chunks",), ("list",))
+        self.assertEqual(recover_ui._node_cost((shape, 0), "frags.txt", "words.txt"),
+                         (float("inf"), None))
+
+    def test_every_line_said_of_a_left_out_wrap_fits_an_80_column_terminal(self):
+        self._build_it_by_hand()
+        for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
+
 class CrackedBatchRerunTests(FlowHarness):
     class _CrackPopen:
         def __init__(self, cmd, **kw):
@@ -1119,6 +1429,14 @@ class PrepBeforeOfflineTests(FlowHarness):
         self.assertIn("tails.net", screen)
         self.assertIn("address", screen.lower())
 
+    def test_prep_says_where_electrum_comes_from_and_how_to_check_it(self):
+        self.drive([])
+        recover_ui.prep_before_offline()
+        prose = self.prose()
+        self.assertIn("Download it from electrum.org and nowhere else", prose)
+        self.assertIn("electrum.readthedocs.io/en/latest/gpg-check.html", prose)
+        self.assertIn("6694 D8DE 7BE8 EE56 31BE D950 2BD5 824B 7F94 70E6", prose)
+
     def test_prep_lists_what_signing_offline_needs(self):
         self.drive([])
         recover_ui.prep_before_offline()
@@ -1223,35 +1541,35 @@ class ImportWalkthroughTests(FlowHarness):
 
 class SignWalkthroughTests(FlowHarness):
     def test_walkthrough_gates_the_address_and_the_fee(self):
-        self.drive(["y", "y"])                       # address ok, fee ok
+        self.drive(["y", "y", "y", "y"])
         recover_ui.sign_walkthrough()
         screen = self.screen().lower()
         self.assertIn("destination matches your address", screen)
         self.assertIn("fee", screen)
 
     def test_it_says_why_a_sweep_command_cannot_do_this_offline(self):
-        self.drive(["y", "y"])
+        self.drive(["y", "y", "y", "y"])
         recover_ui.sign_walkthrough()
         prose = self.prose()
         self.assertIn("only works online", prose)
         self.assertIn("electrum.readthedocs.io/en/latest/coldstorage.html", prose)
 
     def test_an_online_device_writes_the_transaction_from_the_address_alone(self):
-        self.drive(["y", "y"])
+        self.drive(["y", "y", "y", "y"])
         recover_ui.sign_walkthrough()
         prose = self.prose()
         self.assertIn("that address instead of a key", prose)
         self.assertIn("can see the coins and cannot spend them", prose)
 
     def test_the_unsigned_transaction_travels_as_a_file(self):
-        self.drive(["y", "y"])
+        self.drive(["y", "y", "y", "y"])
         recover_ui.sign_walkthrough()
         self.assertIn("A QR code leaves out", self.prose())
 
     def test_it_says_what_a_restart_costs_someone_whose_one_computer_runs_tails(self):
         # Tails keeps nothing, so the wallet holding the key is gone by the
         # time such a person comes back with the transaction to sign
-        self.drive(["y", "y"])
+        self.drive(["y", "y", "y", "y"])
         recover_ui.sign_walkthrough()
         prose = self.prose()
         self.assertIn("Tails forgets the wallet you just made when it shuts down", prose)
@@ -1261,19 +1579,19 @@ class SignWalkthroughTests(FlowHarness):
                         prose.index("3. There, send the whole balance"))
 
     def test_every_line_of_the_signing_steps_fits_an_80_column_terminal(self):
-        self.drive(["y", "y"])
+        self.drive(["y", "y", "y", "y"])
         recover_ui.sign_walkthrough()
         recover_ui.broadcast_step()
         for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
             self.assertLessEqual(len(line), 80, line)
 
     def test_the_checks_are_made_on_the_machine_that_signs(self):
-        self.drive(["y", "y"])
+        self.drive(["y", "y", "y", "y"])
         recover_ui.sign_walkthrough()
         self.assertIn("What this machine shows is what you sign", self.prose())
 
     def test_nothing_in_it_needs_the_key_back_on_screen(self):
-        self.drive(["y", "y"])
+        self.drive(["y", "y", "y", "y"])
         recover_ui.sign_walkthrough()
         self.assertNotIn("shown above", self.prose())
         self.assertNotIn("Sweep box", self.prose())
@@ -1281,29 +1599,62 @@ class SignWalkthroughTests(FlowHarness):
     def test_a_no_on_the_address_keeps_asking_before_moving_on(self):
         asked = []
         # say no to the address check twice, then yes; yes to the fee
-        answers = iter(["n", "n", "y", "y"])
+        answers = iter(["n", "n", "y", "y", "y", "y"])
         self.patch("yesno", lambda q, default_yes=True: asked.append(q) or next(answers) == "y")
         self.drive([])
         recover_ui.sign_walkthrough()
         self.assertIn("address-swapping malware", self.prose())   # the warning showed
-        # address asked 3 times (two no's + a yes), then the fee once
+        # address asked 3 times (two no's + a yes), then the rest once each
         self.assertEqual(asked.count(asked[0]), 3)
 
-    def test_the_two_checks_line_up_under_the_steps_they_belong_to(self):
+    def test_the_checks_line_up_under_the_steps_they_belong_to(self):
         asked = []
         self.patch("yesno", lambda q, default_yes=True: asked.append(q) or True)
         self.drive([])
         recover_ui.sign_walkthrough()
-        self.assertEqual(len(asked), 2)
+        self.assertEqual(len(asked), 4)
         for question in asked:
             self.assertEqual(len(question) - len(question.lstrip()), 5, question)
 
     def test_a_no_on_the_fee_says_what_an_unverified_fee_means(self):
-        answers = iter(["y", "n", "y"])
+        answers = iter(["y", "y", "y", "n", "y"])
         self.patch("yesno", lambda q, default_yes=True: next(answers) == "y")
         self.drive([])
         recover_ui.sign_walkthrough()
         self.assertIn("could not verify the fee", self.prose())
+
+    def _answering(self, *answers):
+        answers = iter(answers)
+        asked = []
+        self.patch("yesno", lambda q, default_yes=True: asked.append(q) or next(answers) == "y")
+        self.drive([])
+        recover_ui.sign_walkthrough()
+        return asked
+
+    def test_a_transaction_that_pays_a_second_address_is_not_signed(self):
+        asked = self._answering("y", "n", "y", "y", "y")
+        self.assertEqual(sum("no other" in question for question in asked), 2)
+        prose = self.prose()
+        self.assertIn("Don't sign. A second output sends part of your coins", prose)
+        self.assertIn("Max", prose)
+
+    def test_a_transaction_that_leaves_coins_behind_is_not_signed(self):
+        asked = self._answering("y", "y", "n", "y", "y")
+        self.assertEqual(sum("whole balance" in question for question in asked), 2)
+        self.assertIn("stays at the old address", self.prose())
+
+    def test_every_check_refuses_to_default_to_yes(self):
+        defaults = []
+        self.patch("yesno", lambda q, default_yes=True: defaults.append(default_yes) or True)
+        self.drive([])
+        recover_ui.sign_walkthrough()
+        self.assertEqual(defaults, [False] * 4)
+
+    def test_the_balance_to_check_against_is_written_down_online(self):
+        self.drive(["y", "y", "y", "y"])
+        recover_ui.sign_walkthrough()
+        prose = self.prose()
+        self.assertLess(prose.index("Write the balance down"), prose.index("3. There, send"))
 
     def _broadcast(self):
         self.drive([])
@@ -1767,6 +2118,52 @@ class PaperCopyTests(FlowHarness):
         recover_ui._offer_wipe(default_yes=False, reason="  Stopping for now.")
         for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
             self.assertLessEqual(len(line), 80, line)
+
+
+class AKeyFileKeptInTheWorkingFolderTests(FlowHarness):
+    """On the way to a clean machine the working folder is wiped, and the next
+    thing said is to put the .key file on a USB stick. A .key file kept in
+    that folder has to be there still."""
+
+    FOUND = "CARRYME123"
+
+    def setUp(self):
+        super().setUp()
+        self.patch("_do_wipe", THE_WIPE_ITSELF)
+        self.work = Path.cwd() / "tmp"
+        self.work.mkdir()
+        os.chdir(self.work)
+        self.patch("current_workdir", lambda: self.work)
+        self.patch("in_ram_mode", lambda: False)
+        self.patch("hashcat_files_are_here", lambda: True)
+        self.patch("camera_warning", lambda what: True)
+        Path("hash.txt").write_text("$multibit$1*aa*bb\n")
+        self.key = self.work / "mywallet.key"
+        self.key.write_bytes(base64.encodebytes(b"Salted__" + bytes(8) + bytes(range(96))))
+        recover_ui.save_prefs({"sweep_where": recover_ui.SWEEP_TAILS,
+                               "winner": {"args": ["-a", "0", "w.txt"], "near": 0,
+                                          "signature": "-a 0 w.txt"}})
+
+    def _typed_back_then(self, *answers):
+        self.drive([self.FOUND, *answers])
+        recover_ui.win(self.FOUND)
+
+    def test_enter_all_the_way_wipes_the_folder_and_keeps_the_key_file(self):
+        as_it_was = self.key.read_bytes()
+        self._typed_back_then("", "")
+        self.assertEqual(os.listdir(self.work), ["mywallet.key"])
+        self.assertEqual(self.key.read_bytes(), as_it_was)
+
+    def test_the_key_file_is_asked_about_before_the_usb_stick_is_mentioned(self):
+        self._typed_back_then("", "")
+        prose = self.prose()
+        self.assertLess(prose.index("Delete this .key file too?"),
+                        prose.index("Put your .key file on a USB stick"))
+        self.assertIn("Left the .key file where it was", prose)
+
+    def test_it_goes_only_on_a_yes_to_its_own_question(self):
+        self._typed_back_then("", "y")
+        self.assertFalse(self.work.exists())
 
 
 class CameraGateTests(FlowHarness):
@@ -2356,6 +2753,42 @@ class HashcatFilesInTheWorkingFolderTests(FlowHarness):
         self.assertNotIn("--cache-path", Path("my-attacks.sh").read_text(encoding="utf-8"))
 
 
+class WorkingOnACopyTests(FlowHarness):
+    def _asked(self, *answers):
+        answers = iter(answers)
+        asked = []
+
+        def yesno(question, default_yes=True):
+            asked.append((question, default_yes))
+            return next(answers) == "y"
+        self.patch("yesno", yesno)
+        self.drive([])
+        recover_ui.keep_the_original_key_elsewhere()
+        return asked
+
+    def test_it_asks_and_a_bare_enter_is_not_a_yes(self):
+        asked = self._asked("y")
+        self.assertEqual(asked, [("  Is the original .key safe somewhere else?", False)])
+
+    def test_a_no_says_how_to_make_the_copy_and_asks_again(self):
+        asked = self._asked("n", "y")
+        self.assertEqual(len(asked), 2)
+        prose = self.prose()
+        self.assertIn("Copy the file, don't move it", prose)
+
+    def test_it_says_why_the_only_copy_must_not_be_the_one_here(self):
+        self._asked("y")
+        prose = self.prose()
+        self.assertIn("work on a COPY of your .key file, never the original", prose)
+        self.assertIn("If the only copy is lost, so are the coins", prose)
+        self.assertIn("a wipe of my folder can delete", prose)
+
+    def test_every_line_fits_an_80_column_terminal(self):
+        self._asked("n", "y")
+        for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
+
 class FirstRunBatchTests(FlowHarness):
     def setUp(self):
         super().setUp()
@@ -2426,6 +2859,16 @@ class LongChunkTests(FlowHarness):
         recover_ui._rebuild_frags(["hunter", "correcthorsebatterystaple1234567"], [""])
         self.assertIn("longer than 31 characters", self.prose())
         self.assertIn("two chunks", self.prose())
+
+    def test_the_first_run_makes_the_non_latin_pass_for_such_a_chunk_unasked(self):
+        recover_ui._rebuild_frags(["caf\u00e9"], [""])
+        Path("words.txt").write_text("x\n")
+        passes = []
+        self.patch("run_attack", lambda *a, **k: None)
+        self.patch("multibit_nonlatin_fix", lambda *a, **k: passes.append(a))
+        self.patch("load_prefs", lambda: {})
+        recover_ui._run_the_common_shapes("hc", "frags.txt", "words.txt")
+        self.assertEqual(len(passes), 1)
 
     def test_chunks_a_rule_can_carry_bring_no_such_note(self):
         recover_ui._rebuild_frags(["hunter", "correcthorsebatterystaple123456"], [""])
@@ -2734,6 +3177,19 @@ class StoppedBatchWordingTests(FlowHarness):
         self.patch("run_attack", lambda *a, **k: results.pop(0))
         self.drive([])
         return recover_ui.multibit_nonlatin_fix("hc", None)
+
+    def test_the_non_latin_pass_tries_one_to_four_digits_after_the_text(self):
+        ran = []
+        Path(recover_ui.FRAG_BASES_FILE).write_text("caf\u00e9\n", encoding="utf-8")
+        Path(recover_ui.FRAG_ENDINGS_FILE).write_text('[""]', encoding="utf-8")
+        self.patch("run_attack", lambda hashcat, args, title, **k: ran.append((args, title)))
+        self.drive([])
+        recover_ui.multibit_nonlatin_fix("hc", None)
+        self.assertIn((["--increment", "-a", "6", recover_ui.MULTIBIT_WORDLIST, "?d?d?d?d"],
+                       "then up to 4 digits (a year or PIN)"), ran)
+
+    def test_a_non_latin_find_with_fewer_digits_reads_as_it_was_typed(self):
+        self.assertEqual(recover_ui._multibit_hit(["caf\u00e9"], "caf\udce907", 4), "caf\u00e907")
 
     def test_a_non_latin_pass_hashcat_stopped_in_is_not_called_a_miss(self):
         stopped = recover_ui.DID_NOT_FINISH

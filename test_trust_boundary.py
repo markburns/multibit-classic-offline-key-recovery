@@ -17,7 +17,8 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-MODULES = ["recover.py", "recover_core.py", "recover_ui.py", "aes_cbc.py"]
+MODULES = ["recover.py", "recover_core.py", "recover_ui.py", "aes_cbc.py", "keyboard_layouts.py",
+           "keyboard_layouts_more.py"]
 
 # The only two functions allowed to touch the network, both in recover_core,
 # plus the helper that builds download_file's HTTPS-only opener and the
@@ -37,13 +38,15 @@ NETWORK_CALLS = {"create_connection", "urlopen", "urlretrieve", "urlcleanup",
 # has to be added here on purpose.
 ALLOWED_IMPORTS = {
     "recover.py": {"recover_core", "recover_ui", "os", "sys"},
-    "recover_core.py": {"aes_cbc", "base64", "hashlib", "heapq", "itertools", "json",
-                        "os", "pathlib", "re", "resource", "shlex", "shutil", "socket",
+    "recover_core.py": {"aes_cbc", "keyboard_layouts", "base64", "hashlib", "heapq",
+                        "itertools", "json", "os", "pathlib", "plistlib", "winreg", "re", "resource", "shlex", "shutil", "socket",
                         "stat", "string", "subprocess", "sys", "tarfile", "urllib"},
-    "recover_ui.py": {"recover_core", "datetime", "getpass", "json", "os", "pathlib",
+    "recover_ui.py": {"recover_core", "keyboard_layouts", "datetime", "getpass", "json", "os", "pathlib",
                       "random", "re", "string", "subprocess", "sys", "tarfile",
                       "warnings"},
     "aes_cbc.py": {"hashlib"},
+    "keyboard_layouts.py": {"keyboard_layouts_more", "difflib", "unicodedata"},
+    "keyboard_layouts_more.py": set(),
 }
 
 # Names that load or build code at run time, or reach an attribute by a computed
@@ -183,7 +186,8 @@ def _reflective_lookups(tree):
 
 class NetworkConfinementTests(unittest.TestCase):
     def test_only_the_core_imports_a_network_module(self):
-        for name in ("recover.py", "recover_ui.py", "aes_cbc.py"):
+        for name in ("recover.py", "recover_ui.py", "aes_cbc.py", "keyboard_layouts.py",
+                     "keyboard_layouts_more.py"):
             roots = _imported_roots(_tree(name))
             leaked = roots & NETWORK_MODULES
             self.assertFalse(leaked, f"{name} imports {leaked}; network belongs in recover_core")

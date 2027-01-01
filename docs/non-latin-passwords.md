@@ -7,6 +7,11 @@ accented Latin letter like `é` or `ñ`, a normal search can miss it even when y
 remember the password exactly. MultiBit Classic had a bug here, and this tool has
 a pass that works around it.
 
+Accented letters also turn up in a password nobody meant to put them in. On a
+computer set to US International, or to another country's keyboard, the keys
+you pressed can type them: see
+[A password typed on another keyboard layout](keyboard-layouts.md).
+
 ## The bug
 
 MultiBit passed your typed password to Spongy Castle's `PKCS5PasswordToBytes`,

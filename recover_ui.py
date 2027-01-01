@@ -23,6 +23,7 @@ import tarfile
 import warnings
 from pathlib import Path
 
+import keyboard_layouts
 from recover_core import *
 
 
@@ -965,11 +966,14 @@ def _set_aside_progress_saved_elsewhere(args):
     return True
 
 
+def _lines_of(path):
+    if not Path(path).is_file():
+        return []
+    return Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+
+
 def _remembered_texts():
-    texts = _load_bases()
-    if Path("frags.txt").is_file():
-        texts += Path("frags.txt").read_text(encoding="utf-8", errors="replace").splitlines()
-    return texts
+    return _load_bases() + _lines_of("frags.txt") + _lines_of(LAYOUT_CHUNKS_TYPED)
 
 
 def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
@@ -1254,6 +1258,7 @@ def _print_password(pw):
         say(paint("  one real byte apiece. Write it down exactly as shown. Typed that way,", DIM))
         say(paint("  here or into --reveal, each \\xNN is read back as that byte.)", DIM))
     _say_how_the_stored_bytes_read_as_text(pw)
+    _say_which_keys_were_meant(pw)
 
 
 def _as_text_multibit_stored_that_way(pw):
@@ -1279,6 +1284,41 @@ def _say_how_the_stored_bytes_read_as_text(pw):
     say("    " + paint(typed, BOLD))
     say("  It may not be what you first typed: different characters can be stored")
     say("  as the same byte. Either line opens the wallet here and in --reveal.")
+
+
+def _keys_meant(pw):
+    """(mix-up, the text its keys were pressed for) where the password found
+    is a remembered chunk as a keyboard mix-up types it, else None. Only the
+    mix-ups picked for the keyboard pass are looked at, and only a text that
+    holds a chunk counts: every password is some other text under some
+    mix-up."""
+    keyboards = _keyboards()
+    chunks = [chunk.lower() for chunk in _load_bases()]
+    if not keyboards or not chunks:
+        return None
+    received = as_it_was_typed(pw.encode("utf-8", "surrogateescape"),
+                               _lines_of(LAYOUT_CHUNKS_TYPED))
+    if any(chunk in received.lower() for chunk in chunks):
+        return None
+    for mixup in _mixups_picked(keyboards):
+        for meant in keyboard_layouts.pressed_for(received, mixup, keyboards["system"]):
+            if any(chunk in meant.lower() for chunk in chunks):
+                return mixup, meant
+    return None
+
+
+def _say_which_keys_were_meant(pw):
+    found = _keys_meant(pw)
+    if not found:
+        return
+    (pressed_as, set_to), meant = found
+    say()
+    say("  This is what a computer set to " + paint(keyboard_layouts.layout_name(set_to), BOLD))
+    say("  receives for the keys that type this on the "
+        + paint(keyboard_layouts.layout_name(pressed_as), BOLD) + " layout:")
+    say("    " + paint(meant, BOLD))
+    say("  So the password you remember was right, and the keyboard setting changed")
+    say("  what was stored. The line to write down is still the first one.")
 
 
 def _say_the_paper_will_be_the_only_copy():
@@ -2699,6 +2739,404 @@ def multibit_nonlatin_fix(hashcat, wordlist):
     return None
 
 
+# ----------------------------------------------------------------------------
+# a password typed with the computer set to another keyboard layout
+# ----------------------------------------------------------------------------
+
+_SYSTEMS_BY_NUMBER = {"1": "windows", "2": "mac", "3": "linux"}
+
+# Past this many word-and-mix-up pairs the common words are not retyped: the
+# list of them would run to millions of lines before hashcat saw any.
+LAYOUT_WORDS_CAP = 1_000_000
+
+
+# The number-row batch tries fewer keys where this many guesses would be passed:
+# with hundreds of mix-ups the keys of the number row type most of a byte.
+LAYOUT_MASK_CAP = 1_000_000_000_000
+
+MOST_LAYOUTS_LISTED = 30
+
+
+def _keyboards():
+    """The keyboards picked for the keyboard pass, or None when none were.
+    The prefs file is read back from the working folder, which may have
+    arrived from somewhere else, so anything but what _choose_keyboards
+    writes reads as none picked."""
+    picked = load_prefs().get("keyboards")
+    if not isinstance(picked, dict):
+        return None
+    system, layouts, left_out = (picked.get(key) for key in ("system", "layouts", "left_out"))
+    sound = ((system is None or system in keyboard_layouts.SYSTEMS)
+             and isinstance(layouts, list) and all(map(keyboard_layouts.is_layout, layouts))
+             and isinstance(picked.get("every"), bool)
+             and isinstance(left_out, list)
+             and all(isinstance(pair, list) and len(pair) == 2
+                     and all(map(keyboard_layouts.is_layout, pair)) for pair in left_out))
+    return picked if sound else None
+
+
+def _mixups_picked(keyboards):
+    system = keyboards["system"]
+    if keyboards["every"]:
+        return keyboard_layouts.every_mixup(system)
+    left_out = {frozenset(pair) for pair in keyboards["left_out"]}
+    return [mixup for mixup in keyboard_layouts.mixups(keyboards["layouts"], system)
+            if frozenset(mixup) not in left_out]
+
+
+def _say_the_places():
+    places = keyboard_layouts.PLACES
+    half = (len(places) + 1) // 2
+    for row in range(half):
+        line = ""
+        for at in (row, row + half):
+            if at < len(places):
+                line += f"  {at + 1:>2}  {places[at]['name']:<28}"
+        say(line.rstrip())
+
+
+def _ask_the_system():
+    rule()
+    say(paint("  Which system was MultiBit running on when you set the password?", BOLD))
+    say("  It decides which keyboard settings the computer could have had, and what")
+    say("  some keys do.")
+    say("     " + paint("1", BOLD, CYAN) + "  Windows     " + paint("2", BOLD, CYAN)
+        + "  Mac     " + paint("3", BOLD, CYAN) + "  Linux     Enter  not sure")
+    return _SYSTEMS_BY_NUMBER.get(ask("  number: ").strip())
+
+
+def _layouts_picked_from(found, asked):
+    """The layouts picked by number from the several a name fits."""
+    say(f"  {len(found)} layouts are called {asked}:")
+    for number, (name, ident) in enumerate(found[:MOST_LAYOUTS_LISTED], 1):
+        shown_as = keyboard_layouts.layout_name(ident)
+        say("  " + paint(f"{number:>2}", BOLD, CYAN) + f"  {name}"
+            + ("" if shown_as == name else paint(f"   (the same keys as {shown_as})", DIM)))
+    listed = min(len(found), MOST_LAYOUTS_LISTED)
+    if len(found) > listed:
+        say(paint(f"  ... and {len(found) - listed} more. Add a word to narrow it, such as "
+                  f"the country or the variant.", DIM))
+    while True:
+        raw = ask("  which of these (numbers, or Enter for none): ")
+        numbers = [_number_typed(part) for part in raw.replace(",", " ").split()]
+        if all(number is not None and 1 <= number <= listed for number in numbers):
+            return [found[number - 1][1] for number in numbers]
+        say(f"  Type numbers from 1 to {listed}, or just Enter.")
+
+
+def _layouts_named(answer):
+    """(layouts, what named none) for an answer to the places question. Each
+    part between commas is a place on the short list, by number or name, or
+    else the name of any layout there is."""
+    layouts, unknown = [], []
+    for part in answer.replace(";", ",").split(","):
+        part = " ".join(part.split())
+        if not part:
+            continue
+        places, not_places = keyboard_layouts.places_named(part)
+        if places and not not_places:
+            layouts += keyboard_layouts.layouts_of(places)
+            continue
+        found = keyboard_layouts.layouts_called(part)
+        if len(found) > 1:
+            layouts += _layouts_picked_from(found, part)
+        elif found:
+            layouts.append(found[0][1])
+        else:
+            unknown.append(part)
+    return layouts, unknown
+
+
+def _names_of(layouts):
+    names = [keyboard_layouts.layout_name(ident) for ident in layouts]
+    return ", ".join(names[:-1]) + (" and " if names[:-1] else "") + names[-1]
+
+
+def _layouts_to_start_from():
+    """The layouts guessed from this computer's settings and from the letters
+    in the chunks, where the person takes them, or none."""
+    here = [ident for ident in keyboards_of_this_computer() if keyboard_layouts.is_layout(ident)]
+    typed = keyboard_layouts.layouts_typing(_load_bases())
+    if not here and not typed:
+        return []
+    if here:
+        say(f"  This computer is set to {_names_of(here)}.")
+    if typed:
+        say(f"  Your chunks have letters that these keyboards have keys for: "
+            f"{_names_of(typed)}.")
+    say("  That is only a place to start: the wallet may have been made on another computer.")
+    return list(dict.fromkeys(here + typed)) if yesno("  Start from those?") else []
+
+
+def _say_what_named_nothing(unknown):
+    for word in unknown:
+        near = keyboard_layouts.names_like(word)
+        say(f"  I don't know {word}."
+            + (f" Did you mean {' or '.join(near)}?" if near else ""))
+    say("  Pick from the list, or name a country, a language or a layout.")
+
+
+def _ask_the_places():
+    """The layouts picked, or None for the commonest ones, each against
+    every other."""
+    rule()
+    say(paint("  Which countries or languages could the keyboards have been from?", BOLD))
+    say("  Count each one that might be involved: the keyboard you set the password")
+    say("  on, the one you have typed it on since, and what either computer was set")
+    say("  up for. A laptop bought abroad counts, and so does a language you switch to.")
+    say("  So does the layout a computer had before anyone set it up: a new install,")
+    say("  a second account and a remote desktop often start on another one.")
+    say()
+    _say_the_places()
+    say()
+    say("  Not on the list? Type its country, its language or the layout's name,")
+    say(f"  or the start of one: I know {keyboard_layouts.layout_count()} layouts.")
+    layouts = _layouts_to_start_from()
+    while True:
+        if len(layouts) == 1:
+            say(f"  A mix-up takes two keyboards, and that is one: "
+                f"{keyboard_layouts.layout_name(layouts[0])}.")
+            say("  Name the other too: the layout the computer may have been set to, or")
+            say("  the one whose keys you pressed.")
+        raw = ask("  the other one, or Enter to start again: " if len(layouts) == 1 else
+                  "  others to add, with commas (Enter for just those): " if layouts else
+                  f"  numbers or names, with commas (Enter for the "
+                  f"{len(keyboard_layouts.LAYOUTS)} commonest layouts): ")
+        if not raw and len(layouts) != 1:
+            return layouts or None
+        named, unknown = _layouts_named(raw)
+        if unknown:
+            _say_what_named_nothing(unknown)
+        elif not raw:
+            layouts = []
+        elif not named:
+            say("  Nothing picked.")
+        else:
+            layouts = list(dict.fromkeys(layouts + named))
+            if len(layouts) > 1:
+                return layouts
+
+
+def _the_way_round_to_show(pair, system):
+    one, other = pair
+    return pair if keyboard_layouts.runs_on(other, system) else (other, one)
+
+
+def _say_the_pairs(pairs, system):
+    for number, pair in enumerate(pairs, 1):
+        say("  " + paint(f"{number:>2}", BOLD, CYAN) + "  "
+            + " and ".join(keyboard_layouts.layout_name(ident) for ident in pair))
+        example = keyboard_layouts.example_of(_the_way_round_to_show(pair, system), system)
+        if example:
+            say(paint(f"        the keys for {example[0]} type {example[1]}", DIM))
+
+
+def _ask_which_to_leave_out(pairs, system):
+    rule()
+    say(paint("  From that, these are the pairs of keyboards I'd try:", BOLD))
+    say("  Each both ways round: the keys of one pressed with the computer set to")
+    say("  the other.")
+    if any("us-intl" in pair for pair in pairs):
+        say("  US International is US English where the keys ' \" ` ~ ^ wait for the next key")
+        say("  and put an accent on it.")
+    say()
+    _say_the_pairs(pairs, system)
+    say()
+    say(f"  If none of these is it, I'll offer to try them against all "
+        f"{keyboard_layouts.layout_count()} layouts I know.")
+    while True:
+        raw = ask("  Enter to try all of these, or the numbers of any to leave out: ")
+        numbers = [_number_typed(part) for part in raw.replace(",", " ").split()]
+        if all(number is not None and 1 <= number <= len(pairs) for number in numbers):
+            return [list(pairs[number - 1]) for number in sorted(set(numbers))]
+        say(f"  Type numbers from 1 to {len(pairs)}, or just Enter.")
+
+
+def _choose_keyboards():
+    """Ask the system and the places, propose the mix-ups between them, and
+    store what is picked. Returns it."""
+    system = _ask_the_system()
+    layouts = _ask_the_places()
+    keyboards = {"system": system, "layouts": layouts or [], "every": layouts is None,
+                 "left_out": []}
+    if layouts is None:
+        rule()
+        say(f"  The {len(keyboard_layouts.LAYOUTS)} commonest layouts, then, each against "
+            f"every other: {len(_mixups_picked(keyboards))} mix-ups.")
+    else:
+        keyboards["left_out"] = _ask_which_to_leave_out(
+            keyboard_layouts.pairs(layouts, system), system)
+    prefs = load_prefs()
+    prefs["keyboards"] = keyboards
+    save_prefs(prefs)
+    return keyboards
+
+
+def _ask_keyboards():
+    """The start question: could the computer have been set to another
+    keyboard layout than the keys that were pressed? A yes goes on to which
+    ones, and stores them so the first run and the home screen can make the
+    keyboard pass. A no forgets any picked before."""
+    rule()
+    say(paint("  Could the computer have been set to another keyboard than the one you", BOLD))
+    say(paint("  typed on?", BOLD))
+    say("  A computer reads key presses by its keyboard setting, whatever is printed")
+    say("  on the keys. A laptop bought abroad, a setting that went back to US")
+    say("  English, a Mac keyboard on a PC: each stores a different password from")
+    say("  the one you remember. Some settings also join a quote and a letter into")
+    say("  one accented letter. That is the usual setting in the Netherlands and")
+    say("  Brazil.")
+    if yesno("  Could that have happened (or not sure)?", default_yes=False):
+        return _choose_keyboards()
+    prefs = load_prefs()
+    if prefs.pop("keyboards", None) is not None:
+        save_prefs(prefs)
+    return None
+
+
+def _keyboards_for_the_pass(choose):
+    keyboards = _keyboards()
+    if not keyboards:
+        return _choose_keyboards()
+    if not choose:
+        return keyboards
+    rule()
+    names = (f"the {len(keyboard_layouts.LAYOUTS)} commonest layouts" if keyboards["every"] else
+             ", ".join(keyboard_layouts.layout_name(ident) for ident in keyboards["layouts"]))
+    say("  The keyboards picked so far: " + paint(names, BOLD))
+    return keyboards if yesno("  Use these?") else _choose_keyboards()
+
+
+def _chunks_for_the_pass(wordlist):
+    """Every form of the chunks to retype: the ones set up, or parts typed
+    now when there are none."""
+    bases = _load_bases()
+    if not bases:
+        rule()
+        say("  Type the part(s) of your password you remember, as you would type them")
+        say("  on your own keyboard - one per line, Enter to finish.")
+        while True:
+            line = ask(f"  part #{len(bases) + 1} (or Enter to finish): ")
+            if not line:
+                break
+            bases.append(line)
+    return expand_fragments(bases, _load_endings(wordlist))
+
+
+def _common_words():
+    path = _common_words_path()
+    return [word for word in _lines_of(path) if word] if path else []
+
+
+def _growing(keys, most):
+    return sum(keys ** length for length in range(1, most + 1))
+
+
+def _layout_batches(chunks, mixups, system):
+    """Write the lists for these mix-ups and return the batches that search
+    them, each as (hashcat arguments, title, how many guesses). Empty when no
+    mix-up changes any chunk."""
+    n_chunks = write_retyped_list(chunks, mixups, system, LAYOUT_CHUNKS, LAYOUT_CHUNKS_TYPED)
+    if not n_chunks:
+        return []
+    digits = keys_as_stored_hex(number_row_keys(mixups, system))
+    symbols = keys_as_stored_hex(symbol_keys(mixups, system))
+    most = max([1] + [keys for keys in (2, 3, 4)
+                      if n_chunks * _growing(len(digits) // 2, keys) <= LAYOUT_MASK_CAP])
+    batches = [
+        (["-a", "0", LAYOUT_CHUNKS],
+         "a chunk you remember, as the other keyboard setting typed it.", n_chunks),
+        (["-1", digits, "--hex-charset", "--increment", "-a", "6", LAYOUT_CHUNKS, "?1" * most],
+         f"that, then up to {most} keys of the number row (a year or PIN).",
+         n_chunks * _growing(len(digits) // 2, most)),
+        (["-1", symbols, "--hex-charset", "--increment", "-a", "6", LAYOUT_CHUNKS, "?1?1"],
+         "that, then one or two symbol keys.",
+         n_chunks * _growing(len(symbols) // 2, 2)),
+        (["-a", "1", LAYOUT_CHUNKS, LAYOUT_CHUNKS],
+         "one chunk then another, both as the other setting typed them.",
+         n_chunks * n_chunks),
+    ]
+    words = _common_words()
+    if len(words) * len(mixups) > LAYOUT_WORDS_CAP:
+        say(paint("  With this many mix-ups the common words are left out: retyping", DIM))
+        say(paint("  each for every mix-up would make millions of lines. They are tried", DIM))
+        say(paint("  when fewer keyboards are picked.", DIM))
+        return batches
+    n_words = write_retyped_list(words, mixups, system, LAYOUT_WORDS) if words else 0
+    if n_words:
+        batches += [
+            (["-a", "1", LAYOUT_CHUNKS, LAYOUT_WORDS],
+             "a chunk, then a common word, both as the other setting typed them.",
+             n_chunks * n_words),
+            (["-a", "1", LAYOUT_WORDS, LAYOUT_CHUNKS],
+             "a common word, then a chunk, both as the other setting typed them.",
+             n_words * n_chunks),
+        ]
+    return batches
+
+
+def _run_the_mixups(hashcat, chunks, mixups, system):
+    """(password or None, how many batches hashcat stopped in, whether any
+    batch ran) for one round of the keyboard pass."""
+    rule()
+    say(f"  Retyping your chunks for {len(mixups)} mix-ups...")
+    batches = _layout_batches(chunks, mixups, system)
+    if not batches:
+        say("  None of those mix-ups changes your chunks: they are made of keys that")
+        say("  sit in the same place on each of those keyboards.")
+        return None, 0, False
+    say(paint(f"  {batches[0][2]} form(s) of your chunks to try.", BOLD))
+    stopped = 0
+    for args, title, count in batches:
+        pw = run_attack(hashcat, args, title, count, confirm=True)
+        if pw is DID_NOT_FINISH:
+            stopped += 1
+        elif pw:
+            return pw, stopped, True
+    return None, stopped, True
+
+
+def keyboard_layout_pass(hashcat, wordlist, choose=True):
+    """The keyboard pass: try the remembered chunks as they come out when the
+    computer was set to another keyboard layout than the keys pressed.
+    Returns the cracked password, as the bytes hashcat matched, or None.
+    choose=False takes the keyboards already picked without asking again."""
+    banner("Keyboard layout mix-ups")
+    say(text("keyboard"))
+    keyboards = _keyboards_for_the_pass(choose)
+    system = keyboards["system"]
+    chunks = _chunks_for_the_pass(wordlist)
+    if not chunks:
+        rule()
+        say(paint("  Nothing to retype. Give me a chunk you remember and run this again.",
+                  YELLOW))
+        return None
+    mixups = _mixups_picked(keyboards)
+    pw, stopped, ran = _run_the_mixups(hashcat, chunks, mixups, system)
+    if pw:
+        return pw
+    if not stopped and not keyboards["every"]:
+        rule()
+        if ran:
+            say("  No match from those mix-ups.")
+        if yesno(f"  Try the keyboards you picked against each of the "
+                 f"{keyboard_layouts.layout_count()} layouts I know?"):
+            wider = keyboard_layouts.against_every(keyboards["layouts"], system)
+            pw, stopped, ran = _run_the_mixups(hashcat, chunks, wider, system)
+            if pw:
+                return pw
+    rule()
+    if stopped:
+        _say_how_many_batches_hashcat_stopped(stopped)
+        say("  Run this pass again once that is sorted.")
+        return None
+    say("  No match from the keyboard pass. It retypes the chunks you gave and the")
+    say("  common words, so a part of the password you have not given as a chunk is")
+    say("  not retyped. If you remember more, add it (edit setup, then chunks) and")
+    say("  run this again.")
+    return None
+
+
 def build_attempt(hashcat, frags, wordlist):
     banner("Build an attempt")
     say(text("shape-intro"))
@@ -3484,6 +3922,8 @@ def home(hashcat):
         say("  " + paint(" 5", BOLD, CYAN) + "  write hashcat scripts to run myself (advanced)")
         say("  " + paint(" 6", BOLD, CYAN) + "  try the MultiBit non-Latin password fix"
             + paint("   (Japanese, Cyrillic, accents, ...)", DIM))
+        say("  " + paint(" 7", BOLD, CYAN) + "  try keyboard layout mix-ups"
+            + paint("   (the computer set to another country's keyboard)", DIM))
         say("  " + paint(" 0", BOLD) + "  quit")
         say()
         raw = ask("  number, or Enter to search: ").strip() or "1"
@@ -3494,8 +3934,8 @@ def home(hashcat):
                 return
             continue
         choice = _number_typed(raw)
-        if choice is None or not 0 <= choice <= 6:
-            say("  Type a number from 0 to 6, or just Enter to search.")
+        if choice is None or not 0 <= choice <= 7:
+            say("  Type a number from 0 to 7, or just Enter to search.")
             continue
         if choice == 0:
             if _offer_wipe(default_yes=False, reason=paint("  Stopping for now.", BOLD)):
@@ -3518,6 +3958,8 @@ def home(hashcat):
             graduate(hashcat, frags)
         elif choice == 6:
             pw = multibit_nonlatin_fix(hashcat, wordlist)
+        elif choice == 7:
+            pw = keyboard_layout_pass(hashcat, wordlist)
         if pw:
             win(pw)
             return
@@ -3680,6 +4122,7 @@ def first_run_setup(hashcat):
     say("  The guessing needs no internet. If you need the password list I'll fetch")
     say("  it first, then tell you to disconnect before any guessing starts.")
     _ask_nonlatin()
+    _ask_keyboards()
     prep_heads_up()
     rule()
     if not yesno("  Ready to start?"):
@@ -3715,6 +4158,10 @@ def _run_the_common_shapes(hashcat, frags, wordlist):
             stopped += 1
     if load_prefs().get("nonlatin") or any(has_non_ascii(base) for base in _load_bases()):
         pw = multibit_nonlatin_fix(hashcat, wordlist)
+        if pw:
+            return pw
+    if _keyboards():
+        pw = keyboard_layout_pass(hashcat, wordlist, choose=False)
         if pw:
             return pw
     say()

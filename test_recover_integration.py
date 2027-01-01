@@ -534,6 +534,59 @@ class HashcatIntegrationTests(unittest.TestCase):
         self.assertIs(found, ui.DID_NOT_FINISH, self._what_hashcat_printed())
         self.assertIn("hashcat left part of this batch out", "\n".join(said))
 
+    def _keyboard_pass_finds(self, chunks, layouts, common_words=()):
+        """What the batches of the keyboard pass find for these chunks and
+        layouts, run in order by real hashcat until one of them cracks."""
+        self._silence_ui()
+        ui._rebuild_frags(chunks, [""])
+        Path("common.txt").write_text("".join(word + "\n" for word in common_words))
+        self.addCleanup(setattr, ui, "_common_words_path", ui._common_words_path)
+        ui._common_words_path = lambda: "common.txt"
+        core.save_prefs({"keyboards": {"system": None, "layouts": layouts, "every": False,
+                                       "left_out": []}})
+        mixups = ui._mixups_picked(ui._keyboards())
+        for args, title, count in ui._layout_batches(core.expand_fragments(chunks, [""]),
+                                                     mixups, None):
+            found = ui.run_attack(HASHCAT, args, title, count, confirm=False)
+            if found:
+                return found
+        return None
+
+    def test_us_keys_on_a_french_computer_are_found_with_a_year_from_its_number_row(self):
+        # Crazy12 pressed as on a US keyboard: the French a, z and number row
+        forge_wallet("Crqwy&\udce9")
+        found = self._keyboard_pass_finds(["Crazy"], ["fr", "us"])
+        self.assertEqual(found, "Crqwy&\udce9", self._what_hashcat_printed())
+        self.assertEqual(ui._keys_meant(found), (("us", "fr"), "Crazy12"))
+
+    def test_a_quote_and_a_vowel_joined_by_us_international_are_found(self):
+        forge_wallet("caf\udce92013")
+        found = self._keyboard_pass_finds(["caf'e"], ["us-intl", "us"])
+        self.assertEqual(found, "caf\udce92013", self._what_hashcat_printed())
+        self.assertEqual(ui._keys_meant(found), (("us", "us-intl"), "caf'e2013"))
+
+    def test_two_chunks_typed_as_cyrillic_are_found_where_one_is_stored_with_a_space(self):
+        # U+0420, the Cyrillic capital the H key types, was stored as a space
+        stored = core.multibit_truncate(
+            "\u0420\u0438\u043c\u043f\u0430\u0440\u043e\u043b\u044c").decode("ascii")
+        self.assertEqual(stored, " 8<?0@>;L")
+        forge_wallet(stored)
+        found = self._keyboard_pass_finds(["Hbv", "gfhjkm"], ["ru", "us"])
+        self.assertEqual(found, stored, self._what_hashcat_printed())
+        self.assertEqual(ui._keys_meant(found), (("us", "ru"), "Hbvgfhjkm"))
+
+    def test_a_common_word_in_front_of_a_chunk_is_found_with_both_retyped(self):
+        forge_wallet("layzCrayz")
+        found = self._keyboard_pass_finds(["Crazy"], ["de", "us"],
+                                          common_words=["hello", "lazy"])
+        self.assertEqual(found, "layzCrayz", self._what_hashcat_printed())
+
+    def test_us_keys_on_a_japanese_computer_are_found_from_the_generated_layouts(self):
+        forge_wallet('Crazy"12')
+        found = self._keyboard_pass_finds(["Crazy@"], ["jp", "us"])
+        self.assertEqual(found, 'Crazy"12', self._what_hashcat_printed())
+        self.assertEqual(ui._keys_meant(found), (("us", "jp"), "Crazy@12"))
+
     def _what_hashcat_printed(self):
         printed = Path(ui.DETAIL_LOG).read_text(encoding="utf-8", errors="replace")
         return "hashcat printed:\n" + printed[-4000:]

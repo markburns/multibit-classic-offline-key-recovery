@@ -199,7 +199,7 @@ is the case the offline steps exist for. So the tool does three things at start:
 
 - It reads no bytecode cache and writes none. What runs is compiled from the
   `.py` files each time.
-- It takes nothing from its own folder but its three modules. A `json.py`
+- It takes nothing from its own folder but its five modules. A `json.py`
   dropped beside it is never loaded, and neither is a file named after a
   module that Python asks for and this system lacks: `subprocess` looks for
   `msvcrt` on every start, and only Windows has one. This holds however the
@@ -244,6 +244,19 @@ Windows box or a minimal Tails. It's small, decryption-only, and
 [`test_aes_cbc.py`](../test_aes_cbc.py) pins it to the published standard
 (FIPS-197 and NIST CBC vectors) and, where `openssl` happens to be installed,
 cross-checks a full decrypt against it.
+
+[`keyboard_layouts.py`](../keyboard_layouts.py) is tables of keyboard layouts
+and the functions that work out what one layout types for the keys of another.
+It reads no file and starts nothing, and imports only `difflib`, `unicodedata` and
+[`keyboard_layouts_more.py`](../keyboard_layouts_more.py). That file is
+generated from xkeyboard-config and is data alone: a docstring and two
+literals, which a test holds it to.
+
+To offer a place to start the keyboard questions from, `keyboards_of_this_computer()`
+in the core reads which layouts this computer is set to: one settings file on a
+Mac or on Linux, one registry key on Windows, each named in
+[the keyboard guide](keyboard-layouts.md). It starts no program, writes nothing
+and sends nothing.
 
 [`recover_ui.py`](../recover_ui.py) is the prompts, menus and flow; it calls the
 core to do anything sensitive (and writes `hash.txt` from what `extract_hash`

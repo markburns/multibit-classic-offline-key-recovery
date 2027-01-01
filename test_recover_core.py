@@ -1581,6 +1581,26 @@ class ExplainRunTests(unittest.TestCase):
         self.assertEqual(english, "2 characters, then 1 digit")
         self.assertEqual(example, "xx0")
 
+    def test_a_batch_of_the_keyboard_pass_reads_as_what_it_tried(self):
+        english, _eg = recover.explain_run(f"-a 0 {recover.LAYOUT_CHUNKS}#abc")
+        self.assertEqual(english, "each of your chunks as another keyboard layout types it")
+        english, _eg = recover.explain_run(
+            f"-a 1 {recover.LAYOUT_CHUNKS}#abc {recover.LAYOUT_WORDS}#def")
+        self.assertEqual(english, "each of your chunks as another keyboard layout types it "
+                                  "joined to each common word as another keyboard layout types it")
+
+    def test_the_number_row_and_symbol_sets_of_the_keyboard_pass_are_known_by_sight(self):
+        digits = recover.keys_as_stored_hex(recover.number_row_keys([("us", "fr")], None))
+        english, example = recover.explain_run(
+            f"-1 {digits} --hex-charset --increment -a 6 {recover.LAYOUT_CHUNKS}#abc ?1?1?1?1")
+        self.assertEqual(english, "each of your chunks as another keyboard layout types it, "
+                                  "then up to 4 keys of the number row")
+        self.assertEqual(example, "<chunk>1111")
+        symbols = recover.keys_as_stored_hex(recover.symbol_keys([("us", "fr")], None))
+        english, _eg = recover.explain_run(
+            f"-1 {symbols} --hex-charset --increment -a 6 {recover.LAYOUT_CHUNKS}#abc ?1?1")
+        self.assertIn("then up to 2 symbol keys", english)
+
     def test_the_stray_space_set_is_only_known_when_given_as_hex(self):
         english, _eg = recover.explain_run("-1 20090d0a -a 6 frags.txt ?1?1")
         self.assertEqual(english, "each of your chunks, then 2 characters")
@@ -2455,6 +2475,52 @@ class WriteTruncatedWordlistTests(unittest.TestCase):
         recover.write_truncated_wordlist(["$HEX[41]", "\u00e9 "], "out.txt")
         self.assertEqual(Path("out.txt").read_bytes(),
                          b"$HEX[244845585b34315d]\n$HEX[e920]\n")
+
+
+class RetypedListTests(unittest.TestCase):
+    def setUp(self):
+        self._cwd = os.getcwd()
+        d = tempfile.mkdtemp()
+        os.chdir(d)
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+
+    def test_each_text_a_mix_up_changes_is_written_as_the_bytes_multibit_stored(self):
+        written = recover.write_retyped_list(["2013", "crazy"], [("us", "fr")], None, "out.txt")
+        self.assertEqual(written, 2)
+        self.assertEqual(Path("out.txt").read_bytes(), b"crqwy\n\xe9\xe0&\"\n")
+
+    def test_a_text_no_mix_up_changes_is_not_written(self):
+        self.assertEqual(recover.write_retyped_list(["hello"], [("us", "de")], None, "out.txt"), 0)
+        self.assertEqual(Path("out.txt").read_bytes(), b"")
+
+    def test_the_same_texts_are_kept_as_text_for_showing_a_find(self):
+        recover.write_retyped_list(["parol"], [("us", "ru")], None, "out.txt", "typed.txt")
+        self.assertEqual(Path("typed.txt").read_text(encoding="utf-8"),
+                         "\u0437\u0444\u043a\u0449\u0434\n")
+        self.assertEqual(Path("out.txt").read_bytes(), b"\x37\x44\x3a\x49\x34\n")
+
+    def test_a_reading_for_each_system_is_written_where_the_system_is_not_known(self):
+        recover.write_retyped_list(["it's"], [("us", "us-intl")], None, "out.txt", "typed.txt")
+        self.assertEqual(Path("typed.txt").read_text(encoding="utf-8"), "it\u015b\n")
+        recover.write_retyped_list(["it's"], [("us", "us-intl")], "windows", "out.txt", "typed.txt")
+        self.assertEqual(Path("typed.txt").read_text(encoding="utf-8"), "")
+
+    def test_the_number_row_under_a_mix_up_is_the_digits_and_what_their_keys_type(self):
+        self.assertEqual(recover.number_row_keys([("us", "de")], None), list("0123456789"))
+        self.assertEqual(recover.number_row_keys([("us", "fr")], None),
+                         list("0123456789") + sorted("&\u00e9\"'(-\u00e8_\u00e7\u00e0"))
+
+    def test_the_symbol_keys_under_a_mix_up_are_the_symbols_and_what_their_keys_type(self):
+        keys = recover.symbol_keys([("us", "gb")], None)
+        self.assertEqual(keys[:32], list("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"))
+        self.assertEqual(keys[32:], ["\u00a3", "\u00ac"])
+
+    def test_a_set_of_keys_is_given_to_hashcat_as_the_bytes_multibit_stored(self):
+        self.assertEqual(recover.keys_as_stored_hex(["1", "\u00e9", "\u0437", "7"]), "31e937")
+
+    def test_a_key_stored_as_a_zero_byte_is_left_out_of_the_set(self):
+        self.assertEqual(recover.keys_as_stored_hex(["a", "\u0100"]), "61")
 
 
 class SafeExtractTests(unittest.TestCase):
@@ -3807,3 +3873,56 @@ class CoreDumpLimitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeyboardsOfThisComputerTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder)
+
+    def test_the_layouts_a_mac_has_enabled_are_read_from_its_settings(self):
+        import plistlib
+        path = Path(self.folder) / "com.apple.HIToolbox.plist"
+        path.write_bytes(plistlib.dumps({"AppleEnabledInputSources": [
+            {"InputSourceKind": "Keyboard Layout", "KeyboardLayout Name": "Portuguese"},
+            {"InputSourceKind": "Input Mode", "Input Mode": "com.apple.inputmethod.Japanese"},
+            {"InputSourceKind": "Keyboard Layout", "KeyboardLayout Name": "ABC"}]}))
+        self.assertEqual(recover.mac_keyboard_names(path), ["Portuguese", "ABC"])
+
+    def test_mac_settings_that_are_missing_or_not_settings_give_none(self):
+        path = Path(self.folder) / "com.apple.HIToolbox.plist"
+        self.assertEqual(recover.mac_keyboard_names(path), [])
+        for held in (b"not a plist", b"<plist><string>x</string></plist>"):
+            path.write_bytes(held)
+            self.assertEqual(recover.mac_keyboard_names(path), [])
+
+    def test_the_layouts_linux_is_set_to_are_read_from_its_keyboard_file(self):
+        path = Path(self.folder) / "keyboard"
+        path.write_text('# KEYBOARD CONFIGURATION FILE\nXKBMODEL="pc105"\n'
+                        'XKBLAYOUT="us,de"\nXKBVARIANT=",nodeadkeys"\n')
+        self.assertEqual(recover.xkb_settings(path), ("us,de", ",nodeadkeys"))
+
+    def test_a_keyboard_file_that_is_missing_gives_none(self):
+        self.assertEqual(recover.xkb_settings(Path(self.folder) / "keyboard"), ("", ""))
+
+    def test_the_keyboards_of_this_computer_are_layouts_the_tool_knows(self):
+        found = recover.keyboards_of_this_computer()
+        self.assertIsInstance(found, list)
+        self.assertTrue(all(recover.keyboard_layouts.is_layout(ident) for ident in found))
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows has a registry")
+    def test_the_layouts_windows_has_loaded_are_read_from_its_registry(self):
+        ids = recover.windows_keyboard_ids()
+        self.assertTrue(ids)
+        for number in ids:
+            self.assertRegex(number, r"\A[0-9A-Fa-f]{8}\Z")
+        self.assertTrue(recover.keyboard_layouts.layouts_for_windows_ids(ids))
+
+    def test_a_system_whose_settings_cannot_be_read_gives_none(self):
+        def broken(*args):
+            raise OSError("no such settings")
+        for name in ("mac_keyboard_names", "xkb_settings", "windows_keyboard_ids"):
+            old = getattr(recover, name)
+            self.addCleanup(setattr, recover, name, old)
+            setattr(recover, name, broken)
+        self.assertEqual(recover.keyboards_of_this_computer(), [])

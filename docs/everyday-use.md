@@ -16,6 +16,8 @@ disk, nothing re-asked, and leads with the search:
    3  edit my setup (chunks, word list, wallet)
    4  what I've tried, or start over
    5  write hashcat scripts to run myself (advanced)
+   6  try the MultiBit non-Latin password fix   (Japanese, Cyrillic, accents, ...)
+   7  try keyboard layout mix-ups   (the computer set to another country's keyboard)
    0  quit
 
   number, or Enter to search:
@@ -47,6 +49,11 @@ disk, nothing re-asked, and leads with the search:
 - It **skips anything you've already run**, so the running total only climbs and
   you never repeat work. **What I've tried** lists your runs, and lets you *start
   over* (clear the history) when you want a clean slate.
+
+Choices 6 and 7 are for a password you remember correctly that the wallet
+stored as something else: [accented and non-Latin characters](non-latin-passwords.md),
+which MultiBit stored wrongly, and a computer
+[set to another keyboard layout](keyboard-layouts.md) than the keys you pressed.
 
 Other things that help, any time:
 
@@ -97,6 +104,8 @@ RAM, if you choose that when it asks; see below):
 | `frags-endings.json`                                  | the endings you chose or it suggested                                                                |
 | `frags-multibit.txt`                                  | your chunks re-encoded for the non-Latin pass (raw bytes)                                            |
 | `frags-stored.txt` / `shape-baked-stored.txt`         | a chunk list in the bytes MultiBit stored, made when a chunk has accented or non-Latin text          |
+| `frags-layouts.txt` / `frags-layouts-typed.txt`       | your chunks as the keyboard mix-ups type them, in the bytes MultiBit stored and as text              |
+| `words-layouts.txt`                                   | the common words as the keyboard mix-ups type them (raw bytes)                                       |
 | `frags-prepend.rule` / `workshop.rule` / `shape.rule` | your chunks baked into hashcat rules                                                                 |
 | `chunk-masks.hcmask`                                  | your chunks embedded in hashcat masks                                                                |
 | `typed-mask.hcmask`                                   | exact text you typed into a shape, as a hashcat mask                                                 |

@@ -1,0 +1,9 @@
+A computer turns key presses into characters by its keyboard setting, whatever
+is printed on the keys. If it was set to another country's or language's
+layout than the keys you pressed, it stored a different password from the one
+you remember, however sure of it you are.
+
+This pass takes the chunks you remember, works out which keys type them on one
+keyboard, and tries what those same keys type on another. It also follows the
+keys that wait for the next one: on US International a quote and then a vowel
+come out as one accented letter.

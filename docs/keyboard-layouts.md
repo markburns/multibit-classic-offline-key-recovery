@@ -141,10 +141,11 @@ so you can see that the password you remembered was the right one.
   uses the PC one on a Mac too. The letters and the Shift level match, and the
   Option level may not.
 
-Reading the layouts from the registry has not been run on a Windows machine,
-and the Linux file is the Debian and Ubuntu one; a desktop that keeps its
-layouts elsewhere gives no offer. Where the settings cannot be read the
-question is asked without one.
+Reading the layouts from the registry is run by the tests on GitHub's Windows
+machines, which are set to one layout, and on no other Windows machine. The
+Linux file is the Debian and Ubuntu one; a desktop that keeps its layouts
+elsewhere gives no offer. Where the settings cannot be read the question is
+asked without one.
 
 What a dead key does before a letter it cannot accent is written from how
 Windows, macOS and Linux are documented to behave, and has not been checked on

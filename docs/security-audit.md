@@ -96,7 +96,8 @@ published or warned about people who offer to help, the gate before a secret
 did not notice tmux, an editor's terminal or an AI agent's shell, a wipe
 deleted wallet files kept under other names, and the tool said to reconnect
 before it had offered to wipe. Those are fixed. A release, `v1.0.0`, followed
-it, so there is a fixed copy to download. Its tag is not signed.
+it, so there is a fixed copy to download, and `v1.0.1` is signed with the
+author's key.
 Two things stay open: nothing stops two copies of the tool from sharing a
 working folder, and the fingerprint the tool keeps of hashcat covers a
 launcher and none of the code it loads.
@@ -1674,7 +1675,6 @@ not run: nothing in this review changes what reaches hashcat.
 
 | #   | What                                                                                                                                                                       | Why                                                                                             |
 |-----|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------|
-| 29  | There is a release, `v1.0.0`, and its tag is not signed.                                                                                                                   | Signing needs the author's key.                                                                 |
 | 42  | Capture the tool cannot see: Windows Recall, a screen-capture app, a terminal that logs its sessions, and the terminals of finding 103 when their variable has been unset. | Not detectable in general. The gate asks, and the trust guide names them.                       |
 | 107 | An AI coding agent in the author's checkout can read the real working folder.                                                                                              | A deny rule in the repository, or a separate clone for real recoveries, is the author's choice. |
 
@@ -1690,6 +1690,20 @@ signature, which says it was made on github.com and nothing about by whom. So
 finding 101 is closed as far as a fixed, named copy closes it, and finding 29
 stays open for the signature. The hand-off screen still prints the
 repository's address and not the releases page.
+
+Later that day the author made a signing key and published `v1.0.1`, a signed
+tag at `8d8d79e`. The key's fingerprint is
+`C27A 0878 4E5D 585C B59B  251A 0E9F CD78 648B 9D10`. The key was generated in
+the author's own terminal and its passphrase was never typed into an AI
+session. `git tag -v v1.0.1` reported a good signature from that key on the
+machine this was written on, which is also the machine that holds the key, so
+nobody else has yet made that check. The trust guide gives the fingerprint and
+the commands, and the public key is in `docs/`. That closes finding 29, which
+leaves the list above. `v1.0.0` stays unsigned.
+
+On the day it was pushed GitHub showed the tag as unverified, with the reason
+that the address on the key is not one it has confirmed for the account. That
+is GitHub's view of the address and not of the signature.
 
 ## What the review confirmed is already correct
 

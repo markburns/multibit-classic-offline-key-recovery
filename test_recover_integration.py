@@ -175,18 +175,20 @@ class HashcatIntegrationTests(unittest.TestCase):
     def test_typed_text_that_a_mask_file_reads_specially_cracks_as_typed(self):
         # in a mask file a comma ends a column, a backslash escapes what
         # follows, and a line that starts with '#' is a comment; the last case
-        # is a line that ends in a space
+        # is a line that ends in a space. The accented letter makes the third
+        # a mask in hex, holding the byte MultiBit stored for it.
         digit = ("set", "d", 1, 1)
-        for password, segments in (
-                ("#a,b\\c?d\u00e97", [("lit", "#a,b\\c?d\u00e9"), digit]),
-                ("7x ", [digit, ("lit", "x ")])):
-            forge_wallet(password)
+        for stored, segments in (
+                (b"#a,b\\c?d7", [("lit", "#a,b\\c?d"), digit]),
+                (b"7x ", [digit, ("lit", "x ")]),
+                (b"#a,b\\c?d\xe97", [("lit", "#a,b\\c?d\u00e9"), digit])):
+            forge_wallet(stored.decode("utf-8", "surrogateescape"))
             (plan,), _reason = core.compile_shape(segments, "unused", 1)
             given = core.typed_text_in_a_file(plan["args"])
-            self.assertIn(core.TYPED_MASK_FILE, given, password)
+            self.assertIn(core.TYPED_MASK_FILE, given, stored)
             rc, _prog, pw = run_cmd(sessionless(given))
-            self.assertIsNotNone(pw, password)
-            self.assertEqual(core.decode_plain(pw), password.encode("utf-8"), password)
+            self.assertIsNotNone(pw, stored)
+            self.assertEqual(core.decode_plain(pw), stored, stored)
 
     RULES_PER_WORD = 250
 

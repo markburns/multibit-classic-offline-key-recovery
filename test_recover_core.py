@@ -15,6 +15,9 @@ from pathlib import Path
 import recover_core as recover
 
 
+TEST_WIF = "KwFfpDsaF7yxCELuyrH9gP5XL7TAt5b9HPWC1xCQbmrxvhJgMQHb"
+
+
 class ExtractHashTests(unittest.TestCase):
     def _make_key(self, salt: bytes, ciphertext: bytes) -> str:
         blob = b"Salted__" + salt + ciphertext
@@ -33,6 +36,39 @@ class ExtractHashTests(unittest.TestCase):
             got,
             "$multibit$1*" + salt.hex() + "*" + ct[:32].hex(),
         )
+
+    def _saved_as(self, content: bytes) -> str:
+        path = tempfile.mktemp(suffix=".key")
+        with open(path, "wb") as f:
+            f.write(content)
+        self.addCleanup(os.remove, path)
+        return path
+
+    def test_a_file_an_editor_saved_again_reads_the_same(self):
+        export = base64.b64encode(b"Salted__" + bytes(range(8)) + bytes(range(32, 80)))
+        plain = recover.extract_hash(self._saved_as(export))
+        text = export.decode("ascii") + "\r\n"
+        for saved in (b"\xef\xbb\xbf" + export,
+                      text.encode("utf-16"),
+                      text.encode("utf-16-le"),
+                      text.encode("utf-16-be")):
+            self.assertEqual(recover.extract_hash(self._saved_as(saved)), plain, saved[:6])
+
+    def test_a_file_an_editor_saved_again_still_decrypts(self):
+        from test_aes_cbc import encrypt_salted
+        blob = base64.b64encode(encrypt_salted((TEST_WIF + "\n").encode(), b"hunter2"))
+        text = blob.decode("ascii")
+        for saved in (blob, b"\xef\xbb\xbf" + blob, text.encode("utf-16")):
+            wif, _used = recover.decrypt_best(self._saved_as(saved), "hunter2")
+            self.assertEqual(wif.split()[0], TEST_WIF, saved[:6])
+
+    def test_keys_in_the_clear_are_told_from_an_encrypted_export(self):
+        clear = ("# KEEP YOUR PRIVATE KEYS SAFE !\n" + TEST_WIF + " 2014-01-01T00:00:00Z\n")
+        self.assertTrue(recover.holds_keys_in_the_clear(self._saved_as(clear.encode())))
+        self.assertTrue(recover.holds_keys_in_the_clear(self._saved_as(clear.encode("utf-16"))))
+        encrypted = base64.b64encode(b"Salted__" + bytes(56))
+        self.assertFalse(recover.holds_keys_in_the_clear(self._saved_as(encrypted)))
+        self.assertFalse(recover.holds_keys_in_the_clear(self._saved_as(b"hello")))
 
     def test_rejects_non_multibit_file(self):
         path = tempfile.mktemp(suffix=".key")
@@ -2581,8 +2617,14 @@ class UnsafeHashcatArgsTests(unittest.TestCase):
         for args in (["-a", "6", "frags.txt", "?d?d?d?d"],
                      ["-a", "0", "rockyou.txt", "-r", "rules/mutations.rule"],
                      ["-a", "3", "-1", "?l?d", "?1?1?1?1", "--increment"],
-                     ["-O", "-w", "3", "-a", "0", "rockyou.txt", "--outfile-autohex-disable"]):
+                     ["-O", "-w", "3", "-a", "0", "rockyou.txt", "--wordlist-autohex-disable"]):
             self.assertEqual(recover.unsafe_hashcat_args(args), [], args)
+
+    def test_printing_a_found_password_raw_is_refused(self):
+        # hashcat writes a password that is not plain text as $HEX[..], which is
+        # how every byte of it gets here. Raw, it is read as text and mangled.
+        args = ["-a", "0", "w.txt", "--outfile-autohex-disable"]
+        self.assertEqual(recover.unsafe_hashcat_args(args), ["--outfile-autohex-disable"])
 
     def test_writing_the_cracked_password_to_a_file_is_refused(self):
         for args in (["-a", "0", "w.txt", "-o", "found.txt"],

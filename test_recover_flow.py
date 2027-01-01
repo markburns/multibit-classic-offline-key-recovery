@@ -1979,6 +1979,19 @@ class WinHandoffToTailsTests(FlowHarness):
         self.assertLess(prose.index("Downloading it again there"), prose.index("take Tails offline"))
         self.assertLess(prose.index("take Tails offline"), prose.index("sh run.sh --reveal"))
 
+    def test_the_handoff_says_where_the_tool_is_published_and_that_nowhere_else_is_it(self):
+        # "download it again" with no address sends a person to a search
+        # engine, and the copy they find is then given the .key and password
+        self._choose_tails()
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
+        recover_ui.win("CARRYME123")
+        prose = self.prose()
+        self.assertIn(recover_ui.REPO_URL, prose)
+        self.assertIn("a copy from anywhere else is not this tool", prose)
+        self.assertLess(prose.index("Downloading it again there"), prose.index(recover_ui.REPO_URL))
+        self.assertLess(prose.index(recover_ui.REPO_URL), prose.index("take Tails offline"))
+
     def test_every_line_of_the_handoff_fits_an_80_column_terminal(self):
         self._choose_tails()
         self.patch("camera_warning", lambda what: True)

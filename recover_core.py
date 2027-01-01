@@ -691,6 +691,10 @@ MALWARE_PHRASE = "I accept the risks posed by malware"
 # like. A GitHub Discussions page for the repo fits well - no email to harvest,
 # no real identity to leak. Empty by default: with nothing set, the closing note
 # just wishes them well and invites nothing.
+# The one place this tool is published. A person told to fetch it again is
+# given this address, so that a search engine does not choose the copy for them.
+REPO_URL = "https://github.com/markburns/multibit-classic-offline-key-recovery"
+
 THANKS_CONTACT = ""
 
 __all__ = [
@@ -707,7 +711,7 @@ __all__ = [
     "FRAG_ENDINGS_FILE", "MASK_FILE", "growing_mask_keyspace",
     "RULE_FUNCTIONS_MAX", "chunks_a_rule_can_carry", "count_a_rule_can_carry", "holds_keys_in_the_clear", "count_no_rule_can_carry",
     "rule_functions", "ways_too_long_to_wrap",
-    "SMALL_BASE", "MALWARE_PHRASE", "THANKS_CONTACT", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
+    "SMALL_BASE", "MALWARE_PHRASE", "THANKS_CONTACT", "REPO_URL", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
     "read_pinned_checksum", "resolve_tool", "_inside_workdir", "platform_label", "_wants_ignore_opencl",
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file", "_require_https", "unsafe_hashcat_args",

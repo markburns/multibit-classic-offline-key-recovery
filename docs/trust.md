@@ -167,6 +167,20 @@ for itself, and reads no version number.
 For a wallet that matters, do the search on a machine with the cable out and
 Wi-Fi off. A hashcat that cannot reach a network cannot send anything.
 
+## Get it from the one place it is published
+
+The tool is published at
+<https://github.com/markburns/multibit-classic-offline-key-recovery>
+and nowhere else. A copy on another site, in another account, in a package
+index or sent to you in a message is a different program, and the claims on
+this page say nothing about it. A fake needs only to look the same until you
+give it your `.key` file and your password. The tool prints this address when
+it hands over to a clean machine, so that the copy you fetch there is not one a
+search engine chose.
+
+There is no signed release yet, so a download is whatever `main` held at that
+moment. The next section is how to pin what you run to what was read.
+
 ## Run the commit you read
 
 `main` can change after you or anyone else reviewed it. Note the commit you
@@ -292,16 +306,22 @@ against everything on the machine itself. Worth knowing:
   can see. A system that keeps its route after the cable is pulled reads as
   online until that connection is switched off, and a link that carries no
   routed traffic (AirDrop, Bluetooth file transfer, a plugged-in phone) reads
-  as offline. Pulling the cable and switching Wi-Fi and Bluetooth off is what
-  keeps a secret on the machine.
+  as offline. So does a network whose only way out is a proxy, where the
+  machine has no default route of its own and the three addresses do not
+  answer directly. Pulling the cable and switching Wi-Fi and Bluetooth off is
+  what keeps a secret on the machine.
 - **Screen history.** Terminal scrollback, a `tmux` buffer, or a screen recorder
   can keep a copy of a secret after it's "wiped" from view. Clearing the screen
   clears the visible part, not always the scrollback. The tool refuses to show a
   password or key when its output is piped or redirected (`| tee`, `> file`),
   and `--reveal` reads the password without echoing it, or stops if the
   terminal can't hide typing. It asks before showing a secret when it can see
-  asciinema, BSD `script` or an SSH session. Other recorders (Linux `script`,
-  `ttyrec`, a screen-capture app) are invisible to it, so don't use one.
+  asciinema, BSD `script`, an SSH session, tmux, GNU screen, an editor's
+  terminal (VS Code and those built on it), Warp, or a shell started by an AI
+  coding agent. Each of those sets a variable it can read. Other recorders
+  (Linux `script`, `ttyrec`, a screen-capture app, Windows Recall, a terminal
+  that logs its sessions) are invisible to it. It asks about those in general
+  terms and takes your word, so don't use one.
 - **Swap and hibernation.** On a machine without full-disk or swap encryption,
   memory holding a secret can reach disk via swap. RAM mode and Tails avoid this.
 - **Shell history.** If you drive hashcat yourself with `--run`, the arguments

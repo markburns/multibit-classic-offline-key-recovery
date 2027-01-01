@@ -3873,3 +3873,48 @@ class CoreDumpLimitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeyboardsOfThisComputerTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder)
+
+    def test_the_layouts_a_mac_has_enabled_are_read_from_its_settings(self):
+        import plistlib
+        path = Path(self.folder) / "com.apple.HIToolbox.plist"
+        path.write_bytes(plistlib.dumps({"AppleEnabledInputSources": [
+            {"InputSourceKind": "Keyboard Layout", "KeyboardLayout Name": "Portuguese"},
+            {"InputSourceKind": "Input Mode", "Input Mode": "com.apple.inputmethod.Japanese"},
+            {"InputSourceKind": "Keyboard Layout", "KeyboardLayout Name": "ABC"}]}))
+        self.assertEqual(recover.mac_keyboard_names(path), ["Portuguese", "ABC"])
+
+    def test_mac_settings_that_are_missing_or_not_settings_give_none(self):
+        path = Path(self.folder) / "com.apple.HIToolbox.plist"
+        self.assertEqual(recover.mac_keyboard_names(path), [])
+        for held in (b"not a plist", b"<plist><string>x</string></plist>"):
+            path.write_bytes(held)
+            self.assertEqual(recover.mac_keyboard_names(path), [])
+
+    def test_the_layouts_linux_is_set_to_are_read_from_its_keyboard_file(self):
+        path = Path(self.folder) / "keyboard"
+        path.write_text('# KEYBOARD CONFIGURATION FILE\nXKBMODEL="pc105"\n'
+                        'XKBLAYOUT="us,de"\nXKBVARIANT=",nodeadkeys"\n')
+        self.assertEqual(recover.xkb_settings(path), ("us,de", ",nodeadkeys"))
+
+    def test_a_keyboard_file_that_is_missing_gives_none(self):
+        self.assertEqual(recover.xkb_settings(Path(self.folder) / "keyboard"), ("", ""))
+
+    def test_the_keyboards_of_this_computer_are_layouts_the_tool_knows(self):
+        found = recover.keyboards_of_this_computer()
+        self.assertIsInstance(found, list)
+        self.assertTrue(all(recover.keyboard_layouts.is_layout(ident) for ident in found))
+
+    def test_a_system_whose_settings_cannot_be_read_gives_none(self):
+        def broken(*args):
+            raise OSError("no such settings")
+        for name in ("mac_keyboard_names", "xkb_settings", "windows_keyboard_ids"):
+            old = getattr(recover, name)
+            self.addCleanup(setattr, recover, name, old)
+            setattr(recover, name, broken)
+        self.assertEqual(recover.keyboards_of_this_computer(), [])

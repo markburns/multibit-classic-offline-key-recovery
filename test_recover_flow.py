@@ -50,6 +50,7 @@ class FlowHarness(unittest.TestCase):
         self.patch("sync_service_for", lambda folder: None)     # wherever the tests run from,
         self.patch("folder_open_to_others", lambda folder: None)  # the flow sees a private folder
         self.patch("can_resume", lambda hashcat: True)      # hashcat 8, unless a test says older
+        self.patch("keyboards_of_this_computer", lambda: [])    # whatever this machine is set to
 
     def patch(self, name, value, obj=recover_ui):
         old = getattr(obj, name)
@@ -3748,6 +3749,81 @@ class KeyboardQuestionTests(FlowHarness):
         choice = recover_ui._ask_keyboards()
         self.assertIn("Nothing picked.", self.prose())
         self.assertEqual(choice["layouts"], ["de", "de-mac"])
+
+    def test_a_misspelt_name_is_answered_with_the_names_near_it(self):
+        self.drive(["y", "1", "polnad", "germany, spain", ""])
+        recover_ui._ask_keyboards()
+        self.assertIn("I don't know polnad. Did you mean poland?", self.prose())
+
+    def test_a_name_near_nothing_gets_no_suggestion(self):
+        self.drive(["y", "1", "zzzzqq", "germany, spain", ""])
+        recover_ui._ask_keyboards()
+        self.assertNotIn("Did you mean", self.prose())
+
+    def test_the_start_of_a_name_is_enough(self):
+        self.drive(["y", "1", "spain, icel", "1", ""])
+        choice = recover_ui._ask_keyboards()
+        self.assertEqual(choice["layouts"], ["es", "is"])
+
+    def test_the_layouts_this_computer_is_set_to_are_offered_to_start_from(self):
+        self.patch("keyboards_of_this_computer", lambda: ["pt", "us"])
+        self.drive(["y", "1", "y", "", ""])
+        choice = recover_ui._ask_keyboards()
+        self.assertIn("This computer is set to Portuguese and US English.", self.prose())
+        self.assertIn("Start from those?", self.prose())
+        self.assertEqual(choice["layouts"], ["pt", "us"])
+
+    def test_the_offer_says_the_wallet_may_be_from_another_computer(self):
+        self.patch("keyboards_of_this_computer", lambda: ["pt", "us"])
+        self.drive(["y", "1", "y", "", ""])
+        recover_ui._ask_keyboards()
+        self.assertIn("another computer", self.prose())
+
+    def test_more_layouts_can_be_added_to_the_ones_offered(self):
+        self.patch("keyboards_of_this_computer", lambda: ["pt", "us"])
+        self.drive(["y", "1", "y", "germany", ""])
+        choice = recover_ui._ask_keyboards()
+        self.assertEqual(choice["layouts"], ["pt", "us", "de", "de-mac"])
+
+    def test_the_offer_turned_down_asks_as_it_would_with_none(self):
+        self.patch("keyboards_of_this_computer", lambda: ["pt", "us"])
+        self.drive(["y", "1", "n", "germany, spain", ""])
+        choice = recover_ui._ask_keyboards()
+        self.assertEqual(choice["layouts"], ["de", "de-mac", "es"])
+
+    def test_one_layout_offered_and_taken_still_needs_a_second(self):
+        self.patch("keyboards_of_this_computer", lambda: ["pt"])
+        self.drive(["y", "1", "y", "spain", ""])
+        choice = recover_ui._ask_keyboards()
+        self.assertIn("A mix-up takes two keyboards, and that is one: Portuguese.", self.prose())
+        self.assertEqual(choice["layouts"], ["pt", "es"])
+
+    def test_letters_in_the_chunks_point_at_the_keyboards_that_type_them(self):
+        recover_ui._rebuild_frags(["gr\u00f6\u00dfe"], [""])
+        self.drive(["y", "1", "y", "", ""])
+        choice = recover_ui._ask_keyboards()
+        self.assertIn("Your chunks have letters that these keyboards have keys for: "
+                      "German and German (Mac).", self.prose())
+        self.assertEqual(choice["layouts"], ["de", "de-mac"])
+
+    def test_both_guesses_are_offered_together_and_nothing_twice(self):
+        recover_ui._rebuild_frags(["gr\u00f6\u00dfe"], [""])
+        self.patch("keyboards_of_this_computer", lambda: ["de", "us"])
+        self.drive(["y", "1", "y", "", ""])
+        choice = recover_ui._ask_keyboards()
+        self.assertEqual(choice["layouts"], ["de", "us", "de-mac"])
+
+    def test_with_nothing_to_go_on_no_start_is_offered(self):
+        recover_ui._rebuild_frags(["crazy"], [""])
+        self.drive(["y", "1", "germany, spain", ""])
+        recover_ui._ask_keyboards()
+        self.assertNotIn("Start from those?", self.prose())
+
+    def test_a_setting_that_is_no_layout_is_not_offered(self):
+        self.patch("keyboards_of_this_computer", lambda: ["narnia"])
+        self.drive(["y", "1", "germany, spain", ""])
+        recover_ui._ask_keyboards()
+        self.assertNotIn("Start from those?", self.prose())
 
     def test_saying_no_later_forgets_the_keyboards_picked_before(self):
         self.drive(["y", "1", "germany", "", "n"])

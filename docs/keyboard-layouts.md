@@ -56,10 +56,24 @@ keyboard. A yes, or a "not sure", brings three more questions.
    on since, and what either computer was set up for. The screen lists 24
    common places to pick by number or name. Any other country, language or
    layout name works too, from the 663 layouts the tool knows: `japan`,
-   `polish qwertz`, `turkish f`, `bepo`. A name that fits several layouts
-   lists them to choose from. Enter on its own takes the 32 commonest
-   layouts, each against every other.
+   `polish qwertz`, `turkish f`, `bepo`. The start of a name is enough
+   (`icel`), and a misspelt one is answered with the names near it. A name
+   that fits several layouts lists them to choose from. Enter on its own
+   takes the 32 commonest layouts, each against every other.
 3. Which of the pairs it proposes to leave out, if any.
+
+Before the second question the tool offers a place to start, where it has one:
+
+- The layouts this computer is set to. It reads them from the system's own
+  settings: `~/Library/Preferences/com.apple.HIToolbox.plist` on a Mac,
+  `/etc/default/keyboard` on Linux, and the `Keyboard Layout\Preload` registry
+  key on Windows. It starts no program for this and writes nothing.
+- The layouts with a key of their own for accented or non-Latin letters in
+  your chunks. `größe` points at German and `señor` at Spanish. A letter that
+  more than four layouts have a key for, such as `é`, points nowhere.
+
+Take the offer, add to it, or turn it down and name the layouts yourself. The
+wallet may have been made on another computer, so the offer is a guess.
 
 From the Netherlands on Windows it proposes:
 
@@ -126,6 +140,11 @@ so you can see that the password you remembered was the right one.
   layout for a language it
   uses the PC one on a Mac too. The letters and the Shift level match, and the
   Option level may not.
+
+Reading the layouts from the registry has not been run on a Windows machine,
+and the Linux file is the Debian and Ubuntu one; a desktop that keeps its
+layouts elsewhere gives no offer. Where the settings cannot be read the
+question is asked without one.
 
 What a dead key does before a letter it cannot accent is written from how
 Windows, macOS and Linux are documented to behave, and has not been checked on

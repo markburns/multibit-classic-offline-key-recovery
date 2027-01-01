@@ -150,3 +150,85 @@ class AgainstEveryLayoutTests(unittest.TestCase):
 
     def test_the_count_of_layouts_is_every_layout(self):
         self.assertEqual(kb.layout_count(), len(kb.EVERY_LAYOUT))
+
+
+class StartOfAWordTests(unittest.TestCase):
+    def idents(self, words):
+        return [ident for _, ident in kb.layouts_called(words)]
+
+    def test_the_start_of_a_word_finds_the_layouts_that_word_would(self):
+        self.assertEqual(self.idents("pol")[0], "pl")
+        self.assertEqual(self.idents("jap")[0], "jp")
+        self.assertEqual(self.idents("polish qw"), ["pl:qwertz"])
+
+    def test_the_start_of_a_country_finds_its_layouts(self):
+        self.assertIn("za", self.idents("south af"))
+
+    def test_a_letter_or_two_is_too_little_to_go_looking_with(self):
+        # a stray y or n typed at the question named a layout with that word in it
+        for stray in ("y", "n", "a", "po"):
+            self.assertEqual(kb.layouts_called(stray), [], stray)
+
+    def test_two_letters_that_are_a_whole_word_of_a_name_still_find_it(self):
+        self.assertIn("kr:sun_type6", self.idents("sun type 6"))
+
+    def test_whole_words_are_not_crowded_out_by_words_that_start_the_same(self):
+        self.assertEqual(self.idents("german"), self.idents("German"))
+        self.assertNotIn("ge", self.idents("german"))
+        self.assertIn("ge", self.idents("georgia"))
+
+
+class NamesLikeTests(unittest.TestCase):
+    def test_a_misspelt_country_or_language_brings_the_ones_near_it(self):
+        self.assertIn("poland", kb.names_like("polnad"))
+        self.assertIn("germany", kb.names_like("germny"))
+        self.assertIn("icelandic", kb.names_like("islandic"))
+
+    def test_a_word_near_nothing_brings_nothing(self):
+        self.assertEqual(kb.names_like("zzzzqq"), [])
+        self.assertEqual(kb.names_like(""), [])
+
+
+class LayoutsTypingTests(unittest.TestCase):
+    def test_letters_only_some_keyboards_have_keys_for_point_at_those_keyboards(self):
+        self.assertEqual(kb.layouts_typing(["gr\u00f6\u00dfe"]), ["de", "de-mac"])
+        self.assertEqual(kb.layouts_typing(["se\u00f1or"]), ["es", "latam"])
+        self.assertIn("ru", kb.layouts_typing(["\u043f\u0430\u0440\u043e\u043b\u044c"]))
+
+    def test_the_keyboards_that_type_the_most_of_the_letters_are_the_ones_given(self):
+        self.assertEqual(kb.layouts_typing(["\u00f8l", "bj\u00f8rn\u00e6"]), ["no", "dk"])
+
+    def test_plain_letters_and_digits_point_nowhere(self):
+        self.assertEqual(kb.layouts_typing(["Crazy12!", ""]), [])
+
+    def test_a_letter_many_keyboards_have_points_nowhere(self):
+        self.assertEqual(kb.layouts_typing(["caf\u00e9"]), [])
+
+    def test_a_letter_off_the_common_keyboards_is_looked_for_among_the_rest(self):
+        self.assertIn("th", kb.layouts_typing(["\u0e01\u0e02"]))
+
+
+class WhatAComputerCallsItsLayoutsTests(unittest.TestCase):
+    def test_the_names_macos_gives_its_layouts(self):
+        self.assertEqual(kb.layouts_for_mac_names(["Portuguese", "ABC", "US Extended", "British-PC",
+                                                   "British", "USInternational-PC", "German"]),
+                         ["pt", "us", "gb", "gb-mac", "us-intl", "de-mac"])
+
+    def test_a_mac_name_off_the_table_is_looked_up_as_a_layout_name(self):
+        self.assertEqual(kb.layouts_for_mac_names(["Icelandic", "Polish Pro"]), ["is", "pl"])
+
+    def test_a_mac_name_that_is_no_layout_is_left_out(self):
+        self.assertEqual(kb.layouts_for_mac_names(["Narnian", "", 7]), [])
+
+    def test_the_numbers_windows_gives_its_layouts(self):
+        self.assertEqual(kb.layouts_for_windows_ids(["00000409", "00020409", "00000413",
+                                                     "0000040C", "ffffffff", 7]),
+                         ["us", "us-intl", "nl", "fr"])
+
+    def test_the_layouts_and_variants_linux_names(self):
+        self.assertEqual(kb.layouts_for_xkb("us,ch,pl,us", ",fr,qwertz,dvorak"),
+                         ["us", "ch-fr", "pl:qwertz", "dvorak"])
+
+    def test_a_variant_that_is_not_known_falls_back_to_the_layout(self):
+        self.assertEqual(kb.layouts_for_xkb("de, narnia", "zzz"), ["de"])
+        self.assertEqual(kb.layouts_for_xkb("", ""), [])

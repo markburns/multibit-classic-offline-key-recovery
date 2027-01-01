@@ -2847,6 +2847,35 @@ def _layouts_named(answer):
     return layouts, unknown
 
 
+def _names_of(layouts):
+    names = [keyboard_layouts.layout_name(ident) for ident in layouts]
+    return ", ".join(names[:-1]) + (" and " if names[:-1] else "") + names[-1]
+
+
+def _layouts_to_start_from():
+    """The layouts guessed from this computer's settings and from the letters
+    in the chunks, where the person takes them, or none."""
+    here = [ident for ident in keyboards_of_this_computer() if keyboard_layouts.is_layout(ident)]
+    typed = keyboard_layouts.layouts_typing(_load_bases())
+    if not here and not typed:
+        return []
+    if here:
+        say(f"  This computer is set to {_names_of(here)}.")
+    if typed:
+        say(f"  Your chunks have letters that these keyboards have keys for: "
+            f"{_names_of(typed)}.")
+    say("  That is only a place to start: the wallet may have been made on another computer.")
+    return list(dict.fromkeys(here + typed)) if yesno("  Start from those?") else []
+
+
+def _say_what_named_nothing(unknown):
+    for word in unknown:
+        near = keyboard_layouts.names_like(word)
+        say(f"  I don't know {word}."
+            + (f" Did you mean {' or '.join(near)}?" if near else ""))
+    say("  Pick from the list, or name a country, a language or a layout.")
+
+
 def _ask_the_places():
     """The layouts picked, or None for the commonest ones, each against
     every other."""
@@ -2860,30 +2889,32 @@ def _ask_the_places():
     say()
     _say_the_places()
     say()
-    say("  Not on the list? Type its country, its language or the layout's name:")
-    say(f"  I know {keyboard_layouts.layout_count()} layouts.")
-    layouts = []
+    say("  Not on the list? Type its country, its language or the layout's name,")
+    say(f"  or the start of one: I know {keyboard_layouts.layout_count()} layouts.")
+    layouts = _layouts_to_start_from()
     while True:
-        raw = ask("  the other one, or Enter to start again: " if layouts else
-                  f"  numbers or names, with commas (Enter for the "
-                  f"{len(keyboard_layouts.LAYOUTS)} commonest layouts): ")
-        if not raw and not layouts:
-            return None
-        named, unknown = _layouts_named(raw)
-        if unknown:
-            say("  I don't know " + ", ".join(unknown)
-                + ". Pick from the list, or name a country, a language or a layout.")
-            continue
-        layouts = list(dict.fromkeys(layouts + named)) if raw else []
-        if len(layouts) > 1:
-            return layouts
-        if layouts:
+        if len(layouts) == 1:
             say(f"  A mix-up takes two keyboards, and that is one: "
                 f"{keyboard_layouts.layout_name(layouts[0])}.")
             say("  Name the other too: the layout the computer may have been set to, or")
             say("  the one whose keys you pressed.")
-        elif raw:
+        raw = ask("  the other one, or Enter to start again: " if len(layouts) == 1 else
+                  "  others to add, with commas (Enter for just those): " if layouts else
+                  f"  numbers or names, with commas (Enter for the "
+                  f"{len(keyboard_layouts.LAYOUTS)} commonest layouts): ")
+        if not raw and len(layouts) != 1:
+            return layouts or None
+        named, unknown = _layouts_named(raw)
+        if unknown:
+            _say_what_named_nothing(unknown)
+        elif not raw:
+            layouts = []
+        elif not named:
             say("  Nothing picked.")
+        else:
+            layouts = list(dict.fromkeys(layouts + named))
+            if len(layouts) > 1:
+                return layouts
 
 
 def _the_way_round_to_show(pair, system):

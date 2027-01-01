@@ -30,6 +30,7 @@ that is not known, gives every reading.
 This module holds tables and pure functions. It reads no file and starts
 nothing."""
 
+import difflib
 import unicodedata
 
 import keyboard_layouts_more
@@ -698,16 +699,149 @@ def _every_name():
     return _NAMES
 
 
+# A y or an n meant for another question names a layout too: "Latvian
+# (Dvorak, with Y)". Nothing this short is looked for.
+SHORTEST_NAME = 3
+
+
+def _whole_words(asked, in_name, countries):
+    return asked in countries or in_name.issuperset(asked)
+
+
+def _starts_of_words(asked, in_name, countries):
+    start = " ".join(asked)
+    return (any(" ".join(country).startswith(start) for country in countries)
+            or all(any(word.startswith(part) for word in in_name) for part in asked))
+
+
 def layouts_called(words):
     """(name, layout) for each layout these words name: a country, or words
-    that are all in the layout's name. Each layout once, under the first name
-    that fits."""
+    that are all in the layout's name. Where no whole word fits, the start of
+    one will do. Each layout once, under the first name that fits."""
     asked = _plain_words(words)
-    found = {}
-    for name, ident, in_name, countries in _every_name() if asked else ():
-        if asked in countries or in_name.issuperset(asked):
-            found.setdefault(ident, name)
-    return [(name, ident) for ident, name in found.items()]
+    for fits in (_whole_words, _starts_of_words) if len("".join(asked)) >= SHORTEST_NAME else ():
+        found = {}
+        for name, ident, in_name, countries in _every_name():
+            if fits(asked, in_name, countries):
+                found.setdefault(ident, name)
+        if found:
+            return [(name, ident) for ident, name in found.items()]
+    return []
+
+
+def names_like(word):
+    """The countries, languages and layout words nearest a word that names
+    none, for asking whether one of them was meant."""
+    known = {}
+    for place in PLACES:
+        for name in place["also"] + tuple(place["name"].lower().split(", ")):
+            known[name] = None
+    for _, _, in_name, countries in _every_name():
+        for name in [" ".join(country) for country in countries] + sorted(in_name):
+            if len(name) > 3:
+                known[name] = None
+    return difflib.get_close_matches(" ".join(_plain_words(word)), list(known), n=3, cutoff=0.75)
+
+
+# More keyboards than this with a key for the same letters say nothing about
+# which one was used: most of Europe has a key for an e with an acute accent.
+MOST_LAYOUTS_GUESSED = 4
+
+
+def _with_keys_for(letters, layouts):
+    """The layouts among these with a key of their own for the most of these
+    letters, and for one at least."""
+    count = {ident: sum(letter in level for letter in letters
+                        for level in EVERY_LAYOUT[ident]["levels"][:2])
+             for ident in layouts}
+    most = max(count.values(), default=0)
+    return [ident for ident in layouts if most and count[ident] == most]
+
+
+def layouts_typing(texts):
+    """The layouts these texts point at: the ones with a key of their own for
+    letters that plain English has none for. The common layouts first, and
+    the usual layout of each other country where none of those has the
+    letters. None where too many fit to tell them apart."""
+    letters = {character for text in texts for character in text
+               if not character.isascii() and character.isalpha()}
+    rest = [ident for ident in keyboard_layouts_more.TABLES if ":" not in ident]
+    for layouts in (list(LAYOUTS), rest) if letters else ():
+        found = _with_keys_for(letters, layouts)
+        if found:
+            return found if len(found) <= MOST_LAYOUTS_GUESSED else []
+    return []
+
+
+_MAC_NAMES = {
+    "us": "us", "abc": "us", "usextended": "us", "abcextended": "us", "australian": "us",
+    "canadian": "us", "usinternationalpc": "us-intl", "british": "gb-mac", "irish": "gb-mac",
+    "britishpc": "gb", "german": "de-mac", "austrian": "de-mac", "swissgerman": "ch-mac",
+    "swissfrench": "ch-fr", "french": "fr-mac", "frenchnumerical": "fr-mac", "frenchpc": "fr",
+    "belgian": "be", "dutch": "nl", "spanish": "es", "spanishiso": "es",
+    "latinamerican": "latam", "italian": "it", "italianpro": "it", "italiantypewriter": "it-mac",
+    "portuguese": "pt", "brazilian": "br", "brazilianabnt2": "br", "brazilianpro": "br",
+    "swedish": "se", "swedishpro": "se", "finnish": "se", "norwegian": "no", "danish": "dk",
+    "czech": "cz", "hungarian": "hu", "turkishqwertypc": "tr", "turkishqwerty": "tr",
+    "canadiancsa": "ca", "canadianfrenchcsa": "ca", "russian": "ru", "russianpc": "ru",
+    "russianwin": "ru", "ukrainian": "ua", "ukrainianpc": "ua", "greek": "gr", "hebrew": "il",
+    "hebrewpc": "il", "dvorak": "dvorak", "colemak": "colemak"}
+
+# Windows calls a layout by a number: the low half is the language and the
+# high half tells apart the layouts of one language.
+_WINDOWS_IDS = {
+    "00000409": "us", "00020409": "us-intl", "00010409": "dvorak", "00000809": "gb",
+    "00001809": "gb", "00000c09": "us", "00001009": "us", "00000407": "de", "00000c07": "de",
+    "00000807": "ch-de", "0000100c": "ch-fr", "0000040c": "fr", "0000080c": "be",
+    "00000813": "be", "00000413": "nl", "0000040a": "es", "0000080a": "latam", "00000410": "it",
+    "00000816": "pt", "00000416": "br", "00010416": "br", "0000041d": "se", "0000040b": "se",
+    "00000414": "no", "00000406": "dk", "00000405": "cz", "0000040e": "hu", "0000041f": "tr",
+    "00000c0c": "ca", "00011009": "ca", "00000419": "ru", "00000422": "ua", "00020422": "ua",
+    "00000408": "gr", "0000040d": "il", "00000415": "pl", "00010415": "pl:qwertz",
+    "00000411": "jp", "0000041b": "sk", "00000418": "ro", "0000041a": "hr", "00000424": "si",
+    "0000040f": "is", "00000425": "ee", "00000426": "lv", "00000427": "lt", "00000402": "bg",
+    "0000081a": "ba", "00000c1a": "rs", "00000423": "by", "0000041e": "th",
+    "00000401": "ara", "0001041f": "tr:f"}
+
+_XKB_NAMES = {("us", "intl"): "us-intl", ("us", "dvorak"): "dvorak", ("us", "colemak"): "colemak",
+              ("ch", ""): "ch-de", ("ch", "fr"): "ch-fr"}
+
+
+def _known(idents):
+    return list(dict.fromkeys(ident for ident in idents if is_layout(ident)))
+
+
+def layouts_for_mac_names(names):
+    """The layouts macOS calls by these names. A name off the table is looked
+    up as the name of a layout, then as its first word alone."""
+    found = []
+    for name in names:
+        words = _plain_words(name) if isinstance(name, str) else ()
+        listed = _MAC_NAMES.get("".join(words))
+        for asked in () if listed or not words else (" ".join(words), words[0]):
+            listed = listed or next((ident for _, ident in layouts_called(asked)
+                                     if _whole_words(_plain_words(asked),
+                                                     frozenset(_plain_words(layout_name(ident))),
+                                                     ())), None)
+        found.append(listed)
+    return _known(found)
+
+
+def layouts_for_windows_ids(ids):
+    return _known(_WINDOWS_IDS.get(ident.lower()) for ident in ids if isinstance(ident, str))
+
+
+def layouts_for_xkb(layouts, variants):
+    """The layouts Linux names by a list of layouts and a list of their
+    variants, each with commas between. A variant this file does not have
+    under its own name falls back to the layout."""
+    names = [name.strip() for name in layouts.split(",")]
+    kinds = [kind.strip() for kind in variants.split(",")] + [""] * len(names)
+    found = []
+    for name, kind in zip(names, kinds):
+        wanted = _XKB_NAMES.get((name, kind), f"{name}:{kind}" if kind else name)
+        found.append(wanted if is_layout(wanted) else _XKB_NAMES.get((name, ""), name))
+    return _known(found)
 
 
 def layouts_of(places):

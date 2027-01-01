@@ -30,6 +30,7 @@ import heapq
 import itertools
 import json
 import os
+import plistlib
 import re
 import shlex
 import shutil
@@ -45,6 +46,11 @@ from pathlib import Path
 
 import aes_cbc
 import keyboard_layouts
+
+try:
+    import winreg
+except ImportError:      # the registry is Windows' alone
+    winreg = None
 
 try:
     import resource
@@ -670,7 +676,7 @@ __all__ = [
     "SEARCH_LONG_OPTIONS", "SEARCH_SHORT_FLAGS", "SEARCH_SHORT_VALUED",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate", "as_it_was_typed",
     "LAYOUT_CHUNKS", "LAYOUT_CHUNKS_TYPED", "LAYOUT_WORDS", "write_retyped_list",
-    "number_row_keys", "symbol_keys", "keys_as_stored_hex",
+    "number_row_keys", "symbol_keys", "keys_as_stored_hex", "keyboards_of_this_computer",
     "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best", "bytes_from_shown", "password_bytes_to_try",
     "bytes_a_found_password_may_open_with",
     "WS_CHARSET_HEX", "ws_trailings",
@@ -1136,6 +1142,65 @@ def keys_as_stored_hex(characters):
         stored += [byte for byte in multibit_truncate(character)
                    if byte and byte not in stored]
     return bytes(stored).hex()
+
+
+# Which layouts this computer is set to is a place to start the keyboard
+# questions from. Each system keeps them in its own settings, and they are
+# read from there: a file on macOS and Linux, the registry on Windows. No
+# program is started for it and nothing is written.
+MAC_KEYBOARD_SETTINGS = Path("Library") / "Preferences" / "com.apple.HIToolbox.plist"
+XKB_KEYBOARD_FILE = Path("/etc/default/keyboard")
+WINDOWS_KEYBOARD_KEY = "Keyboard Layout\\Preload"
+
+
+def mac_keyboard_names(path):
+    """The names of the keyboard layouts enabled in a macOS settings file."""
+    try:
+        sources = plistlib.loads(Path(path).read_bytes()).get("AppleEnabledInputSources")
+    except (OSError, ValueError, AttributeError, plistlib.InvalidFileException):
+        return []
+    return [source.get("KeyboardLayout Name") for source in sources or []
+            if isinstance(source, dict) and source.get("InputSourceKind") == "Keyboard Layout"]
+
+
+def xkb_settings(path):
+    """(layouts, variants) as a Linux keyboard file gives them, each a list
+    with commas between."""
+    held = {}
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        name, _, value = line.partition("=")
+        held[name.strip()] = value.strip().strip("\"'")
+    return held.get("XKBLAYOUT", ""), held.get("XKBVARIANT", "")
+
+
+def windows_keyboard_ids():
+    """The numbers of the keyboard layouts this Windows user has loaded."""
+    if winreg is None:
+        raise OSError("this system has no registry")
+    ids = []
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, WINDOWS_KEYBOARD_KEY) as key:
+        for at in range(winreg.QueryInfoKey(key)[1]):
+            ids.append(winreg.EnumValue(key, at)[1])
+    return ids
+
+
+def keyboards_of_this_computer():
+    """The layouts this computer is set to, or none where its settings cannot
+    be read. The wallet may have been made on another computer, so this is a
+    guess to offer and never an answer."""
+    try:
+        if sys.platform == "darwin":
+            return keyboard_layouts.layouts_for_mac_names(
+                mac_keyboard_names(Path.home() / MAC_KEYBOARD_SETTINGS))
+        if sys.platform == "win32":
+            return keyboard_layouts.layouts_for_windows_ids(windows_keyboard_ids())
+        return keyboard_layouts.layouts_for_xkb(*xkb_settings(XKB_KEYBOARD_FILE))
+    except (OSError, RuntimeError, ValueError, ImportError):
+        return []
 
 
 # A password pasted from a spreadsheet or another field often carries a stray

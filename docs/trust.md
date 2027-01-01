@@ -247,10 +247,16 @@ cross-checks a full decrypt against it.
 
 [`keyboard_layouts.py`](../keyboard_layouts.py) is tables of keyboard layouts
 and the functions that work out what one layout types for the keys of another.
-It reads no file and starts nothing, and imports only `unicodedata` and
+It reads no file and starts nothing, and imports only `difflib`, `unicodedata` and
 [`keyboard_layouts_more.py`](../keyboard_layouts_more.py). That file is
 generated from xkeyboard-config and is data alone: a docstring and two
 literals, which a test holds it to.
+
+To offer a place to start the keyboard questions from, `keyboards_of_this_computer()`
+in the core reads which layouts this computer is set to: one settings file on a
+Mac or on Linux, one registry key on Windows, each named in
+[the keyboard guide](keyboard-layouts.md). It starts no program, writes nothing
+and sends nothing.
 
 [`recover_ui.py`](../recover_ui.py) is the prompts, menus and flow; it calls the
 core to do anything sensitive (and writes `hash.txt` from what `extract_hash`

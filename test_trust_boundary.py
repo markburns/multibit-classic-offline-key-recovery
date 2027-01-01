@@ -39,13 +39,13 @@ NETWORK_CALLS = {"create_connection", "urlopen", "urlretrieve", "urlcleanup",
 ALLOWED_IMPORTS = {
     "recover.py": {"recover_core", "recover_ui", "os", "sys"},
     "recover_core.py": {"aes_cbc", "keyboard_layouts", "base64", "hashlib", "heapq",
-                        "itertools", "json", "os", "pathlib", "re", "resource", "shlex", "shutil", "socket",
+                        "itertools", "json", "os", "pathlib", "plistlib", "winreg", "re", "resource", "shlex", "shutil", "socket",
                         "stat", "string", "subprocess", "sys", "tarfile", "urllib"},
     "recover_ui.py": {"recover_core", "keyboard_layouts", "datetime", "getpass", "json", "os", "pathlib",
                       "random", "re", "string", "subprocess", "sys", "tarfile",
                       "warnings"},
     "aes_cbc.py": {"hashlib"},
-    "keyboard_layouts.py": {"keyboard_layouts_more", "unicodedata"},
+    "keyboard_layouts.py": {"keyboard_layouts_more", "difflib", "unicodedata"},
     "keyboard_layouts_more.py": set(),
 }
 

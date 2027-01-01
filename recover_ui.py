@@ -1015,7 +1015,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         _say_estimate(count)
 
     resumable = can_resume(hashcat)
-    given = typed_text_in_a_file(args)
+    given = typed_text_in_a_file(chunk_lists_as_multibit_stored(args))
     from_the_start = skip is not None and not resumable and _runs_several_masks(given)
     if from_the_start:
         skip = 0

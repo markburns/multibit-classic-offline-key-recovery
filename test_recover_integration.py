@@ -394,6 +394,25 @@ class HashcatIntegrationTests(unittest.TestCase):
         self.assertEqual(found.encode("utf-8", "surrogateescape"), b"caf\xe9sunshine",
                          self._what_hashcat_printed())
 
+    def test_an_accented_chunk_then_digits_is_found_as_multibit_stored_it(self):
+        forge_wallet("caf\udce907")
+        self._silence_ui()
+        ui._rebuild_frags(["caf\u00e9"], [""])
+        found = ui.run_attack(HASHCAT, ["--increment", "-a", "6", "frags.txt", "?d?d?d?d"],
+                              "x", confirm=False)
+        self.assertIsNotNone(found, self._what_hashcat_printed())
+        self.assertEqual(found.encode("utf-8", "surrogateescape"), b"caf\xe907")
+
+    def test_an_accented_chunk_behind_a_list_word_is_found_as_multibit_stored_it(self):
+        forge_wallet("sunshinecaf\udce9")
+        Path("words.txt").write_text("dragon\nsunshine\n")
+        self._silence_ui()
+        ui._rebuild_frags(["caf\u00e9"], [""])
+        built = ui._compile_built([("list",), ("chunks",)], "frags.txt", "words.txt")
+        found = ui._run_built(HASHCAT, built, "x")
+        self.assertIsNotNone(found, self._what_hashcat_printed())
+        self.assertEqual(found.encode("utf-8", "surrogateescape"), b"sunshinecaf\xe9")
+
     def _silence_ui(self):
         said = []
         for name, fn in [("say", lambda m="": said.append(str(m))),

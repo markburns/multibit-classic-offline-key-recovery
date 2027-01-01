@@ -96,6 +96,7 @@ RAM, if you choose that when it asks; see below):
 | `frags-bases.txt`                                     | the chunks you typed, exactly as entered                                                             |
 | `frags-endings.json`                                  | the endings you chose or it suggested                                                                |
 | `frags-multibit.txt`                                  | your chunks re-encoded for the non-Latin pass (raw bytes)                                            |
+| `frags-stored.txt` / `shape-baked-stored.txt`         | a chunk list in the bytes MultiBit stored, made when a chunk has accented or non-Latin text          |
 | `frags-prepend.rule` / `workshop.rule` / `shape.rule` | your chunks baked into hashcat rules                                                                 |
 | `chunk-masks.hcmask`                                  | your chunks embedded in hashcat masks                                                                |
 | `typed-mask.hcmask`                                   | exact text you typed into a shape, as a hashcat mask                                                 |

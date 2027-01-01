@@ -676,6 +676,7 @@ __all__ = [
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
     "_prepend_rule", "_sample_chunks", "write_prepend_rules", "_mask_escape",
     "_fast_wordmask", "typed_text_in_a_file", "TYPED_MASK_FILE",
+    "chunk_lists_as_multibit_stored", "STORED_CHUNK_LISTS",
     "record_speed", "last_speed", "human_duration",
     "_file_fingerprint", "_signature", "_batch_signature", "_args_seen", "_batch_completed",
     "_batch_cracked", "_batch_crack_position", "_amplifier",
@@ -1737,9 +1738,10 @@ def _fast_wordmask(args):
     except UnicodeDecodeError:
         return args          # a raw-byte list (the MultiBit non-Latin one): let
         #                      hashcat read it natively instead of rewriting it
-    if "$HEX[" in text:
-        return args          # hashcat decodes such a line of a word list, and
-        #                      would read it as plain text in a mask
+    if "$HEX[" in text or not text.isascii():
+        return args          # hashcat decodes such a line of a word list and
+        #                      would read it as plain text in a mask, and text
+        #                      outside ASCII is tested as the bytes of its list
     charsets, kept = _split_custom_charsets(args[:i])
     masks = [mask]
     if "--increment" in kept or "-i" in kept:
@@ -1855,6 +1857,53 @@ def human_duration(seconds):
     return "many years (probably not worth it on this computer)"
 
 
+# The lists this tool writes from the chunks, and the copy of each that
+# hashcat reads when a line holds text MultiBit stored as other bytes.
+STORED_CHUNK_LISTS = {"frags.txt": "frags-stored.txt",
+                      "shape-baked.txt": "shape-baked-stored.txt"}
+
+
+def _as_multibit_stored(path):
+    """A chunk list as the bytes MultiBit stored, a line for a line, or None
+    for a list of plain text, one that is no chunk list, or one that cannot
+    be read. Words from any other list are tested as the bytes in the file."""
+    if str(path) not in STORED_CHUNK_LISTS:
+        return None
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+    if text.isascii():
+        return None
+    return b"".join(_as_a_wordlist_line(multibit_truncate(line)) + b"\n"
+                    for line in text.splitlines())
+
+
+def chunk_lists_as_multibit_stored(args):
+    """The batch with each chunk list that holds text outside ASCII swapped
+    for a copy in the bytes MultiBit stored. MultiBit kept the low byte of
+    each character, so the text as typed cannot open a wallet it made."""
+    given = []
+    for arg in args:
+        stored = _as_multibit_stored(arg)
+        if stored is not None:
+            Path(STORED_CHUNK_LISTS[arg]).write_bytes(stored)
+            arg = STORED_CHUNK_LISTS[arg]
+        given.append(arg)
+    return given
+
+
+def _fingerprint_as_searched(path):
+    """A short hash of the guesses a list stands for: the stored bytes of a
+    chunk list that has them, the file's contents otherwise. A batch logged
+    when such a list was searched as typed text keeps its old identity, so
+    it does not count as searched."""
+    stored = _as_multibit_stored(path)
+    if stored is None:
+        return _file_fingerprint(path)
+    return hashlib.sha256(stored).hexdigest()[:12]
+
+
 def _file_fingerprint(path):
     """A short hash of a file's CONTENTS, so a batch counts as 'already run'
     only when the actual guesses match - not just the file name. Change the
@@ -1879,7 +1928,7 @@ def _signature(args):
     line."""
     out = []
     for a in args:
-        fp = _file_fingerprint(a) if _names_a_file(a) else None
+        fp = _fingerprint_as_searched(a) if _names_a_file(a) else None
         out.append(_on_one_line(f"{a}#{fp}" if fp else a))
     return " ".join(out)
 

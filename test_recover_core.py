@@ -1345,6 +1345,54 @@ class CompileAttemptTests(unittest.TestCase):
         self.assertEqual(size, 25)
 
 
+class AChunkListAsMultiBitStoredItTests(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(d)
+
+    def _chunks(self, text, name="frags.txt"):
+        Path(name).write_text(text, encoding="utf-8")
+
+    def test_hashcat_is_given_the_chunk_list_in_the_bytes_multibit_stored(self):
+        self._chunks("caf\u00e9\nhunter\n\u010dab\n")
+        given = recover.chunk_lists_as_multibit_stored(["-a", "6", "frags.txt", "?d"])
+        self.assertEqual(given, ["-a", "6", recover.STORED_CHUNK_LISTS["frags.txt"], "?d"])
+        self.assertEqual(Path(given[2]).read_bytes(), b"caf\xe9\nhunter\n$HEX[0d6162]\n")
+
+    def test_a_chunk_list_of_plain_text_is_given_as_it_is(self):
+        self._chunks("hunter\n")
+        args = ["-a", "0", "frags.txt"]
+        self.assertEqual(recover.chunk_lists_as_multibit_stored(args), args)
+        self.assertFalse(Path(recover.STORED_CHUNK_LISTS["frags.txt"]).exists())
+
+    def test_any_other_list_is_given_as_the_bytes_in_the_file(self):
+        self._chunks("caf\u00e9\n", name="words.txt")
+        args = ["-a", "0", "words.txt"]
+        self.assertEqual(recover.chunk_lists_as_multibit_stored(args), args)
+
+    def test_the_list_baked_for_a_shape_is_given_in_stored_bytes_too(self):
+        self._chunks("caf\u00e9!\n", name="shape-baked.txt")
+        given = recover.chunk_lists_as_multibit_stored(["-a", "7", "?d", "shape-baked.txt"])
+        self.assertEqual(Path(given[3]).read_bytes(), b"caf\xe9!\n")
+
+    def test_a_batch_once_searched_as_typed_text_does_not_count_as_searched(self):
+        self._chunks("caf\u00e9\n")
+        as_it_was_logged = "frags.txt#" + recover._file_fingerprint("frags.txt")
+        self.assertNotEqual(recover._signature(["frags.txt"]), as_it_was_logged)
+
+    def test_a_plain_chunk_list_keeps_the_identity_it_was_logged_under(self):
+        self._chunks("hunter\n")
+        self.assertEqual(recover._signature(["frags.txt"]),
+                         "frags.txt#" + recover._file_fingerprint("frags.txt"))
+
+    def test_a_list_with_text_outside_ascii_is_not_folded_into_a_mask_file(self):
+        self._chunks("caf\u00e9\n")
+        args = ["-a", "6", "frags.txt", "?d"]
+        self.assertEqual(recover._fast_wordmask(args), args)
+
+
 class CleanPathTests(unittest.TestCase):
     def test_plain_path_is_unchanged(self):
         self.assertEqual(recover.clean_path("/a/b/wallet.key"), "/a/b/wallet.key")

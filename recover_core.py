@@ -44,6 +44,7 @@ import urllib.request
 from pathlib import Path
 
 import aes_cbc
+import keyboard_layouts
 
 try:
     import resource
@@ -668,6 +669,8 @@ __all__ = [
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file", "_require_https", "unsafe_hashcat_args",
     "SEARCH_LONG_OPTIONS", "SEARCH_SHORT_FLAGS", "SEARCH_SHORT_VALUED",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate", "as_it_was_typed",
+    "LAYOUT_CHUNKS", "LAYOUT_CHUNKS_TYPED", "LAYOUT_WORDS", "write_retyped_list",
+    "number_row_keys", "symbol_keys", "keys_as_stored_hex",
     "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best", "bytes_from_shown", "password_bytes_to_try",
     "bytes_a_found_password_may_open_with",
     "WS_CHARSET_HEX", "ws_trailings",
@@ -1080,6 +1083,59 @@ def write_truncated_wordlist(words, out_path=MULTIBIT_WORDLIST):
             seen.add(b)
             f.write(_as_a_wordlist_line(b) + b"\n")
     return len(seen)
+
+
+# ----------------------------------------------------------------------------
+# a password typed with the computer set to another keyboard layout
+#
+# keyboard_layouts.retype says what the computer received. These turn that
+# into what hashcat reads: lists of the chunks and of common words as each
+# mix-up types them, and the keys of the number row and the symbol keys as
+# sets for a mask. Everything is written as the bytes MultiBit stored, since
+# most mix-ups type characters outside ASCII.
+
+LAYOUT_CHUNKS = "frags-layouts.txt"
+LAYOUT_CHUNKS_TYPED = "frags-layouts-typed.txt"
+LAYOUT_WORDS = "words-layouts.txt"
+
+_SYMBOL_KEYS = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+
+
+def write_retyped_list(texts, mixups, system, out_path, typed_path=None):
+    """Write each text as every mix-up that changes it types it, in the bytes
+    MultiBit stored, and return how many lines that made. typed_path gets the
+    same as text, which is what a find is shown as: the stored bytes of a
+    Cyrillic or Greek letter do not say which letter it was."""
+    typed = sorted(keyboard_layouts.retyped(texts, mixups, system))
+    if typed_path:
+        Path(typed_path).write_text("".join(line + "\n" for line in typed), encoding="utf-8")
+    return write_truncated_wordlist(typed, out_path)
+
+
+def _with_what_their_keys_type(characters, mixups, system):
+    typed = keyboard_layouts.keys_retyped(characters, mixups, system)
+    return list(characters) + [key for key in typed if key not in characters]
+
+
+def number_row_keys(mixups, system):
+    """The ten digits and whatever their keys type under these mix-ups. On a
+    French computer the number row types letters and symbols until Shift is
+    held, so a year on the end of a password is four of those."""
+    return _with_what_their_keys_type(string.digits, mixups, system)
+
+
+def symbol_keys(mixups, system):
+    return _with_what_their_keys_type(_SYMBOL_KEYS, mixups, system)
+
+
+def keys_as_stored_hex(characters):
+    """A set of characters as hashcat takes it under --hex-charset: the byte
+    MultiBit stored for each, once. A zero byte cannot go in a set."""
+    stored = []
+    for character in characters:
+        stored += [byte for byte in multibit_truncate(character)
+                   if byte and byte not in stored]
+    return bytes(stored).hex()
 
 
 # A password pasted from a spreadsheet or another field often carries a stray
@@ -2780,14 +2836,37 @@ def _class_words(cls):
 _STRAY_SPACE_WORDS = ("spaces, tabs or line breaks", "space, tab or line break", "")
 
 
+_SYMBOL_KEY_WORDS = ("symbol keys", "symbol key", "!")
+_NUMBER_ROW_WORDS = ("keys of the number row", "key of the number row", "1")
+
+
+def _words_for_a_hex_set(value):
+    """(plural, singular, sample) for a set this tool builds itself, or None.
+    The sets of the keyboard pass differ with the layouts picked, so they are
+    known by what they hold."""
+    if value == WS_CHARSET_HEX:
+        return _STRAY_SPACE_WORDS
+    try:
+        held = set(bytes.fromhex(value))
+    except ValueError:
+        return None
+    if held.issuperset(_SYMBOL_KEYS.encode()):
+        return _SYMBOL_KEY_WORDS
+    if held.issuperset(string.digits.encode()):
+        return _NUMBER_ROW_WORDS
+    return None
+
+
 def _sets_known_by_sight(toks):
     """(plural, singular, sample) for each of ?1 to ?4 in a logged run whose
-    set this tool builds itself: the stray spaces of the first batches. Any
-    other set reads as plain "characters"."""
+    set this tool builds itself: the stray spaces of the first batches, and
+    the number row and the symbol keys of the keyboard pass. Any other set
+    reads as plain "characters"."""
     if "--hex-charset" not in toks:
         return {}
-    return {flag[1]: _STRAY_SPACE_WORDS for flag, value in zip(toks, toks[1:])
-            if flag in _CHARSET_FLAG and value == WS_CHARSET_HEX}
+    known = {flag[1]: _words_for_a_hex_set(value) for flag, value in zip(toks, toks[1:])
+             if flag in _CHARSET_FLAG}
+    return {slot: words for slot, words in known.items() if words}
 
 
 def _is_a_set(position):
@@ -2852,15 +2931,20 @@ def _is_the_chunk_list(path):
     return Path(path).name == CHUNK_LIST
 
 
+_RETYPED_LISTS = {LAYOUT_CHUNKS: "each of your chunks as another keyboard layout types it",
+                  LAYOUT_WORDS: "each common word as another keyboard layout types it"}
+
+
 def _wordlist_phrase(path):
     if _is_the_chunk_list(path):
         return "each of your chunks"
-    return f"every word in {Path(path).name}"
+    return _RETYPED_LISTS.get(Path(path).name) or f"every word in {Path(path).name}"
 
 
 def _stand_in_for(path):
     """What an example guess shows in place of a line of this list."""
-    return "<chunk>" if _is_the_chunk_list(path) else "<word>"
+    of_chunks = _is_the_chunk_list(path) or Path(path).name == LAYOUT_CHUNKS
+    return "<chunk>" if of_chunks else "<word>"
 
 
 def _mask_or_file(token, growing, known_sets):

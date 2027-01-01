@@ -45,6 +45,7 @@ class FlowHarness(unittest.TestCase):
         self.patch("_screen_is_a_terminal", lambda: True)
         self.patch("_session_recorder", lambda: None)
         self.patch("_remote_session", lambda: False)
+        self.patch("_keeper_of_what_is_shown", lambda: None)
         self.patch("_running_as_root", lambda: False)
         self.patch("forbid_core_dumps", lambda: None)       # leave this process's limits alone
         self.patch("sync_service_for", lambda folder: None)     # wherever the tests run from,
@@ -2338,6 +2339,34 @@ class CameraGateTests(FlowHarness):
         self.assertIn("SSH", self.screen())
         self.assertNotIn(recover_ui.CAMERA_CHECKS[0], self.screen())
 
+    def test_a_terminal_that_keeps_what_it_shows_is_asked_about_before_anything_else(self):
+        self.patch("_keeper_of_what_is_shown", lambda: recover_ui.KEEPERS_OF_WHAT_IS_SHOWN[0])
+        self.drive([""])
+        self.assertFalse(recover_ui.camera_warning("your KEY"))
+        self.assertIn("tmux", self.screen())
+        self.assertNotIn(recover_ui.CAMERA_CHECKS[0], self.screen())
+
+    def test_such_a_terminal_can_go_ahead_once_confirmed(self):
+        self.patch("_keeper_of_what_is_shown", lambda: recover_ui.KEEPERS_OF_WHAT_IS_SHOWN[0])
+        self.drive(["y"] * (1 + len(recover_ui.CAMERA_CHECKS)))
+        self.assertTrue(recover_ui.camera_warning("your KEY"))
+
+    def test_what_is_said_of_each_such_terminal_fits_an_80_column_terminal(self):
+        for keeper in recover_ui.KEEPERS_OF_WHAT_IS_SHOWN:
+            self.said = []
+            self.patch("_keeper_of_what_is_shown", lambda: keeper)
+            self.drive([""])
+            recover_ui.camera_warning("your KEY")
+            for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+                self.assertLessEqual(len(line), 80, line)
+
+    def test_the_gate_asks_about_capture_it_cannot_see(self):
+        self.drive(["y"] * len(recover_ui.CAMERA_CHECKS))
+        recover_ui.camera_warning("your KEY")
+        screen = self.screen()
+        self.assertIn("Recall", screen)
+        self.assertIn("logging", screen)
+
     def test_a_remote_session_can_go_ahead_once_confirmed(self):
         self.patch("_remote_session", lambda: True)
         self.drive(["y"] * (1 + len(recover_ui.CAMERA_CHECKS)))
@@ -2347,7 +2376,8 @@ class CameraGateTests(FlowHarness):
 class SessionDetectionTests(unittest.TestCase):
     def _environment(self, **values):
         old = dict(os.environ)
-        for name in ("ASCIINEMA_REC", "SCRIPT", "SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"):
+        for name in ("ASCIINEMA_REC", "SCRIPT", "SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT",
+                     "TMUX", "STY", "TERM_PROGRAM", "CLAUDECODE"):
             os.environ.pop(name, None)
         os.environ.update(values)
 
@@ -2360,6 +2390,21 @@ class SessionDetectionTests(unittest.TestCase):
         self._environment()
         self.assertIsNone(recover_ui._session_recorder())
         self.assertFalse(recover_ui._remote_session())
+
+    def test_an_ordinary_local_terminal_keeps_nothing_that_can_be_seen_from_here(self):
+        self._environment(TERM_PROGRAM="Apple_Terminal")
+        self.assertIsNone(recover_ui._keeper_of_what_is_shown())
+
+    def test_each_terminal_that_keeps_what_it_shows_is_recognised(self):
+        for variable, value, named in (("TMUX", "/tmp/tmux-501/default,1,0", "tmux"),
+                                       ("STY", "1234.pts-0.host", "screen"),
+                                       ("TERM_PROGRAM", "vscode", "editor"),
+                                       ("TERM_PROGRAM", "WarpTerminal", "Warp"),
+                                       ("CLAUDECODE", "1", "AI")):
+            self._environment(**{variable: value})
+            keeper = recover_ui._keeper_of_what_is_shown()
+            self.assertIsNotNone(keeper, variable)
+            self.assertIn(named, keeper.where)
 
     def test_asciinema_is_recognised(self):
         self._environment(ASCIINEMA_REC="1")

@@ -46,6 +46,17 @@ class PlayerTests(unittest.TestCase):
         player.finish()
         self.assertIn("30 132", self.shown(player))
 
+    def test_the_tool_is_not_told_which_terminal_the_recording_was_started_from(self):
+        # the tool asks one more question inside tmux, an editor's terminal or
+        # an agent's shell, and a demo has to read the same wherever it is made
+        old = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
+        os.environ.update(TMUX="/tmp/tmux-0/default,1,0", STY="1.pts-0.host",
+                          TERM_PROGRAM="vscode", CLAUDECODE="1")
+        player = self.run_shell('echo "[$TMUX$STY$TERM_PROGRAM$CLAUDECODE]"')
+        player.finish()
+        self.assertIn("[]", self.shown(player))
+
     def test_a_prompt_seen_twice_is_answered_twice_in_order(self):
         player = self.run_shell('for n in 1 2; do printf "Run it? "; read a; echo "got $a"; done')
         player.play([step("Run it? ", "first"), step("Run it? ", "second")])

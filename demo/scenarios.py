@@ -80,6 +80,7 @@ def saying_nobody_is_watching():
         "Screen-share, calls, and recording all off?",
         "TV and second-display mirroring off?",
         "Clipboard history and sync off",
+        "No background screen capture (Windows Recall) or terminal logging?",
         "Alone, with no one able to read over your shoulder?",
     )]
 

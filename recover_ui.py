@@ -1404,10 +1404,50 @@ def _remote_session():
     return any(os.environ.get(name) for name in ("SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"))
 
 
+class _Keeper:
+    """Something this terminal runs inside that keeps what is shown in it:
+    the variable that gives it away, the value that variable has there (any
+    value when None), what to call it, and what it does with a secret."""
+
+    def __init__(self, variable, value, where, *what_it_keeps):
+        self.variable, self.value, self.where = variable, value, where
+        self.what_it_keeps = what_it_keeps
+
+    def is_here(self):
+        found = os.environ.get(self.variable)
+        return bool(found) and self.value in (None, found)
+
+
+KEEPERS_OF_WHAT_IS_SHOWN = (
+    _Keeper("TMUX", None, "tmux",
+            "  Its server holds each pane's text where any program of yours can read",
+            "  it, and a logging plugin saves it to disk."),
+    _Keeper("STY", None, "GNU screen",
+            "  It holds the window's text where any program of yours can read it,",
+            "  and with logging on it saves it to disk."),
+    _Keeper("TERM_PROGRAM", "vscode", "an editor's terminal (VS Code or one built on it)",
+            "  The editor's extensions can read what a terminal shows, and an AI",
+            "  assistant there may send it to its provider."),
+    _Keeper("TERM_PROGRAM", "WarpTerminal", "the Warp terminal",
+            "  It keeps what each command printed, and its AI and sharing features",
+            "  can send that off this machine."),
+    _Keeper("CLAUDECODE", None, "a shell started by an AI coding agent",
+            "  What I print there is read by the agent and sent to its provider."),
+)
+
+
+def _keeper_of_what_is_shown():
+    """The first of KEEPERS_OF_WHAT_IS_SHOWN this session runs inside, or
+    None. Each sets a variable in the shells it starts. A terminal that logs
+    its sessions sets nothing to say so, which the general checks ask about."""
+    return next((keeper for keeper in KEEPERS_OF_WHAT_IS_SHOWN if keeper.is_here()), None)
+
+
 def _nothing_else_is_watching():
-    """Ask about the two onlookers that can be seen from here, a recorder and a
-    remote session, before the general checks. Neither is refused outright: a
-    demo with a throwaway wallet is recorded on purpose."""
+    """Ask about the onlookers that can be seen from here, a recorder, a
+    remote session and a terminal that keeps what it shows, before the general
+    checks. None is refused outright: a demo with a throwaway wallet is
+    recorded on purpose."""
     recorder = _session_recorder()
     if recorder:
         say(paint(f"  This terminal is being recorded by {recorder}.", BOLD, RED))
@@ -1423,6 +1463,15 @@ def _nothing_else_is_watching():
         say("  one, and a machine you can reach over SSH is not offline.")
         if not yesno("  Show it over this connection anyway?", default_yes=False):
             return False
+    keeper = _keeper_of_what_is_shown()
+    if keeper:
+        say(paint(f"  I'm running inside {keeper.where}.", BOLD, RED))
+        for line in keeper.what_it_keeps:
+            say(line)
+        say("  Wiping the screen afterwards won't take a secret back out of there.")
+        say("  Start me in a plain terminal window instead.")
+        if not yesno("  Show it here anyway?", default_yes=False):
+            return False
     return True
 
 
@@ -1431,6 +1480,7 @@ CAMERA_CHECKS = [
     "Screen-share, calls, and recording all off?",
     "TV and second-display mirroring off?",
     "Clipboard history and sync off (Win+V, Universal Clipboard, apps)?",
+    "No background screen capture (Windows Recall) or terminal logging?",
     "Alone, with no one able to read over your shoulder?",
 ]
 

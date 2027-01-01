@@ -1428,6 +1428,27 @@ class TypedTextAsMultiBitStoredItTests(unittest.TestCase):
             accented[:-len(recover._AS_STORED)]))
 
 
+class AFindAsItWasTypedTests(unittest.TestCase):
+    def test_plain_text_reads_as_it_is(self):
+        self.assertEqual(recover.as_it_was_typed(b"hunter2", ["caf\u00e9"]), "hunter2")
+
+    def test_a_remembered_chunk_is_put_back_where_its_stored_bytes_are(self):
+        # U+043F U+0440 were stored as their low bytes, which read as "?@"
+        self.assertEqual(recover.as_it_was_typed(b"x?@07", ["\u043f\u0440"]), "x\u043f\u044007")
+        self.assertEqual(recover.as_it_was_typed(b"\rab!", ["\u010dab"]), "\u010dab!")
+
+    def test_bytes_no_chunk_accounts_for_read_as_the_characters_of_those_bytes(self):
+        self.assertEqual(recover.as_it_was_typed(b"caf\xe907", []), "caf\u00e907")
+
+    def test_what_comes_back_is_stored_as_the_bytes_found(self):
+        for stored, chunks in ((b"a\xe9?@\xff", ["\u043f\u0440", "\u00e9"]), (b"\x00\x80", [])):
+            typed = recover.as_it_was_typed(stored, chunks)
+            self.assertEqual(recover.multibit_truncate(typed), stored)
+
+    def test_text_that_is_utf8_reads_as_utf8(self):
+        self.assertEqual(recover.as_it_was_typed("caf\u00e9".encode(), []), "caf\u00e9")
+
+
 class CleanPathTests(unittest.TestCase):
     def test_plain_path_is_unchanged(self):
         self.assertEqual(recover.clean_path("/a/b/wallet.key"), "/a/b/wallet.key")

@@ -393,8 +393,7 @@ class HashcatIntegrationTests(unittest.TestCase):
         ui._rebuild_frags(["caf\u00e9"], [""])
         built = ui._compile_built([("chunks",), ("list",)], "frags.txt", "words.txt")
         found = ui._run_built(HASHCAT, built, "x")
-        self.assertEqual(found.encode("utf-8", "surrogateescape"), b"caf\xe9sunshine",
-                         self._what_hashcat_printed())
+        self.assertEqual(found, "caf\u00e9sunshine", self._what_hashcat_printed())
 
     def test_an_accented_chunk_then_digits_is_found_as_multibit_stored_it(self):
         forge_wallet("caf\udce907")
@@ -402,8 +401,8 @@ class HashcatIntegrationTests(unittest.TestCase):
         ui._rebuild_frags(["caf\u00e9"], [""])
         found = ui.run_attack(HASHCAT, ["--increment", "-a", "6", "frags.txt", "?d?d?d?d"],
                               "x", confirm=False)
-        self.assertIsNotNone(found, self._what_hashcat_printed())
-        self.assertEqual(found.encode("utf-8", "surrogateescape"), b"caf\xe907")
+        self.assertEqual(found, "caf\u00e907", self._what_hashcat_printed())
+        self.assertIn(b"caf\xe907", core.password_bytes_to_try(found))
 
     def test_an_accented_chunk_behind_a_list_word_is_found_as_multibit_stored_it(self):
         forge_wallet("sunshinecaf\udce9")
@@ -412,16 +411,14 @@ class HashcatIntegrationTests(unittest.TestCase):
         ui._rebuild_frags(["caf\u00e9"], [""])
         built = ui._compile_built([("list",), ("chunks",)], "frags.txt", "words.txt")
         found = ui._run_built(HASHCAT, built, "x")
-        self.assertIsNotNone(found, self._what_hashcat_printed())
-        self.assertEqual(found.encode("utf-8", "surrogateescape"), b"sunshinecaf\xe9")
+        self.assertEqual(found, "sunshinecaf\u00e9", self._what_hashcat_printed())
 
     def test_accented_text_typed_into_a_shape_is_found_as_multibit_stored_it(self):
         forge_wallet("caf\udce9?42")
         self._silence_ui()
         built = ui._compile_built([("lit", "caf\u00e9?"), ("set", "d", 2, 2)], None, None)
         found = ui._run_built(HASHCAT, built, "x")
-        self.assertIsNotNone(found, self._what_hashcat_printed())
-        self.assertEqual(found.encode("utf-8", "surrogateescape"), b"caf\xe9?42")
+        self.assertEqual(found, "caf\u00e9?42", self._what_hashcat_printed())
 
     def _silence_ui(self):
         said = []
@@ -511,8 +508,8 @@ class HashcatIntegrationTests(unittest.TestCase):
         self._silence_ui()
         typed = ["-a", "3", b"caf\xe9?d".decode("utf-8", "surrogateescape")]
         found = ui.run_attack(HASHCAT, typed, "x", count=None, confirm=False)
-        self.assertIsNotNone(found, self._what_hashcat_printed())
-        self.assertEqual(found.encode("utf-8", "surrogateescape"), b"caf\xe97")
+        self.assertEqual(found, "caf\u00e97", self._what_hashcat_printed())
+        self.assertIn(b"caf\xe97", core.password_bytes_to_try(found))
 
     def test_a_rule_hashcat_drops_keeps_the_batch_from_reading_as_searched(self):
         # hashcat runs no rule of more than 31 functions. It says so in a line,

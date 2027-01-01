@@ -939,6 +939,23 @@ def _set_aside_progress_saved_elsewhere(args):
     return True
 
 
+def _remembered_texts():
+    texts = _load_bases()
+    if Path("frags.txt").is_file():
+        texts += Path("frags.txt").read_text(encoding="utf-8", errors="replace").splitlines()
+    return texts
+
+
+def _as_the_person_typed_it(stored):
+    """The bytes hashcat found as a password to show and to reveal with. Text
+    is returned only where MultiBit would have stored it as those bytes, or
+    where it is those bytes in UTF-8. Anything else keeps its exact bytes."""
+    typed = as_it_was_typed(stored, _remembered_texts())
+    if stored in (typed.encode("utf-8"), multibit_truncate(typed)):
+        return typed
+    return stored.decode("utf-8", "surrogateescape")
+
+
 def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                interruptible=False, skip=None, quiet=False, on_progress=None, left_out=0):
     """Run one batch of password guesses. Return the cracked password, None
@@ -1063,7 +1080,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                 for piece in raw.replace("\r", "\n").split("\n"):
                     found = _plain_hashcat_found(piece)   # memory only, never logged
                     if found is not None:
-                        password = decode_plain(found).decode("utf-8", "surrogateescape")
+                        password = _as_the_person_typed_it(decode_plain(found))
                         continue
                     piece = piece.strip()
                     if not piece:

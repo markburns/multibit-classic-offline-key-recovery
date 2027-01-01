@@ -667,7 +667,7 @@ __all__ = [
     "read_pinned_checksum", "resolve_tool", "_inside_workdir", "platform_label", "_wants_ignore_opencl",
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file", "_require_https", "unsafe_hashcat_args",
     "SEARCH_LONG_OPTIONS", "SEARCH_SHORT_FLAGS", "SEARCH_SHORT_VALUED",
-    "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
+    "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate", "as_it_was_typed",
     "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best", "bytes_from_shown", "password_bytes_to_try",
     "bytes_a_found_password_may_open_with",
     "WS_CHARSET_HEX", "ws_trailings",
@@ -999,6 +999,26 @@ def multibit_truncate(text):
     unchanged; anything above U+00FF loses its high byte(s). Verified against
     Bergeron's examples: 't' -> 74, '€' -> AC."""
     return text.encode("utf-16-be")[1::2]
+
+
+def as_it_was_typed(stored, remembered):
+    """A found password as text a person would know. hashcat reports the bytes
+    MultiBit stored. Where a remembered chunk with characters outside ASCII
+    was stored as some of them, the chunk is put back. Other bytes that are
+    not UTF-8 read as the characters with those code points, which MultiBit
+    stored as exactly those bytes, so the reveal opens the wallet with the
+    text either way."""
+    for text in sorted({chunk for chunk in remembered if has_non_ascii(chunk)},
+                       key=len, reverse=True):
+        kept = multibit_truncate(text)
+        at = stored.find(kept)
+        if at >= 0:
+            return (as_it_was_typed(stored[:at], remembered) + text
+                    + as_it_was_typed(stored[at + len(kept):], remembered))
+    try:
+        return stored.decode("utf-8")
+    except UnicodeDecodeError:
+        return stored.decode("latin-1")
 
 
 def has_non_ascii(text):

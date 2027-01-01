@@ -1463,9 +1463,9 @@ def sign_walkthrough():
     device, online, finds the coins and writes the transaction, because a
     wallet's sweep command does that lookup itself and so cannot run offline.
     That device may be compromised, so what it wrote is checked on this machine
-    before it is signed: the destination address and the fee are the two places
-    a mistake loses the coins, and those are gates that ask and won't move on
-    until confirmed."""
+    before it is signed. The destination, a second output, coins left behind
+    and the fee are where a mistake loses coins, and each is a gate that asks
+    and won't move on until confirmed."""
     rule()
     say(paint("  SIGN - the key stays on this machine. One step at a time.", BOLD))
     say()
@@ -1480,7 +1480,7 @@ def sign_walkthrough():
     pause("     Address written down? Press Enter. ")
     say("  2. On the ONLINE device, start another new wallet of the same kind and")
     say("     give it that address instead of a key. It can see the coins and cannot")
-    say("     spend them.")
+    say("     spend them. Write the balance down: step 6 checks against it.")
     say(paint("     One computer, restarting between Tails and its everyday system?", DIM))
     say(paint("     Tails forgets the wallet you just made when it shuts down. Nothing", DIM))
     say(paint("     is lost: back in Tails with the transaction, run sh run.sh --reveal", DIM))
@@ -1498,7 +1498,15 @@ def sign_walkthrough():
                   "Don't sign. The online device wrote this, and address-swapping",
                   "malware there rewrites it. Make the transaction again - a hardware",
                   "wallet confirms its address on its own screen - then yes.")
-    say("  6. Read the TOTAL fee, in BTC and in your own currency.")
+    _must_confirm("     It pays that one address and no other?",
+                  "Don't sign. A second output sends part of your coins somewhere",
+                  "else, and the online device could have added it. Make the",
+                  "transaction again with the amount set to Max, which leaves one.")
+    say("  6. Read the amount and the TOTAL fee, in BTC and in your own currency.")
+    _must_confirm("     Amount plus fee comes to the whole balance you wrote down?",
+                  "Don't sign. What it leaves out stays at the old address, easy to",
+                  "forget once you think the coins have moved. Make the transaction",
+                  "again with the amount set to Max.")
     _must_confirm("     Fee read on this machine, and it looks right?",
                   "Don't sign. Too low only waits; too high is gone for good. Old",
                   "wallets sit in many pieces, so the fee can look large - read it,",
@@ -1558,11 +1566,17 @@ def reveal_standalone():
     _show_key_and_guide(wif)
 
 
+ELECTRUM_SIGNATURE_GUIDE = "https://electrum.readthedocs.io/en/latest/gpg-check.html"
+# As electrum.org and the guide above both gave it on 2027-01-01.
+ELECTRUM_SIGNING_KEY = "6694 D8DE 7BE8 EE56 31BE D950 2BD5 824B 7F94 70E6"
+
 SWEEP_DOCS = [
     ("Electrum: signing offline  ('cold storage', the way I walk you through)",
      "https://electrum.readthedocs.io/en/latest/coldstorage.html"),
     ("Electrum FAQ: a wallet from private keys, or from addresses to watch",
      "https://electrum.readthedocs.io/en/latest/faq.html"),
+    ("Electrum: checking the signature on the copy you download",
+     ELECTRUM_SIGNATURE_GUIDE),
     ("Electrum on Tails  (running the current version there)",
      "https://electrum.readthedocs.io/en/latest/tails.html"),
     ("Tails: the Electrum guide  (opening it; signing in an offline session)",
@@ -1590,6 +1604,11 @@ def prep_before_offline():
     say("     signs, and is offline for as long as it does: this machine, or Tails,")
     say("     which has Electrum built in. A second one stays online. It finds your")
     say("     coins and sends the finished transaction, and never sees the key.")
+    say("     Download it from electrum.org and nowhere else: fake copies have")
+    say("     stolen coins. Check its signature before you open it, as the guide")
+    say("     above describes. The key that signs it, ThomasV's, ends the check with")
+    say("       " + paint(ELECTRUM_SIGNING_KEY, BOLD))
+    say("     The Electrum inside Tails came with Tails and needs no check.")
     say("     Only one computer? Its everyday system can be the online one and Tails")
     say("     the offline one, if it can start Tails: most PCs can, a Mac with an")
     say("     Apple chip cannot. You restart between them.")

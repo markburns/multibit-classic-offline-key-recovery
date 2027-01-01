@@ -1395,6 +1395,14 @@ class PrepBeforeOfflineTests(FlowHarness):
         self.assertIn("tails.net", screen)
         self.assertIn("address", screen.lower())
 
+    def test_prep_says_where_electrum_comes_from_and_how_to_check_it(self):
+        self.drive([])
+        recover_ui.prep_before_offline()
+        prose = self.prose()
+        self.assertIn("Download it from electrum.org and nowhere else", prose)
+        self.assertIn("electrum.readthedocs.io/en/latest/gpg-check.html", prose)
+        self.assertIn("6694 D8DE 7BE8 EE56 31BE D950 2BD5 824B 7F94 70E6", prose)
+
     def test_prep_lists_what_signing_offline_needs(self):
         self.drive([])
         recover_ui.prep_before_offline()
@@ -1499,35 +1507,35 @@ class ImportWalkthroughTests(FlowHarness):
 
 class SignWalkthroughTests(FlowHarness):
     def test_walkthrough_gates_the_address_and_the_fee(self):
-        self.drive(["y", "y"])                       # address ok, fee ok
+        self.drive(["y", "y", "y", "y"])
         recover_ui.sign_walkthrough()
         screen = self.screen().lower()
         self.assertIn("destination matches your address", screen)
         self.assertIn("fee", screen)
 
     def test_it_says_why_a_sweep_command_cannot_do_this_offline(self):
-        self.drive(["y", "y"])
+        self.drive(["y", "y", "y", "y"])
         recover_ui.sign_walkthrough()
         prose = self.prose()
         self.assertIn("only works online", prose)
         self.assertIn("electrum.readthedocs.io/en/latest/coldstorage.html", prose)
 
     def test_an_online_device_writes_the_transaction_from_the_address_alone(self):
-        self.drive(["y", "y"])
+        self.drive(["y", "y", "y", "y"])
         recover_ui.sign_walkthrough()
         prose = self.prose()
         self.assertIn("that address instead of a key", prose)
         self.assertIn("can see the coins and cannot spend them", prose)
 
     def test_the_unsigned_transaction_travels_as_a_file(self):
-        self.drive(["y", "y"])
+        self.drive(["y", "y", "y", "y"])
         recover_ui.sign_walkthrough()
         self.assertIn("A QR code leaves out", self.prose())
 
     def test_it_says_what_a_restart_costs_someone_whose_one_computer_runs_tails(self):
         # Tails keeps nothing, so the wallet holding the key is gone by the
         # time such a person comes back with the transaction to sign
-        self.drive(["y", "y"])
+        self.drive(["y", "y", "y", "y"])
         recover_ui.sign_walkthrough()
         prose = self.prose()
         self.assertIn("Tails forgets the wallet you just made when it shuts down", prose)
@@ -1537,19 +1545,19 @@ class SignWalkthroughTests(FlowHarness):
                         prose.index("3. There, send the whole balance"))
 
     def test_every_line_of_the_signing_steps_fits_an_80_column_terminal(self):
-        self.drive(["y", "y"])
+        self.drive(["y", "y", "y", "y"])
         recover_ui.sign_walkthrough()
         recover_ui.broadcast_step()
         for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
             self.assertLessEqual(len(line), 80, line)
 
     def test_the_checks_are_made_on_the_machine_that_signs(self):
-        self.drive(["y", "y"])
+        self.drive(["y", "y", "y", "y"])
         recover_ui.sign_walkthrough()
         self.assertIn("What this machine shows is what you sign", self.prose())
 
     def test_nothing_in_it_needs_the_key_back_on_screen(self):
-        self.drive(["y", "y"])
+        self.drive(["y", "y", "y", "y"])
         recover_ui.sign_walkthrough()
         self.assertNotIn("shown above", self.prose())
         self.assertNotIn("Sweep box", self.prose())
@@ -1557,29 +1565,62 @@ class SignWalkthroughTests(FlowHarness):
     def test_a_no_on_the_address_keeps_asking_before_moving_on(self):
         asked = []
         # say no to the address check twice, then yes; yes to the fee
-        answers = iter(["n", "n", "y", "y"])
+        answers = iter(["n", "n", "y", "y", "y", "y"])
         self.patch("yesno", lambda q, default_yes=True: asked.append(q) or next(answers) == "y")
         self.drive([])
         recover_ui.sign_walkthrough()
         self.assertIn("address-swapping malware", self.prose())   # the warning showed
-        # address asked 3 times (two no's + a yes), then the fee once
+        # address asked 3 times (two no's + a yes), then the rest once each
         self.assertEqual(asked.count(asked[0]), 3)
 
-    def test_the_two_checks_line_up_under_the_steps_they_belong_to(self):
+    def test_the_checks_line_up_under_the_steps_they_belong_to(self):
         asked = []
         self.patch("yesno", lambda q, default_yes=True: asked.append(q) or True)
         self.drive([])
         recover_ui.sign_walkthrough()
-        self.assertEqual(len(asked), 2)
+        self.assertEqual(len(asked), 4)
         for question in asked:
             self.assertEqual(len(question) - len(question.lstrip()), 5, question)
 
     def test_a_no_on_the_fee_says_what_an_unverified_fee_means(self):
-        answers = iter(["y", "n", "y"])
+        answers = iter(["y", "y", "y", "n", "y"])
         self.patch("yesno", lambda q, default_yes=True: next(answers) == "y")
         self.drive([])
         recover_ui.sign_walkthrough()
         self.assertIn("could not verify the fee", self.prose())
+
+    def _answering(self, *answers):
+        answers = iter(answers)
+        asked = []
+        self.patch("yesno", lambda q, default_yes=True: asked.append(q) or next(answers) == "y")
+        self.drive([])
+        recover_ui.sign_walkthrough()
+        return asked
+
+    def test_a_transaction_that_pays_a_second_address_is_not_signed(self):
+        asked = self._answering("y", "n", "y", "y", "y")
+        self.assertEqual(sum("no other" in question for question in asked), 2)
+        prose = self.prose()
+        self.assertIn("Don't sign. A second output sends part of your coins", prose)
+        self.assertIn("Max", prose)
+
+    def test_a_transaction_that_leaves_coins_behind_is_not_signed(self):
+        asked = self._answering("y", "y", "n", "y", "y")
+        self.assertEqual(sum("whole balance" in question for question in asked), 2)
+        self.assertIn("stays at the old address", self.prose())
+
+    def test_every_check_refuses_to_default_to_yes(self):
+        defaults = []
+        self.patch("yesno", lambda q, default_yes=True: defaults.append(default_yes) or True)
+        self.drive([])
+        recover_ui.sign_walkthrough()
+        self.assertEqual(defaults, [False] * 4)
+
+    def test_the_balance_to_check_against_is_written_down_online(self):
+        self.drive(["y", "y", "y", "y"])
+        recover_ui.sign_walkthrough()
+        prose = self.prose()
+        self.assertLess(prose.index("Write the balance down"), prose.index("3. There, send"))
 
     def _broadcast(self):
         self.drive([])

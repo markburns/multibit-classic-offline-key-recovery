@@ -43,6 +43,7 @@ import time
 from pathlib import Path
 
 from demo import forge_wallet, scenarios, transcript
+from recover_core import REPO_URL
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -270,7 +271,7 @@ def tidy_header(cast):
 
 def names_this_machine(cast):
     """Anything in the recording that says whose machine made it."""
-    text = cast.read_text(encoding="utf-8")
+    text = cast.read_text(encoding="utf-8").replace(REPO_URL, "")
     temporary = tempfile.gettempdir()
     private = {str(Path.home()), getpass.getuser(), str(REPO),
                temporary, os.path.realpath(temporary)} - {str(STAGES), str(STAGES.resolve())}

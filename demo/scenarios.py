@@ -57,6 +57,7 @@ def from_the_start(*remembered):
         Step("Noted which hashcat this is? Press Enter."),
         Step("Is the original .key safe somewhere else?", "y"),
         Step("Any such characters (or not sure)?"),
+        Step("Could that have happened (or not sure)?"),
         Step("Ready to start?"),
         Step("Path to your .key file:", WALLET),
         Step("Press Enter for the next step."),

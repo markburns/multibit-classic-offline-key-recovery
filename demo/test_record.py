@@ -148,6 +148,17 @@ class RecordingFileTests(unittest.TestCase):
         with mock.patch.object(record.tempfile, "gettempdir", return_value=str(record.STAGES)):
             self.assertEqual(record.names_this_machine(path), [])
 
+    def test_the_address_the_tool_is_published_at_does_not_name_this_machine(self):
+        # the tool prints it at the hand-off, and the account in it can be
+        # spelled the same as the user who is recording
+        published = "https://github.com/ada/multibit-classic-offline-key-recovery"
+        path = self.cast({"version": 3}, f'[0.1, "o", "  {published}"]\n[0.2, "o", "x"]\n')
+        with mock.patch.object(record.getpass, "getuser", return_value="ada"), \
+                mock.patch.object(record, "REPO_URL", published):
+            self.assertEqual(record.names_this_machine(path), [])
+            path.write_text(path.read_text() + '[0.3, "o", "hello ada"]\n')
+            self.assertEqual(record.names_this_machine(path), ["ada"])
+
     def test_a_recording_that_shows_the_home_folder_is_caught(self):
         path = self.cast({"version": 3}, f'[0.1, "o", "saved to {Path.home()}/x"]\n')
         self.assertIn(str(Path.home()), record.names_this_machine(path))

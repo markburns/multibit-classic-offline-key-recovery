@@ -2855,24 +2855,35 @@ def _ask_the_places():
     say("  Count each one that might be involved: the keyboard you set the password")
     say("  on, the one you have typed it on since, and what either computer was set")
     say("  up for. A laptop bought abroad counts, and so does a language you switch to.")
+    say("  So does the layout a computer had before anyone set it up: a new install,")
+    say("  a second account and a remote desktop often start on another one.")
     say()
     _say_the_places()
     say()
     say("  Not on the list? Type its country, its language or the layout's name:")
     say(f"  I know {keyboard_layouts.layout_count()} layouts.")
+    layouts = []
     while True:
-        raw = ask(f"  numbers or names, with commas (Enter for the "
+        raw = ask("  the other one, or Enter to start again: " if layouts else
+                  f"  numbers or names, with commas (Enter for the "
                   f"{len(keyboard_layouts.LAYOUTS)} commonest layouts): ")
-        if not raw:
+        if not raw and not layouts:
             return None
-        layouts, unknown = _layouts_named(raw)
+        named, unknown = _layouts_named(raw)
         if unknown:
             say("  I don't know " + ", ".join(unknown)
                 + ". Pick from the list, or name a country, a language or a layout.")
-        elif not layouts:
+            continue
+        layouts = list(dict.fromkeys(layouts + named)) if raw else []
+        if len(layouts) > 1:
+            return layouts
+        if layouts:
+            say(f"  A mix-up takes two keyboards, and that is one: "
+                f"{keyboard_layouts.layout_name(layouts[0])}.")
+            say("  Name the other too: the layout the computer may have been set to, or")
+            say("  the one whose keys you pressed.")
+        elif raw:
             say("  Nothing picked.")
-        else:
-            return list(dict.fromkeys(layouts + ["us"]))
 
 
 def _the_way_round_to_show(pair, system):
@@ -2893,8 +2904,7 @@ def _ask_which_to_leave_out(pairs, system):
     rule()
     say(paint("  From that, these are the pairs of keyboards I'd try:", BOLD))
     say("  Each both ways round: the keys of one pressed with the computer set to")
-    say("  the other. US English is in there because it is what a computer is set")
-    say("  to until someone changes it.")
+    say("  the other.")
     if any("us-intl" in pair for pair in pairs):
         say("  US International is US English where the keys ' \" ` ~ ^ wait for the next key")
         say("  and put an accent on it.")

@@ -337,6 +337,9 @@ TYPED_BY_TWO_KEYS = {
 
 _MAC_TWIN = {"gb": "gb-mac", "de": "de-mac", "ch-de": "ch-mac", "fr": "fr-mac"}
 
+# The places with a script of their own bring US English too: it is the Latin
+# layout Windows and macOS install beside the Russian, Ukrainian, Greek and
+# Hebrew ones, and the two are switched between with a shortcut.
 PLACES = [
     {"name": "United States", "layouts": ("us", "us-intl"),
      "also": ("us", "usa", "america", "american", "english", "qwerty")},
@@ -379,13 +382,13 @@ PLACES = [
      "also": ("tr", "turkish", "t\u00fcrkiye", "turkiye")},
     {"name": "Canada", "layouts": ("us", "ca", "us-intl"),
      "also": ("ca", "canadian", "quebec", "qu\u00e9bec")},
-    {"name": "Russia", "layouts": ("ru",),
+    {"name": "Russia", "layouts": ("ru", "us"),
      "also": ("ru", "russian", "cyrillic")},
-    {"name": "Ukraine", "layouts": ("ua", "ru"),
+    {"name": "Ukraine", "layouts": ("ua", "ru", "us"),
      "also": ("ua", "ukrainian")},
-    {"name": "Greece", "layouts": ("gr",),
+    {"name": "Greece", "layouts": ("gr", "us"),
      "also": ("gr", "greek", "hellas", "ellada")},
-    {"name": "Israel", "layouts": ("il",),
+    {"name": "Israel", "layouts": ("il", "us"),
      "also": ("il", "hebrew", "ivrit")},
     {"name": "Dvorak or Colemak", "layouts": ("dvorak", "colemak"),
      "also": ("dvorak", "colemak")},
@@ -708,7 +711,5 @@ def layouts_called(words):
 
 
 def layouts_of(places):
-    """The layouts to mix up for these places, US English always among them:
-    it is what a computer is set to before anyone changes it."""
     layouts = [ident for place in places for ident in place["layouts"]]
-    return list(dict.fromkeys(layouts + ["us"]))
+    return list(dict.fromkeys(layouts))

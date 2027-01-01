@@ -3607,7 +3607,7 @@ class WinnerReshowTests(FlowHarness):
 
 
 class KeyboardQuestionTests(FlowHarness):
-    GERMAN_ON_WINDOWS = [("de", "us"), ("de-mac", "de"), ("de-mac", "us"), ("us", "de")]
+    GERMAN_AND_SPANISH_ON_WINDOWS = [("de", "es"), ("de-mac", "de"), ("de-mac", "es"), ("es", "de")]
 
     def picked(self):
         return recover_ui._mixups_picked(recover_ui.load_prefs()["keyboards"])
@@ -3619,18 +3619,35 @@ class KeyboardQuestionTests(FlowHarness):
         self.assertNotIn("Which system", self.prose())
 
     def test_yes_asks_the_system_and_the_places_then_proposes_pairs_of_layouts(self):
-        self.drive(["y", "1", "germany", ""])
+        self.drive(["y", "1", "germany, spain", ""])
         choice = recover_ui._ask_keyboards()
-        self.assertEqual(choice, {"system": "windows", "layouts": ["de", "de-mac", "us"],
+        self.assertEqual(choice, {"system": "windows", "layouts": ["de", "de-mac", "es"],
                                   "every": False, "left_out": []})
         self.assertEqual(recover_ui.load_prefs()["keyboards"], choice)
-        self.assertEqual(self.picked(), self.GERMAN_ON_WINDOWS)
+        self.assertEqual(self.picked(), self.GERMAN_AND_SPANISH_ON_WINDOWS)
         self.assertIn("1 German and German (Mac)", self.prose())
-        self.assertIn("2 German and US English", self.prose())
-        self.assertIn("3 German (Mac) and US English", self.prose())
+        self.assertIn("2 German and Spanish", self.prose())
+        self.assertIn("3 German (Mac) and Spanish", self.prose())
+
+    def test_no_layout_is_added_to_the_ones_picked(self):
+        self.drive(["y", "1", "germany, japan", "1", ""])
+        choice = recover_ui._ask_keyboards()
+        self.assertEqual(choice["layouts"], ["de", "de-mac", "jp"])
+        self.assertNotIn("US English", self.prose().split("From that")[1])
+
+    def test_one_layout_alone_is_no_mix_up_and_the_other_is_asked_for(self):
+        self.drive(["y", "1", "spain", "portugal", ""])
+        choice = recover_ui._ask_keyboards()
+        self.assertIn("A mix-up takes two keyboards, and that is one: Spanish.", self.prose())
+        self.assertEqual(choice["layouts"], ["es", "pt"])
+
+    def test_enter_for_the_other_layout_starts_the_question_again(self):
+        self.drive(["y", "1", "spain", "", "germany", ""])
+        choice = recover_ui._ask_keyboards()
+        self.assertEqual(choice["layouts"], ["de", "de-mac"])
 
     def test_each_proposed_pair_shows_what_it_does_to_a_few_keys(self):
-        self.drive(["y", "1", "germany", ""])
+        self.drive(["y", "1", "germany, united states", ""])
         recover_ui._ask_keyboards()
         self.assertIn('the keys for Qwertz2" type Qwerty2@', self.prose())
 
@@ -3656,22 +3673,22 @@ class KeyboardQuestionTests(FlowHarness):
         self.assertNotIn("wait for the next key", self.prose())
 
     def test_a_proposed_pair_can_be_left_out_by_its_number(self):
-        self.drive(["y", "1", "germany", "1, 3"])
+        self.drive(["y", "1", "germany, spain", "1, 3"])
         choice = recover_ui._ask_keyboards()
-        self.assertEqual(choice["left_out"], [["de", "de-mac"], ["de-mac", "us"]])
-        self.assertEqual(self.picked(), [("de", "us"), ("us", "de")])
+        self.assertEqual(choice["left_out"], [["de", "de-mac"], ["de-mac", "es"]])
+        self.assertEqual(self.picked(), [("de", "es"), ("es", "de")])
 
     def test_a_number_that_is_no_pair_is_asked_for_again(self):
-        self.drive(["y", "1", "germany", "9", "x", "2"])
+        self.drive(["y", "1", "germany, spain", "9", "x", "2"])
         choice = recover_ui._ask_keyboards()
-        self.assertEqual(choice["left_out"], [["de", "us"]])
+        self.assertEqual(choice["left_out"], [["de", "es"]])
         self.assertIn("from 1 to 3", self.prose())
 
     def test_a_place_i_do_not_know_is_asked_for_again(self):
         self.drive(["y", "", "narnia, germany", "germany", ""])
         choice = recover_ui._ask_keyboards()
         self.assertIn("I don't know narnia", self.prose())
-        self.assertEqual(choice["layouts"], ["de", "de-mac", "us"])
+        self.assertEqual(choice["layouts"], ["de", "de-mac"])
 
     def test_enter_for_the_places_takes_every_layout_the_system_has(self):
         self.drive(["y", "2", ""])
@@ -3693,15 +3710,15 @@ class KeyboardQuestionTests(FlowHarness):
         self.assertIn(f"I know {count} layouts", self.prose())
 
     def test_a_name_off_the_list_that_fits_one_layout_picks_it(self):
-        self.drive(["y", "1", "polish qwertz", ""])
+        self.drive(["y", "1", "polish qwertz, spain", ""])
         choice = recover_ui._ask_keyboards()
-        self.assertEqual(choice["layouts"], ["pl:qwertz", "us"])
-        self.assertIn("1 Polish (QWERTZ) and US English", self.prose())
+        self.assertEqual(choice["layouts"], ["pl:qwertz", "es"])
+        self.assertIn("1 Polish (QWERTZ) and Spanish", self.prose())
 
     def test_a_name_that_fits_several_layouts_lists_them_to_pick_from(self):
         self.drive(["y", "1", "germany, japan", "1 2", ""])
         choice = recover_ui._ask_keyboards()
-        self.assertEqual(choice["layouts"], ["de", "de-mac", "us", "jp", "jp:kana"])
+        self.assertEqual(choice["layouts"], ["de", "de-mac", "jp", "jp:kana"])
         self.assertIn("1 Japanese", self.prose())
         self.assertIn("2 Japanese (Kana)", self.prose())
 
@@ -3713,23 +3730,24 @@ class KeyboardQuestionTests(FlowHarness):
     def test_a_long_list_of_layouts_is_cut_short_and_says_how_to_narrow_it(self):
         found = recover_ui.keyboard_layouts.layouts_called("india")
         listed = recover_ui.MOST_LAYOUTS_LISTED
-        self.drive(["y", "1", "india", str(listed + 1), "1", ""])
+        self.drive(["y", "1", "spain, india", str(listed + 1), "1", ""])
         choice = recover_ui._ask_keyboards()
-        self.assertEqual(choice["layouts"], ["in", "us"])
+        self.assertEqual(choice["layouts"], ["es", "in"])
         self.assertIn(f"and {len(found) - listed} more. Add a word to narrow it", self.prose())
         self.assertIn(f"{listed} {found[listed - 1][0]}", self.prose())
         self.assertNotIn(found[listed][0], self.prose())
         self.assertIn(f"from 1 to {listed}", self.prose())
 
     def test_a_number_off_that_list_is_asked_for_again(self):
-        self.drive(["y", "1", "japan", "99", "1", ""])
+        self.drive(["y", "1", "spain, japan", "99", "1", ""])
         choice = recover_ui._ask_keyboards()
-        self.assertEqual(choice["layouts"], ["jp", "us"])
+        self.assertEqual(choice["layouts"], ["es", "jp"])
 
     def test_picking_none_of_the_layouts_listed_asks_the_places_again(self):
         self.drive(["y", "1", "japan", "", "germany", ""])
         choice = recover_ui._ask_keyboards()
-        self.assertEqual(choice["layouts"], ["de", "de-mac", "us"])
+        self.assertIn("Nothing picked.", self.prose())
+        self.assertEqual(choice["layouts"], ["de", "de-mac"])
 
     def test_saying_no_later_forgets_the_keyboards_picked_before(self):
         self.drive(["y", "1", "germany", "", "n"])
@@ -3916,9 +3934,10 @@ class KeyboardPassTests(FlowHarness):
 
     def test_the_pass_asks_for_the_keyboards_when_none_were_picked(self):
         recover_ui._rebuild_frags(["crazy"], [""])
-        self.drive(["", "germany", "", "n"])
+        self.drive(["", "germany, united states", "", "n"])
         recover_ui.keyboard_layout_pass("hc", None)
-        self.assertEqual(recover_ui.load_prefs()["keyboards"]["layouts"], ["de", "de-mac", "us"])
+        self.assertEqual(recover_ui.load_prefs()["keyboards"]["layouts"],
+                         ["de", "de-mac", "us", "us-intl"])
         self.assertEqual(self.ran[0][0], ["-a", "0", recover_ui.LAYOUT_CHUNKS])
 
     def test_the_pass_run_from_the_menu_offers_to_pick_the_keyboards_again(self):
@@ -3926,7 +3945,7 @@ class KeyboardPassTests(FlowHarness):
         self.drive(["n", "", "france", "", "n"])
         recover_ui.keyboard_layout_pass("hc", None)
         self.assertIn("German, US English", self.prose())
-        self.assertEqual(recover_ui.load_prefs()["keyboards"]["layouts"], ["fr", "fr-mac", "us"])
+        self.assertEqual(recover_ui.load_prefs()["keyboards"]["layouts"], ["fr", "fr-mac"])
 
     def test_the_pass_run_from_the_menu_keeps_the_keyboards_on_enter(self):
         self.remember(["crazy"], ["de", "us"])

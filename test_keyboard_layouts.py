@@ -240,9 +240,14 @@ class PlacesTests(unittest.TestCase):
     def test_a_word_that_names_no_place_is_handed_back(self):
         self.assertEqual(self.names("germany, narnia, 999"), (["Germany, Austria"], ["narnia", "999"]))
 
-    def test_us_english_is_always_among_the_layouts_of_the_places_picked(self):
+    def test_a_place_brings_its_own_layouts_and_no_other(self):
         places, _ = kb.places_named("germany")
-        self.assertEqual(kb.layouts_of(places), ["de", "de-mac", "us"])
+        self.assertEqual(kb.layouts_of(places), ["de", "de-mac"])
+
+    def test_a_place_with_its_own_script_brings_the_latin_layout_installed_beside_it(self):
+        for name in ("russia", "ukraine", "greece", "israel"):
+            places, _ = kb.places_named(name)
+            self.assertIn("us", kb.layouts_of(places), name)
 
     def test_the_netherlands_brings_us_international_before_the_dutch_layout(self):
         places, _ = kb.places_named("netherlands")

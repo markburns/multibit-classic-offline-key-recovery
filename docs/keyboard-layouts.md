@@ -74,8 +74,14 @@ From the Netherlands on Windows it proposes:
 
 Each pair is tried both ways round: the keys of the first with the computer set
 to the second, and the keys of the second with the computer set to the first.
-US English is always in the list, since a computer is set to it until someone
-changes that.
+
+Only the layouts you name are paired. The Netherlands brings US English
+because Dutch computers are set to it or to US International far more often
+than to the Dutch layout, and Russia, Ukraine, Greece and Israel bring it
+because it is the Latin layout installed beside theirs. Anywhere else, name it
+yourself if the computer could have been left on it: a new install, a second
+account and a remote desktop often are. One layout alone makes no mix-up, so
+the tool asks for a second.
 
 ## What the pass tries
 

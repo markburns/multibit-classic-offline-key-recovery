@@ -88,6 +88,15 @@ name in another folder, and so destroyed it there. Those are fixed, with nine
 more. CI had also found that one batch finds nothing on hashcat 6.2.6. The
 author's answer was that the tool runs no hashcat older than version 8, on any
 system, which retires that fault without explaining it.
+
+A [tenth review](#tenth-review) asked how a person could lose their coins
+without meaning to. It found no path that sends, logs or writes a key or a
+password. What it found was around the code: nothing said where the tool is
+published or warned about people who offer to help, the gate before a secret
+did not notice tmux, an editor's terminal or an AI agent's shell, a wipe
+deleted wallet files kept under other names, and the tool said to reconnect
+before it had offered to wipe. Those are fixed. There is still no signed
+release, so a download is whatever `main` holds.
 Two things stay open: nothing stops two copies of the tool from sharing a
 working folder, and the fingerprint the tool keeps of hashcat covers a
 launcher and none of the code it loads.
@@ -1486,6 +1495,191 @@ waiting for a runner.
 Finding 97 left this list when the author decided that the tool runs no
 hashcat older than 8. The open list of the eighth pass stands as well: 23, 29,
 42, 46 and 47.
+
+## Tenth review
+
+A review on 2027-01-01 asked one question of the whole repository at
+`d182a50`: how could a person using this lose their coins without meaning to,
+through malware or otherwise. It was an AI session working for the author, as
+the eighth pass was, and it is not a paid human audit. It read before it ran
+anything, reported seven findings, 101 to 107, and then fixed the ones that
+were its to fix, each with a test seen to fail first.
+
+It found no path that sends, logs or writes a password or a key, and no new
+way for the tool to delete a `.key` file without asking. Five of the seven
+findings are outside the code that the earlier reviews read: which copy of the
+tool a person ends up running, who they are told to trust, and what else on
+the machine sees the screen. The commits since the ninth review, `4abd3f2` to
+`d182a50`, had not been reviewed by anyone but the session that wrote them.
+This review read those that touch the wipe, the signing steps and the start of
+the tool, and did not read the keyboard-layout tables.
+
+### Found in the tenth review
+
+| #   | Raised                                                                                                                                                                                                                                                                                                                                     | Status                                                                                                                                          |
+|-----|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
+| 101 | A person cannot tell this tool from a copy of it. The README said to download the ZIP and named no address, there is no signed release (finding 29), and the hand-off to a clean machine said to download the tool again without saying from where. A fake needs only to look the same until it is given the `.key` file and the password. | **Partly fixed** in `9a47be9`: the address is printed at the hand-off and given in the README and the trust guide. A signed release stays open. |
+| 102 | Nothing warned about recovery fraud. No page and no screen said that nobody needs the `.key` file, the password or the working folder to help. Issues were open with no template, so a person asking for help could attach `hash.txt` in public.                                                                                           | **Fixed** in `9a47be9`.                                                                                                                         |
+| 103 | The gate before a secret noticed asciinema, BSD `script` and SSH. It said nothing inside tmux, GNU screen, an editor's terminal, Warp or a shell started by an AI coding agent, and asked nothing about capture running in the background.                                                                                                 | **Fixed** in `0a475ba` for what sets a variable. The rest is asked about and taken on trust (finding 42).                                       |
+| 104 | A wipe overwrote every file in the working folder and asked only about those that looked like a `.key`. A `multibit.wallet`, a `wallet.dat` or an export with no password saved under another name went with the working files.                                                                                                            | **Fixed** in `0a3e727`. Reproduced first.                                                                                                       |
+| 105 | The broadcast step ended with "Safe to turn wifi back on here now" while the process still held the key and the password, and before the working folder was offered for wiping.                                                                                                                                                            | **Fixed** in `8116982`.                                                                                                                         |
+| 106 | The README's Linux and Windows steps unpacked hashcat with no check of the download. The check was one link away.                                                                                                                                                                                                                          | **Fixed** in `9a47be9`.                                                                                                                         |
+| 107 | An AI coding agent run in a checkout that holds a real working folder can read `tmp/` and send what it reads to its provider. No setting in the repository denies that.                                                                                                                                                                    | **Open.** The author's to decide.                                                                                                               |
+
+**101, which copy of the tool.** The clean machine is where the `.key` file
+and the password meet, and the tool a person runs there is the one they
+downloaded there. The hand-off said "Downloading it again there is safest" and
+gave no address. A person on a fresh Tails, with no bookmark, searches for the
+name. Whatever that search returns, a fork or a look-alike site, then asks for
+the `.key` file and the password, and nothing in this repository can stop a
+copy of itself from sending them. The hand-off now prints the address and says
+that a copy from anywhere else is not this tool. The README gives the address
+in the download step and the trust guide has a section on it.
+
+An address does not prove the contents. The README still has a person take
+whatever `main` held at that moment, and there is no signed tag or release to
+check a download against. That is finding 29 and it stays open.
+
+**102, recovery fraud.** People who have lost a wallet are approached by others
+who offer to recover it, and the files this tool works with are exactly what
+such a person asks for. `hash.txt` looks harmless and is the whole search: with
+it anyone can find the password, and the password then decrypts most of the
+first private key from the same file. The repository's issues were open to a
+blank report, and nothing told a person not to attach their working files to
+one. The README now has a section near the top, the first screen of the tool
+says it in three lines, `SECURITY.md` says it again and says how to report a
+weakness in private, and an issue template opens with the warning. Blank
+issues are turned off so that the template is what a person sees.
+
+`SECURITY.md` points at GitHub's private vulnerability reports. Whether that is
+switched on for the repository was not checked.
+
+**103, a terminal that keeps what it shows.** Clearing the screen and its
+scrollback does nothing for text that has already left the terminal. A tmux or
+screen server holds each pane's text, and any program running as the same user
+can ask for it. An editor's terminal is readable by the editor's extensions.
+A shell started by an AI coding agent sends what is printed to the agent's
+provider. Each of these sets a variable in the shells it starts: `TMUX`, `STY`,
+`TERM_PROGRAM` as `vscode` or `WarpTerminal`, and `CLAUDECODE`. The gate now
+names the first it finds, says what that program does with a secret, and asks
+with no as the default, as it does for a recorder. `CLAUDECODE` was read in
+the agent's shell on the machine this was written on, and `TMUX` by starting
+a tmux there. `STY`, `vscode` and `WarpTerminal` are as those programs are
+known to set them and were not seen here.
+
+A variable can be unset, and much capture sets none: Windows Recall, a
+screen-capture app, a terminal that logs its sessions. The general checks have
+one more question for those. The answer is taken on trust, which is finding 42.
+
+The demo recorder starts the tool without these variables, so a recording
+reads the same whether or not it was made from inside one of them.
+
+**104, a wipe and the files it did not write.** The wipe asked about a file
+named like a `.key` and about one that opens the way a MultiBit export does.
+Everything else in the folder was overwritten with the working files, and the
+guide said so. A MultiBit export saved with no password, a `multibit.wallet`,
+a `wallet.dat` and an archive of a backup are all things a person might copy
+into the folder they are working in, and none of them passed either test.
+Reproduced in a scratch copy at `d182a50`: with a forged export named
+`keys.txt` and a file named `multibit.wallet` beside `hash.txt`, a yes to
+"Wipe the working files now?" removed the folder and everything in it.
+
+No test of a file's contents knows every form a wallet is kept in. The tool
+does know its own files, by name, and hashcat's by the three folders they are
+kept in. A wipe now lists every other file, says it cannot tell what is in
+them, and leaves them unless a yes is typed, in a step after the one for
+`.key` files. A link is left out, since a wipe removes the link and not what
+it leads to. So are the three files a file manager leaves behind.
+
+**105, when to go back online.** The last line of the broadcast step was "Safe
+to turn wifi back on here now". The process that printed it still held the key
+and the password in memory. On the one-machine path the closing note and the
+offer to wipe the working folder came after it, so a person who did as each
+line said was online with a folder that finds the password again in seconds.
+The bitcoin has moved by then. The closing note itself says what has not: the
+same key controls any coins that split off before August 2017. The advice now
+comes last, after the wipe offer. It says to close the window first, and it
+names the working folder when that was kept.
+
+**106, checking hashcat where it is installed.** hashcat runs with the user's
+access, and the trust guide says checking the download is the user's to do.
+The README's own steps went from the download to `7z x` with the check behind
+a link. The step now shows the SHA-256 of `hashcat-8.1.0.7z`, which is the
+value the CI has pinned since the file's signature verified against hashcat's
+signing key, and the `gpg --verify` line for any other version. A page in this
+repository vouching for a file is only as good as the copy of the page, which
+the step says.
+
+**107, an AI agent in the checkout.** The author's checkout holds a real
+working folder, and the sessions that wrote much of this code ran there. An
+agent that lists or reads `tmp/` sends what it reads to its provider. What
+keeps that from happening today is a note in the agent's own memory on one
+machine. A rule in the repository that denies reads of `tmp/` and of `*.key`
+would hold for anyone who clones it, and running real recoveries from a
+separate clone would remove the question. Neither has been done.
+
+### What ran in the tenth review
+
+The unit suite ran on Python 3.9 and 3.15 at the last commit: 1,323 tests,
+27 more than before the review. Each new test was seen to fail before its fix.
+
+The wipe was run through the launcher in scratch copies, with a forged wallet
+and the two planted files of finding 104, and with the network denied to the
+process. At `d182a50` both files went without a question. With the fix, Enter
+at the new question left both and removed the working files, and `y` removed
+the folder.
+
+The gate was run in a scratch copy inside a tmux server started for the
+purpose, where it named tmux and stopped on Enter, and in a plain terminal,
+where it went straight to the general checks.
+
+The three demos were recorded again with `python3 -m demo.record`, each from
+a staged copy with a forged wallet and hashcat 8.1.0 on an Apple-chip Mac.
+Two things stopped the first attempt, and both are fixed in `2dfc54e`. The
+demo script had no answer for the keyboard question that the first run has
+asked since the keyboard-layout pass, so the demos could not have been
+recorded since then. And the recorder refused the hand-off demo because the
+address the tool now prints holds the account's name, which is also the name
+of the user on the machine that records. The recordings show the new first
+screen, the extra question at the gate, the address at the hand-off, and the
+advice to reconnect after the wipe. The recordings left two `.pid` files in
+hashcat's own sessions folder, which were removed.
+
+No hashcat batch ran outside the recordings, and the real-hashcat tests were
+not run: nothing in this review changes what reaches hashcat.
+
+### Not checked in the tenth review
+
+- `recover_ui.py` between the shape builder and the coverage screens, about
+  700 lines, and the keyboard-layout modules beyond their imports. The
+  trust-boundary test covers their imports and calls.
+- The tests and `demo/`, other than the parts changed here.
+- Anything on Windows. Whether `cls` empties the scrollback of Windows
+  Terminal is still not known, and the new gate question names Recall without
+  this review having seen Recall.
+- The variables of finding 103 for GNU screen, VS Code and Warp on a machine
+  that runs them.
+- Whether a password the non-Latin pass found can be typed at the hidden
+  prompt on Tails by a person whose keyboard there has no such letters.
+- The repository's settings: whether `main` requires a pull request, whether
+  the account has two-factor sign-in, and whether private vulnerability
+  reports are on. The session's token could not read them. They matter more
+  than most settings would, because the README has people run `main`.
+- The offline check on a network whose only way out is a proxy. The trust
+  guide now says such a machine reads as offline. That is from reading
+  `network_reachable`, and no such network was at hand.
+- Electrum and Tails, as before.
+
+### Open after the tenth review
+
+| #   | What                                                                                                                                                                       | Why                                                                                             |
+|-----|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------|
+| 29  | There is no signed tag or release, so finding 101 is closed only as far as an address closes it.                                                                           | It needs the author's signing key.                                                              |
+| 42  | Capture the tool cannot see: Windows Recall, a screen-capture app, a terminal that logs its sessions, and the terminals of finding 103 when their variable has been unset. | Not detectable in general. The gate asks, and the trust guide names them.                       |
+| 107 | An AI coding agent in the author's checkout can read the real working folder.                                                                                              | A deny rule in the repository, or a separate clone for real recoveries, is the author's choice. |
+
+The open lists of the eighth pass and the ninth review stand as well: 23, 46,
+47, 96 and 100.
 
 ## What the review confirmed is already correct
 

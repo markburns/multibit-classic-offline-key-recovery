@@ -867,6 +867,10 @@ DID_NOT_FINISH = _NotFinished()
 # name says nothing about what was tried.
 _ASKED = "asked "
 
+# On a no match line of the run log: how many ways to wrap a word the batch
+# was built without, each too long for hashcat to run.
+_LEFT_OUT = "left_out="
+
 # Begins the run-log line of a batch hashcat ran to its end with part of it
 # left out. It opens as a stopped batch's line does, so everything that reads
 # the log for what was searched takes it for a batch that was not.
@@ -936,7 +940,7 @@ def _set_aside_progress_saved_elsewhere(args):
 
 
 def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
-               interruptible=False, skip=None, quiet=False, on_progress=None):
+               interruptible=False, skip=None, quiet=False, on_progress=None, left_out=0):
     """Run one batch of password guesses. Return the cracked password, None
     when every guess was tried and none matched, or DID_NOT_FINISH when hashcat
     stopped with an error or left part of the batch out.
@@ -958,6 +962,10 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     args says what is searched, and is what the run log records. hashcat is
     given the same batch with any typed text moved into a file (see
     typed_text_in_a_file), so the two differ by that one word.
+
+    left_out is how many guesses of the shape the batch was built without,
+    each too long for hashcat to run. The run log keeps the figure beside a
+    no match, which holds only for the guesses the batch did make.
     """
     show = (lambda *a, **k: None) if quiet else say
     emit_progress = on_progress or _show_progress
@@ -1029,16 +1037,16 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     def _consume(run_cmd):
         """Run hashcat once, stream its output, and return
         (password, returncode, searched, measured, interrupted, base_pos,
-        left_out). base_pos is hashcat's restore point - the base-keyspace
+        dropped). base_pos is hashcat's restore point - the base-keyspace
         position in the unit --skip wants (words for -a 0), not the amplified
-        candidate count. left_out says whether hashcat dropped a rule or a
+        candidate count. dropped says whether hashcat dropped a rule or a
         mask on the way."""
         emit_progress("  setting up on your graphics card (a few seconds)...")
         password = None
         searched = 0
         base_pos = 0
         measured = 0.0
-        left_out = False
+        dropped = False
         detail = _DetailLog()
         detail.write(f"\n===== {stamp}  hashcat {' '.join(args)} =====\n")
         try:
@@ -1077,7 +1085,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                             measured = max(measured, hs)
                         emit_progress(_progress_line(obj, count, offset))
                         continue
-                    left_out = left_out or _says_hashcat_left_something_out(piece)
+                    dropped = dropped or _says_hashcat_left_something_out(piece)
                     if _names_the_hash(piece):
                         continue
                     detail.write(piece + "\n")
@@ -1099,16 +1107,16 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
             log("    stopped by you")
             if interruptible:
                 raise                   # let an unattended loop halt, not just this batch
-            return password, proc.returncode, searched, measured, True, base_pos, left_out
+            return password, proc.returncode, searched, measured, True, base_pos, dropped
         finally:
             try:
                 proc.stdout.close()
             except Exception:
                 pass
             detail.close()
-        return password, proc.returncode, searched, measured, False, base_pos, left_out
+        return password, proc.returncode, searched, measured, False, base_pos, dropped
 
-    password, rc, searched, measured, interrupted, base_pos, left_out = _consume(cmd)
+    password, rc, searched, measured, interrupted, base_pos, dropped = _consume(cmd)
 
     if resuming and not interrupted and password is None and rc != 1 and searched == 0:
         # hashcat's restore file pins the directory it was created in and jumps
@@ -1116,7 +1124,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         # once finding nothing. Drop the stale restore and run from the start.
         restore_path(args).unlink(missing_ok=True)
         show(paint("  ⤸ couldn't pick up last time's progress - running this batch fresh", DIM))
-        password, rc, searched, measured, interrupted, base_pos, left_out = _consume(
+        password, rc, searched, measured, interrupted, base_pos, dropped = _consume(
             build_cmd(hashcat, given) + resume_flags(args, resumable))
 
     if interrupted:
@@ -1134,13 +1142,13 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
 
     if measured:         # learn this machine's real rate for the batch's class
         save_prefs(remember_rate(load_prefs(), args, measured))
-    if rc == 1 and left_out:
+    if rc == 1 and dropped:
         _say_hashcat_left_part_out(show)
         log(f"    {_STOPPED_SHORT}, hashcat left part of the batch out tried={tried}")
         return DID_NOT_FINISH
     if rc == 1:
         show(paint("  no match - next", DIM))
-        log(f"    no match tried={tried}")
+        log(f"    no match tried={tried}" + (f" {_LEFT_OUT}{left_out}" if left_out else ""))
     else:
         show(paint(f"  hashcat stopped (code {rc}). See {DETAIL_LOG}.", YELLOW))
         log(f"    stopped, code {rc}")
@@ -2231,12 +2239,24 @@ def _affix_chunk_words(frags, bases=None):
 def _affix_compile(segments, word_index, frags, wordlist, common, chunk_bases=None):
     prefix, suffix = segments[:word_index], segments[word_index + 1:]
     src = _slot_source(segments[word_index], frags, wordlist, common)
-    count = write_affix_rules(prefix, suffix, _affix_chunk_words(frags, chunk_bases),
-                              AFFIX_RULE_FILE, WORKSHOP_RULE_CAP)
+    around = _affix_chunk_words(frags, chunk_bases)
+    count = write_affix_rules(prefix, suffix, around, AFFIX_RULE_FILE, WORKSHOP_RULE_CAP)
     return {"kind": "two",
             "args": ["-a", "0", src, "-r", AFFIX_RULE_FILE],
             "size": count * count_lines(src),
+            "ways": count,
+            "left_out": ways_too_long_to_wrap(prefix, suffix, around),
             "label": _describe_built(segments)}
+
+
+def _say_which_ways_to_wrap_are_left_out(built):
+    left_out = built.get("left_out")
+    if not left_out:
+        return
+    say(paint(f"  ⚠  {left_out:,} of the {left_out + built['ways']:,} ways to wrap the word "
+              "are left out.", YELLOW))
+    say(f"  Each puts more than {RULE_FUNCTIONS_MAX} characters around the word, and hashcat takes")
+    say("  no more than that around one word. The other ways are searched.")
 
 
 def _wraps_a_word_in_chunks(segments):
@@ -2347,7 +2367,11 @@ def _node_cost(node, frags, wordlist):
 
     if len(wordslots) == 2 and len(segments) == 2:
         a, b = nlines(segments[0]), nlines(segments[1])
-        return a * b, ("combinator" if min(a, b) > WORKSHOP_RULE_CAP else "rules")
+        if min(a, b) > WORKSHOP_RULE_CAP:
+            return a * b, "combinator"
+        baked, listed = (segments[0], b) if a <= b else (segments[1], a)
+        rules = count_a_rule_can_carry(_slot_source(baked, frags, wordlist, common))
+        return (rules * listed, "rules") if rules else (float("inf"), None)
     if _wraps_a_word_in_chunks(segments):
         wi = wrapped[0]
         try:
@@ -2602,6 +2626,7 @@ def build_attempt(hashcat, frags, wordlist):
             return None
         rule()
         say("  Your attempt: " + _describe_built(segments, colour=True))
+        _say_which_ways_to_wrap_are_left_out(built)
         _say_estimate(built["size"])
         if not yesno("  Run it?", default_yes=True):
             if yesno("  Build a different shape?", default_yes=True):
@@ -2622,7 +2647,8 @@ def _run_built(hashcat, built, label, interruptible=False, quiet=False, on_progr
     if built["kind"] == "two":
         return run_attack(hashcat, built["args"], label, built["size"],
                           confirm=False, interruptible=interruptible,
-                          quiet=quiet, on_progress=on_progress)
+                          quiet=quiet, on_progress=on_progress,
+                          left_out=built.get("left_out", 0))
     all_searched = True
     for plan in built["plans"]:
         pw = _run_plan(hashcat, plan, built["source"], interruptible=interruptible,
@@ -3125,6 +3151,9 @@ def _outcome_phrase(line):
     if low.startswith("cracked"):
         return "FOUND IT", GREEN
     if "no match" in low:
+        left_out = _parse_field(low, _LEFT_OUT)
+        if left_out:
+            return f"no match ({left_out:,} ways too long for hashcat were left out)", DIM
         return "no match", DIM
     if "stopped by you" in low:
         return "you stopped this one", YELLOW

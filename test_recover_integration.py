@@ -340,6 +340,30 @@ class HashcatIntegrationTests(unittest.TestCase):
         _rc, _prog, pw = run_cmd(sessionless(built["args"]))
         self.assertEqual(pw, "myprefix!@andmore")
 
+    AROUND_A_WORD = [("chunks",), ("list",), ("chunks",)]
+
+    def test_a_wrap_of_31_characters_is_found(self):
+        # 18 characters before the word and 13 after it: the most one rule carries
+        forge_wallet("correcthorsebatter" + "bravo" + "staple2013xyz")
+        Path("words.txt").write_text("alpha\nbravo\n")
+        self._silence_ui()
+        ui._rebuild_frags(["correcthorsebatter", "staple2013xyz"], [""])
+        built = ui._compile_built(self.AROUND_A_WORD, "frags.txt", "words.txt")
+        self.assertEqual(ui._run_built(HASHCAT, built, "x"),
+                         "correcthorsebatterbravostaple2013xyz", self._what_hashcat_printed())
+
+    def test_a_shape_built_without_its_longer_wraps_runs_the_rest_to_its_end(self):
+        # one character more in front, and the same pair no longer fits a rule.
+        # hashcat is given only the rules it runs, so it drops none and the
+        # batch ends as a no match for the wraps it did try.
+        forge_wallet("correcthorsebattery" + "bravo" + "staple2013xyz")
+        Path("words.txt").write_text("alpha\nbravo\n")
+        self._silence_ui()
+        ui._rebuild_frags(["correcthorsebattery", "staple2013xyz"], [""])
+        built = ui._compile_built(self.AROUND_A_WORD, "frags.txt", "words.txt")
+        self.assertGreater(built["left_out"], 0)
+        self.assertIsNone(ui._run_built(HASHCAT, built, "x"), self._what_hashcat_printed())
+
     def _silence_ui(self):
         said = []
         for name, fn in [("say", lambda m="": said.append(str(m))),

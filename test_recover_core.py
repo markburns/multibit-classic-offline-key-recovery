@@ -1297,6 +1297,42 @@ class CompileAttemptTests(unittest.TestCase):
                          recover._prepend_rule("pre"))        # the small one, prepended
         self.assertEqual(size, 1 * 3)
 
+    def _in_a_folder_of_its_own(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(d)
+
+    def test_a_line_no_rule_can_carry_is_left_out_of_the_rules_and_of_the_size(self):
+        self._in_a_folder_of_its_own()
+        chunks = ["pre", "x" * 32, "y" * 31]
+        big = ["aa", "bb", "cc", "dd"]
+        for small_first in (True, False):
+            small, large = recover.list_part(self._list(chunks)), recover.list_part(self._list(big))
+            parts = (small, large) if small_first else (large, small)
+            args, size, _ = recover.compile_attempt(*parts)
+            rules = Path(args[args.index("-r") + 1]).read_text().splitlines()
+            self.assertEqual([len(rule) // 2 for rule in rules], [3, 31], small_first)
+            self.assertEqual(rules[0], "^e^r^p" if small_first else "$p$r$e")
+            self.assertEqual(size, 2 * 4, small_first)
+
+    def test_two_lists_with_nothing_a_rule_can_carry_are_refused(self):
+        self._in_a_folder_of_its_own()
+        small = recover.list_part(self._list(["x" * 40]))
+        big = recover.list_part(self._list(["aa", "bb"]))
+        for parts in ((small, big), (big, small)):
+            with self.assertRaises(ValueError) as refused:
+                recover.compile_attempt(*parts)
+            self.assertIn("31 characters", str(refused.exception))
+
+    def test_how_many_lines_a_rule_can_carry_is_counted_afresh_when_the_list_changes(self):
+        self._in_a_folder_of_its_own()
+        Path("chunks.txt").write_text("pre\n" + "x" * 32 + "\n")
+        self.assertEqual(recover.count_a_rule_can_carry("chunks.txt"), 1)
+        Path("chunks.txt").write_text("pre\npost\n\n" + "x" * 32 + "\n")
+        self.assertEqual(recover.count_a_rule_can_carry("chunks.txt"), 2)
+        self.assertEqual(recover.count_a_rule_can_carry("no-such-list.txt"), 0)
+
     def test_two_big_lists_use_the_combinator(self):
         a = recover.list_part(self._list([str(i) for i in range(5)]))
         b = recover.list_part(self._list([str(i) for i in range(5)]))
@@ -1481,6 +1517,58 @@ class AffixRulesTests(unittest.TestCase):
     def test_over_cap_raises(self):
         with self.assertRaises(ValueError):
             recover.write_affix_rules([("set", "a", 3, 3)], [], [], "x.rule", 1000)
+
+    LONG, SHORT = "a" * 19, "b" * 12
+    BOTH_SIDES = ([("chunks",)], [("chunks",)])
+
+    def _functions(self, rule):
+        return rule.count("^") + rule.count("$")
+
+    def test_a_way_hashcat_would_drop_is_left_out_of_the_file_and_of_the_count(self):
+        out = Path(self._tmp()) / "r.rule"
+        written = recover.write_affix_rules(*self.BOTH_SIDES, [self.LONG, self.SHORT],
+                                            str(out), 100)
+        rules = out.read_text().splitlines()
+        self.assertEqual(sorted(map(self._functions, rules)), [24, 31, 31])
+        self.assertEqual(written, 3)
+        self.assertEqual(recover.ways_to_wrap(*self.BOTH_SIDES, [self.LONG, self.SHORT], 100), 3)
+
+    def test_the_ways_left_out_are_counted_too(self):
+        chunks = [self.LONG, self.SHORT]
+        self.assertEqual(recover.ways_too_long_to_wrap(*self.BOTH_SIDES, chunks), 1)
+        self.assertEqual(recover.ways_too_long_to_wrap(*self.BOTH_SIDES, [self.SHORT]), 0)
+
+    def test_a_shape_with_no_way_short_enough_is_refused_and_writes_nothing(self):
+        out = Path(self._tmp()) / "r.rule"
+        for ask in (lambda: recover.ways_to_wrap(*self.BOTH_SIDES, [self.LONG], 100),
+                    lambda: recover.write_affix_rules(*self.BOTH_SIDES, [self.LONG],
+                                                      str(out), 100)):
+            with self.assertRaises(ValueError) as refused:
+                ask()
+            self.assertIn("31 characters", str(refused.exception))
+        self.assertFalse(out.exists())
+
+    def test_the_ways_are_counted_without_being_listed(self):
+        twelve_digits = [("lit", "x" * 20), ("set", "d", 1, 12)]
+        self.assertEqual(recover.ways_to_wrap(twelve_digits, [], [], 10 ** 13),
+                         sum(10 ** digits for digits in range(1, 12)))
+        self.assertEqual(recover.ways_too_long_to_wrap(twelve_digits, [], []), 10 ** 12)
+
+    def test_the_count_promised_is_the_count_written(self):
+        chunks = ["correcthorsebattery", "staple2013xyz", "hunter"]
+        shapes = (([("chunks",), ("set", "s", 0, 1)], [("chunks",)]),
+                  ([("chunks",), ("lit", "--")], [("set", "d", 1, 2), ("chunks",)]),
+                  ([], [("chunks",), ("chunks",)]))
+        for prefix, suffix in shapes:
+            out = Path(self._tmp()) / "r.rule"
+            promised = recover.ways_to_wrap(prefix, suffix, chunks, 10 ** 6)
+            written = recover.write_affix_rules(prefix, suffix, chunks, str(out), 10 ** 6)
+            rules = out.read_text().splitlines()
+            self.assertEqual((promised, written), (len(rules), len(rules)), (prefix, suffix))
+            self.assertLessEqual(max(map(self._functions, rules)), 31)
+            self.assertEqual(promised + recover.ways_too_long_to_wrap(prefix, suffix, chunks),
+                             recover._side_count(prefix, chunks)
+                             * recover._side_count(suffix, chunks))
 
 
 class IncrementalRunTests(unittest.TestCase):

@@ -985,6 +985,138 @@ class ABatchHashcatLeftPartOfOutTests(FlowHarness):
         self.assertNotIn("left out", self.prose())
 
 
+class AWrapTooLongForARuleTests(FlowHarness):
+    """hashcat takes 31 functions in a rule, one for each character put around
+    a word. A shape's longer ways to wrap the word are left out before hashcat
+    is run, counted out of its size, and put on record."""
+
+    BOTH_SIDES = [("chunks",), ("list",), ("chunks",)]
+    RAN_TO_ITS_END = '{"progress":[54,54],"devices":[]}\n'
+
+    def setUp(self):
+        super().setUp()
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        Path("words.txt").write_text("sunshine\ndragon\n")
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.drive([])
+        self._chunks("correcthorsebattery", "staple2013xyz")
+
+    def _chunks(self, *bases):
+        recover_ui._rebuild_frags(list(bases), [""])
+        self.around = recover_ui._affix_chunk_words("frags.txt")
+        sides = ([("chunks",)], [("chunks",)], self.around)
+        self.too_long = recover_ui.ways_too_long_to_wrap(*sides)
+        self.every_way = len(self.around) ** 2
+
+    def _built(self):
+        return recover_ui._compile_built(self.BOTH_SIDES, "frags.txt", "words.txt")
+
+    def _hashcat_runs_to_its_end(self):
+        class Popen:
+            def __init__(self, cmd, **kw):
+                self.returncode = None
+                self.stdout = iter([AWrapTooLongForARuleTests.RAN_TO_ITS_END])
+
+            def wait(self, timeout=None):
+                self.returncode = 1
+
+            def terminate(self):
+                pass
+
+            def kill(self):
+                pass
+        self.patch("Popen", Popen, obj=recover_ui.subprocess)
+
+    def test_these_chunks_have_ways_that_fit_and_ways_that_do_not(self):
+        self.assertGreater(self.too_long, 0)
+        self.assertGreater(self.every_way, self.too_long)
+
+    def test_the_rule_file_holds_only_the_ways_hashcat_will_run(self):
+        self._built()
+        rules = Path(recover_ui.AFFIX_RULE_FILE).read_text().splitlines()
+        self.assertEqual(len(rules), self.every_way - self.too_long)
+        self.assertLessEqual(max(rule.count("^") + rule.count("$") for rule in rules), 31)
+
+    def test_the_shape_is_sized_by_the_ways_it_will_run(self):
+        built = self._built()
+        self.assertEqual(built["size"], (self.every_way - self.too_long) * 2)
+        self.assertEqual(built["left_out"], self.too_long)
+
+    def test_the_search_sizes_the_shape_the_same_before_it_builds_it(self):
+        size, kind = recover_ui._node_cost((tuple(self.BOTH_SIDES), 0), "frags.txt", "words.txt")
+        self.assertEqual((size, kind), (self._built()["size"], "rules"))
+
+    def test_a_shape_with_no_way_short_enough_is_refused_and_never_queued(self):
+        self._chunks("correcthorsebattery")
+        with self.assertRaises(ValueError) as refused:
+            self._built()
+        self.assertIn("31 characters", str(refused.exception))
+        node = (tuple(self.BOTH_SIDES), 0)
+        self.assertEqual(recover_ui._node_cost(node, "frags.txt", "words.txt"),
+                         (float("inf"), None))
+
+    def _build_it_by_hand(self):
+        parts = list(reversed(self.BOTH_SIDES))
+        self.patch("_ask_part", lambda *a, **k: parts.pop() if parts else None)
+        self.patch("_say_estimate", lambda *a, **k: None)
+        self.patch("_run_built", lambda *a, **k: None)
+        self.drive(["y", "n"])
+        recover_ui.build_attempt("hc", "frags.txt", "words.txt")
+        return self.prose()
+
+    def test_building_the_shape_says_how_many_ways_are_left_out_and_why(self):
+        prose = self._build_it_by_hand()
+        self.assertIn(f"{self.too_long} of the {self.every_way} ways to wrap the word "
+                      "are left out", prose)
+        self.assertIn("more than 31 characters", prose)
+        self.assertLess(prose.index("are left out"), prose.index("Run it?"))
+
+    def test_a_shape_with_every_way_short_enough_says_nothing_of_it(self):
+        self._chunks("hunter")
+        self.assertNotIn("left out", self._build_it_by_hand())
+
+    def test_the_run_log_keeps_how_many_ways_were_left_out(self):
+        self._hashcat_runs_to_its_end()
+        self.assertIsNone(recover_ui._run_built("hashcat", self._built(), "x"))
+        log = Path("runlog.txt").read_text(encoding="utf-8")
+        self.assertIn(f"no match tried=54 left_out={self.too_long}", log)
+
+    def test_the_history_says_ways_were_left_out_of_a_batch_that_found_nothing(self):
+        self._hashcat_runs_to_its_end()
+        recover_ui._run_built("hashcat", self._built(), "x")
+        self.said.clear()
+        recover_ui._show_history()
+        self.assertIn(f"no match ({self.too_long} ways too long for hashcat were left out)",
+                      self.prose())
+
+    def test_a_batch_with_nothing_left_out_is_logged_as_it_always_was(self):
+        self._chunks("hunter")
+        self._hashcat_runs_to_its_end()
+        recover_ui._run_built("hashcat", self._built(), "x")
+        self.assertIn("no match tried=54\n", Path("runlog.txt").read_text(encoding="utf-8"))
+
+    def test_the_search_sizes_two_lists_by_the_rules_that_will_be_written(self):
+        Path("frags.txt").write_text("hunter\n" + "x" * 32 + "\n")
+        Path("words.txt").write_text("sunshine\ndragon\nlondon\n")
+        for shape in ([("chunks",), ("list",)], [("list",), ("chunks",)]):
+            built = recover_ui._compile_built(shape, "frags.txt", "words.txt")
+            self.assertEqual(built["size"], 1 * 3, shape)
+            self.assertEqual(recover_ui._node_cost((tuple(shape), 0), "frags.txt", "words.txt"),
+                             (built["size"], "rules"), shape)
+
+    def test_two_lists_with_nothing_a_rule_can_carry_are_never_queued(self):
+        Path("frags.txt").write_text("x" * 32 + "\n")
+        shape = (("chunks",), ("list",))
+        self.assertEqual(recover_ui._node_cost((shape, 0), "frags.txt", "words.txt"),
+                         (float("inf"), None))
+
+    def test_every_line_said_of_a_left_out_wrap_fits_an_80_column_terminal(self):
+        self._build_it_by_hand()
+        for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
+
 class CrackedBatchRerunTests(FlowHarness):
     class _CrackPopen:
         def __init__(self, cmd, **kw):

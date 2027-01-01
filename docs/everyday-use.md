@@ -34,6 +34,13 @@ disk, nothing re-asked, and leads with the search:
   type. It builds and runs *exactly* that, sized in plain English first. No
   pattern is baked in; you compose whatever shape you suspect. (A chunk followed
   by a few unknown characters? That's a chunk, then "anything" with a length.)
+
+  hashcat takes at most 31 characters around one word from a list. A shape
+  that puts more around the word, such as a long chunk on each side of it, is
+  searched without those combinations. The tool says how many it leaves out
+  before it runs, sizes the shape without them, and keeps the figure beside
+  the result in `runlog.txt`. The search on its own counts its shapes the same
+  way.
 - **Edit my setup** is where you add or remove chunks (type a new one to add it,
   or its number with a minus like `-2`), re-point the word list or the wallet, or
   see the common endings measured from *your* word list.

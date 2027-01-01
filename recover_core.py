@@ -660,7 +660,8 @@ __all__ = [
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
     "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",
     "FRAG_ENDINGS_FILE", "MASK_FILE", "growing_mask_keyspace",
-    "RULE_FUNCTIONS_MAX", "chunks_a_rule_can_carry",
+    "RULE_FUNCTIONS_MAX", "chunks_a_rule_can_carry", "count_a_rule_can_carry",
+    "rule_functions", "ways_too_long_to_wrap",
     "SMALL_BASE", "MALWARE_PHRASE", "THANKS_CONTACT", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
     "read_pinned_checksum", "resolve_tool", "_inside_workdir", "platform_label", "_wants_ignore_opencl",
@@ -687,7 +688,7 @@ __all__ = [
     "_append_rule", "affix_stats", "cumulative_tried", "explain_run",
     "NO_PART", "list_part", "mask_part", "write_append_rules", "compile_attempt",
     "WORKSHOP_RULE_FILE", "WORKSHOP_RULE_CAP", "AFFIX_RULE_FILE",
-    "write_affix_rules", "ways_to_wrap", "_side_count",
+    "write_affix_rules", "ways_to_wrap", "_side_count", "_parse_field",
     "RUNS_DIR", "DELTA_FILE", "plan_incremental", "mark_completed",
     "completed_hashes",
     "DEFAULT_RATES", "PARK_CEILING_DEFAULT", "attack_class", "class_rate",
@@ -1313,10 +1314,33 @@ def rule_count(path):
 RULE_FUNCTIONS_MAX = 31
 
 
+def rule_functions(text):
+    """How many functions a rule spends on putting `text` beside a word."""
+    return len(text)
+
+
 def chunks_a_rule_can_carry(words_path):
     """The chunks in a file that fit in one hashcat rule."""
     chunks = Path(words_path).read_text(encoding="utf-8").splitlines()
-    return [chunk for chunk in chunks if chunk and len(chunk) <= RULE_FUNCTIONS_MAX]
+    return [chunk for chunk in chunks if chunk and rule_functions(chunk) <= RULE_FUNCTIONS_MAX]
+
+
+_CARRIED_COUNTS = {}
+
+
+def count_a_rule_can_carry(words_path):
+    """How many lines of a list fit in one hashcat rule each, which is how
+    many rules the list makes. Nothing for a list that cannot be read. The
+    search sizes every shape it might run, so the count is kept for as long
+    as the file stays as it is."""
+    try:
+        stat = os.stat(words_path)
+        key = (str(words_path), stat.st_size, stat.st_mtime)
+        if key not in _CARRIED_COUNTS:
+            _CARRIED_COUNTS[key] = len(chunks_a_rule_can_carry(words_path))
+    except (OSError, UnicodeError):
+        return 0
+    return _CARRIED_COUNTS[key]
 
 
 def _prepend_rule(word):
@@ -1354,21 +1378,29 @@ _CHARSETS = {
 _CHARSETS["a"] = _CHARSETS["l"] + _CHARSETS["u"] + _CHARSETS["d"] + _CHARSETS["s"]
 
 
-def _segment_count(seg, chunk_words):
-    """How many concrete strings a wrap segment stands for, or None if it isn't
-    a kind we can bake (anything but the big word)."""
+def _segment_costs(seg, chunk_words):
+    """How many of a wrap segment's concrete strings cost each number of rule
+    functions, as {functions: strings}, or None if it isn't a kind we can
+    bake (anything but the big word)."""
     kind = seg[0]
     if kind == "lit":
-        return 1
+        return {rule_functions(seg[1]): 1}
     if kind == "chunks":
-        return len(chunk_words)
-    if kind == "set":
+        costs = {}
+        for chunk in chunk_words:
+            costs[rule_functions(chunk)] = costs.get(rule_functions(chunk), 0) + 1
+        return costs
+    if kind == "set" and seg[1] in _CHARSETS:
         _cls, lo, hi = seg[1], seg[2], seg[3]
-        chars = _CHARSETS.get(seg[1])
-        if chars is None:
-            return None
-        return sum(len(chars) ** length for length in range(lo, hi + 1))
+        return {length: len(_CHARSETS[seg[1]]) ** length for length in range(lo, hi + 1)}
     return None
+
+
+def _segment_count(seg, chunk_words):
+    """How many concrete strings a wrap segment stands for, or None if it isn't
+    a kind we can bake."""
+    costs = _segment_costs(seg, chunk_words)
+    return None if costs is None else sum(costs.values())
 
 
 def _segment_strings(seg, chunk_words):
@@ -1402,43 +1434,94 @@ def _side_strings(segments, chunk_words):
     return ["".join(combo) for combo in itertools.product(*options)]
 
 
-def ways_to_wrap(prefix_segs, suffix_segs, chunk_words, cap):
-    """How many ways the parts before and after a word go around it, each of
-    them one rule to bake. Raises ValueError if a part can't be baked, if
-    there is nothing to wrap with, or if there are more ways than cap."""
+def _side_costs(segments, chunk_words):
+    """How many of one side's concrete strings cost each number of rule
+    functions, as {functions: strings}. An empty side is one string that
+    costs nothing."""
+    side = {0: 1}
+    for seg in segments:
+        joined = {}
+        for so_far, ways in side.items():
+            for more, strings in _segment_costs(seg, chunk_words).items():
+                joined[so_far + more] = joined.get(so_far + more, 0) + ways * strings
+        side = joined
+    return side
+
+
+def _all_ways_to_wrap(prefix_segs, suffix_segs, chunk_words):
+    """Every way the parts before and after a word go around it, whether or
+    not hashcat can run it. Raises ValueError if a part can't be baked or
+    there is nothing to wrap with."""
     before = _side_count(prefix_segs, chunk_words)
     after = _side_count(suffix_segs, chunk_words)
     if before is None or after is None:
         raise ValueError(
             "I can't bake that kind of part around a word. Use your chunks, "
             "digits, symbols, letters, or exact text around 'a word from the list'.")
-    total = before * after
-    if total == 0:
+    if before * after == 0:
         raise ValueError("there's nothing to wrap around the word (did you add any chunks?)")
+    return before * after
+
+
+def _ways_a_rule_can_carry(prefix_segs, suffix_segs, chunk_words):
+    after = _side_costs(suffix_segs, chunk_words)
+    return sum(prefixes * suffixes
+               for before, prefixes in _side_costs(prefix_segs, chunk_words).items()
+               for behind, suffixes in after.items()
+               if before + behind <= RULE_FUNCTIONS_MAX)
+
+
+def ways_too_long_to_wrap(prefix_segs, suffix_segs, chunk_words):
+    """How many ways to wrap the word a batch leaves out, each for costing
+    more functions than hashcat takes in one rule."""
+    return (_all_ways_to_wrap(prefix_segs, suffix_segs, chunk_words)
+            - _ways_a_rule_can_carry(prefix_segs, suffix_segs, chunk_words))
+
+
+def ways_to_wrap(prefix_segs, suffix_segs, chunk_words, cap):
+    """How many ways the parts before and after a word go around it in a rule
+    hashcat will run, each of them one rule to bake. The ways that come to
+    more than RULE_FUNCTIONS_MAX characters are not among them (see
+    ways_too_long_to_wrap). Raises ValueError if a part can't be baked, if
+    there is nothing to wrap with, if there are more ways than cap, or if
+    every way is too long."""
+    total = _all_ways_to_wrap(prefix_segs, suffix_segs, chunk_words)
     if total > cap:
         raise ValueError(
             f"that would make {total:,} ways to wrap the word, too many to bake in "
             f"(limit {cap:,}). Narrow it: fewer symbols or letters, a known length "
             f"instead of a range, or exact text if you remember it.")
-    return total
+    carried = _ways_a_rule_can_carry(prefix_segs, suffix_segs, chunk_words)
+    if not carried:
+        raise ValueError(
+            f"everything this shape puts around the word comes to more than "
+            f"{RULE_FUNCTIONS_MAX} characters, and hashcat takes no more than that "
+            f"around one word. Put less around the word, or use shorter chunks.")
+    return carried
 
 
 def write_affix_rules(prefix_segs, suffix_segs, chunk_words, out_path, cap):
     """Bake the parts before and after the word into a rule file: one rule per
-    (prefix, suffix) pair, prepending the prefix and appending the suffix.
-    Returns the number of rules. Raises ValueError where ways_to_wrap does."""
-    total = ways_to_wrap(prefix_segs, suffix_segs, chunk_words, cap)
+    (prefix, suffix) pair hashcat will run, prepending the prefix and
+    appending the suffix. Returns the number of rules. Raises ValueError
+    where ways_to_wrap does.
+
+    A pair that costs more than RULE_FUNCTIONS_MAX functions is not written.
+    hashcat would drop its rule and end the batch as searched all the same."""
+    ways_to_wrap(prefix_segs, suffix_segs, chunk_words, cap)
     prefixes = _side_strings(prefix_segs, chunk_words)
     suffixes = _side_strings(suffix_segs, chunk_words)
     lines = []
     for pre in prefixes:
         pre_rule = _prepend_rule(pre)
         for suf in suffixes:
+            if rule_functions(pre) + rule_functions(suf) > RULE_FUNCTIONS_MAX:
+                continue
             suf_rule = _append_rule(suf)
             rule = " ".join(part for part in (pre_rule, suf_rule) if part)
             lines.append(rule or ":")
     Path(out_path).write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return total
+    return len(lines)
 
 
 def affix_stats(path, side="suffix", top_n=12, limit=2_000_000):
@@ -1502,8 +1585,9 @@ def mask_part(tokens, label=None):
 
 
 def write_append_rules(words_path, out_path=WORKSHOP_RULE_FILE):
-    """Turn a list of chunks into a rule file that appends each one."""
-    rules = [_append_rule(w) for w in Path(words_path).read_text(encoding="utf-8").splitlines() if w]
+    """Turn a list of chunks into a rule file that appends each one hashcat
+    would accept, and return how many that is."""
+    rules = [_append_rule(chunk) for chunk in chunks_a_rule_can_carry(words_path)]
     Path(out_path).write_text("\n".join(rules) + "\n", encoding="utf-8")
     return len(rules)
 
@@ -1552,11 +1636,16 @@ def compile_attempt(left, right):
         # both sides are big word lists: the combinator glues every word of one
         # to every word of the other. The caller shows the (large) size first.
         return (["-a", "1", av, bv], size, label)
+    baked, listed, listed_size = (av, bv, bsz) if asz <= bsz else (bv, av, asz)
+    if not count_a_rule_can_carry(baked):
+        raise ValueError(
+            f"every line of {Path(baked).name} is longer than {RULE_FUNCTIONS_MAX} "
+            f"characters, and hashcat puts no more than that beside a word.")
     if asz <= bsz:
-        write_prepend_rules(av, WORKSHOP_RULE_FILE)      # av in front of each bv word
-        return (["-a", "0", bv, "-r", WORKSHOP_RULE_FILE], size, label)
-    write_append_rules(bv, WORKSHOP_RULE_FILE)           # bv after each av word
-    return (["-a", "0", av, "-r", WORKSHOP_RULE_FILE], size, label)
+        rules = write_prepend_rules(av, WORKSHOP_RULE_FILE)      # av in front of each bv word
+    else:
+        rules = write_append_rules(bv, WORKSHOP_RULE_FILE)       # bv after each av word
+    return (["-a", "0", listed, "-r", WORKSHOP_RULE_FILE], rules * listed_size, label)
 
 
 def _sample_chunks(frags, n=3):

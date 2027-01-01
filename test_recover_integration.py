@@ -364,6 +364,16 @@ class HashcatIntegrationTests(unittest.TestCase):
         self.assertGreater(built["left_out"], 0)
         self.assertIsNone(ui._run_built(HASHCAT, built, "x"), self._what_hashcat_printed())
 
+    def test_a_space_between_a_chunk_and_a_list_word_is_found(self):
+        forge_wallet("hunter sunshine")
+        Path("words.txt").write_text("dragon\nsunshine\n")
+        self._silence_ui()
+        ui._rebuild_frags(["hunter"], [""])
+        built = ui._compile_built([("chunks",), ("set", "s", 1, 1), ("list",)],
+                                  "frags.txt", "words.txt")
+        self.assertEqual(ui._run_built(HASHCAT, built, "x"), "hunter sunshine",
+                         self._what_hashcat_printed())
+
     def _silence_ui(self):
         said = []
         for name, fn in [("say", lambda m="": said.append(str(m))),

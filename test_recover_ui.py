@@ -164,7 +164,7 @@ class CompileBuiltTests(unittest.TestCase):
         self.assertEqual(built["kind"], "two")
         self.assertIn("-r", built["args"])
         chunks = len(recover_core.expand_fragments(["ab"], [""]))
-        self.assertEqual(built["size"], chunks * 32 * 3)   # chunk forms x symbols x words
+        self.assertEqual(built["size"], chunks * 33 * 3)   # chunk forms x symbols x words
 
     def test_injected_typo_pool_widens_the_baked_chunks(self):
         self._in_tmp()
@@ -176,7 +176,7 @@ class CompileBuiltTests(unittest.TestCase):
         pool = recover_core.chunk_pool(["ab"], 1)                 # ab + its typos
         widened = recover_ui._compile_built(shape, fr, wl, chunk_bases=pool)
         self.assertGreater(widened["size"], base["size"])        # more chunks baked
-        expected = len(recover_core.expand_fragments(sorted(pool), [""])) * 32 * 3
+        expected = len(recover_core.expand_fragments(sorted(pool), [""])) * 33 * 3
         self.assertEqual(widened["size"], expected)
 
     def test_word_in_the_middle_bakes_prefix_and_suffix(self):

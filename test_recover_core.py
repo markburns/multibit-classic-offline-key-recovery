@@ -1485,12 +1485,18 @@ class AffixRulesTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d)
         return d
 
-    def test_symbol_pool_has_32_marks_so_two_symbols_is_1024(self):
-        self.assertEqual(recover._side_count([("set", "s", 2, 2)], []), 1024)
+    def test_a_baked_symbol_is_any_of_the_33_a_mask_tries_the_space_among_them(self):
+        self.assertEqual(recover._side_count([("set", "s", 2, 2)], []), 33 * 33)
+        self.assertEqual(set(recover._CHARSETS["s"]), set(recover._SYMBOLS))
+
+    def test_a_space_is_baked_beside_the_word(self):
+        out = Path(self._tmp()) / "r.rule"
+        recover.write_affix_rules([("chunks",), ("set", "s", 1, 1)], [], ["hunter"], str(out), 100)
+        self.assertIn("^ ^r^e^t^n^u^h", out.read_text().split("\n"))
 
     def test_chunk_then_symbol_counts_multiply(self):
         self.assertEqual(recover._side_count([("chunks",), ("set", "s", 1, 1)],
-                                             ["a", "b", "c"]), 3 * 32)
+                                             ["a", "b", "c"]), 3 * 33)
 
     def test_suffix_only_writes_append_rules(self):
         out = Path(self._tmp()) / "r.rule"

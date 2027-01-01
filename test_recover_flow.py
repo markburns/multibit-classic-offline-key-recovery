@@ -385,6 +385,19 @@ class RevealTests(FlowHarness):
         recover_ui.reveal_standalone()
         self.assertIn("Couldn't decrypt", self.screen())
 
+    def test_a_bad_decrypt_names_the_keyboard_layout(self):
+        Path("w.key").write_text("x")
+        self.patch("clean_path", lambda s: "w.key")
+        self.patch("camera_warning", lambda what: True)
+        self.patch("decrypt_best", lambda p, pw: (None, None))
+        self.drive(["w.key", "wrongpw"])
+        recover_ui.reveal_standalone()
+        prose = self.prose()
+        self.assertIn("keyboard layout", prose)
+        self.assertIn("Tails starts with a US layout", prose)
+        for line in self.screen().splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
     def test_reveal_asks_the_privacy_gate_before_the_password_is_typed(self):
         Path("w.key").write_text("x")
         order = []
@@ -1199,6 +1212,34 @@ class CrackedBatchRerunTests(FlowHarness):
         def kill(self):
             pass
 
+    class _CrackThenCtrlC(_CrackPopen):
+        def __init__(self, cmd, **kw):
+            super().__init__(cmd, **kw)
+            self.stdout = self._lines()
+
+        def _lines(self):
+            yield "$multibit$1*s*c:FOUNDPW\n"
+            raise KeyboardInterrupt
+
+    def _stopped_in_the_instant_of_a_find(self, **kw):
+        Path("rockyou.txt").write_text("a\n")
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", self._CrackThenCtrlC, obj=recover_ui.subprocess)
+        self.drive([])
+        return recover_ui.run_attack("hashcat", ["-a", "0", "rockyou.txt"], "x",
+                                     count=None, confirm=False, **kw)
+
+    def test_a_password_found_as_ctrl_c_lands_is_kept(self):
+        self.assertEqual(self._stopped_in_the_instant_of_a_find(), "FOUNDPW")
+        log = Path("runlog.txt").read_text(encoding="utf-8")
+        self.assertIn("CRACKED", log)
+        self.assertNotIn("stopped by you", log)
+
+    def test_an_unattended_search_keeps_it_too(self):
+        self.assertEqual(self._stopped_in_the_instant_of_a_find(interruptible=True), "FOUNDPW")
+
     def _log(self, args, outcome):
         recover_ui.log(f"[t] RUN {recover_ui._batch_signature(args)}")
         recover_ui.log("    " + outcome)
@@ -1863,6 +1904,28 @@ class HashStepTests(FlowHarness):
         self.drive(["w.key"])
         recover_ui.do_hash_step()
         return self.screen()
+
+    def _turned_away(self, content):
+        Path("w.key").write_bytes(content)
+        self.patch("text", lambda name: "")
+        self.patch("path_hint", lambda: None)
+        self.drive(["w.key", "n"])
+        with self.assertRaises(SystemExit):
+            recover_ui.do_hash_step()
+        return self.prose()
+
+    def test_an_export_with_no_password_is_named_for_what_it_is(self):
+        prose = self._turned_away(("# KEEP YOUR PRIVATE KEYS SAFE !\n"
+                                   + FORGED_KEY + " 2014-01-01T00:00:00Z\n").encode())
+        self.assertIn("has no password on it", prose)
+        self.assertIn("nothing to search for", prose)
+        self.assertIn("moving-your-coins.md", prose)
+        self.assertNotIn(FORGED_KEY, prose)
+        self.assertNotIn("doesn't look like", prose)
+
+    def test_any_other_file_is_still_turned_away_as_before(self):
+        self.assertIn("doesn't look like a MultiBit Classic .key file",
+                      self._turned_away(b"hello"))
 
     def test_it_does_not_call_hash_txt_harmless(self):
         screen = self._screen_after_the_hash_step()

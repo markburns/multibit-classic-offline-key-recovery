@@ -522,6 +522,14 @@ def _accept_hashcat_path(p):
 # step 1 (cont.): turn the .key file into a hash
 # ----------------------------------------------------------------------------
 
+def _say_the_export_has_no_password():
+    say(paint("  That export has no password on it.", BOLD))
+    say("  The private keys are in the file as plain text, so there is nothing to")
+    say("  search for. Anyone who reads that file can spend the coins: keep it")
+    say("  off any machine that is online. docs/moving-your-coins.md says how to")
+    say("  move them, starting from the step that puts the key into a wallet.")
+
+
 def do_hash_step():
     banner("Step 1 of 4:  read your wallet .key file")
     say(text("step1-key"))
@@ -537,8 +545,11 @@ def do_hash_step():
             continue
         h = extract_hash(key_path)
         if h is None:
-            say("  That doesn't look like a MultiBit Classic .key file.")
-            say("  (It should start with the letters 'Salted__' once decoded.)")
+            if holds_keys_in_the_clear(key_path):
+                _say_the_export_has_no_password()
+            else:
+                say("  That doesn't look like a MultiBit Classic .key file.")
+                say("  (It should start with the letters 'Salted__' once decoded.)")
             if not yesno("  Try a different file?"):
                 sys.exit(1)
             continue
@@ -1120,6 +1131,8 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                 proc.kill()
             if sys.stdout.isatty():
                 print()
+            if password is not None:
+                return password, proc.returncode, searched, measured, False, base_pos, dropped
             if "--restore-file-path" in run_cmd:
                 show("  Stopped. Run this batch again and it picks up from here, not the start.")
             else:
@@ -1577,6 +1590,9 @@ def reveal_standalone():
     if not wif:
         say("  Couldn't decrypt. Check the password character for character, and")
         say("  that this is the right .key file.")
+        say("  Check the keyboard layout too: the password is hidden as you type,")
+        say("  and this machine may not type what your keys show. Tails starts with a")
+        say("  US layout unless you pick another on its welcome screen.")
         return
     _show_key_and_guide(wif)
 

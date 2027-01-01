@@ -660,7 +660,7 @@ __all__ = [
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
     "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",
     "FRAG_ENDINGS_FILE", "MASK_FILE", "growing_mask_keyspace",
-    "RULE_FUNCTIONS_MAX", "chunks_a_rule_can_carry", "count_a_rule_can_carry", "count_no_rule_can_carry",
+    "RULE_FUNCTIONS_MAX", "chunks_a_rule_can_carry", "count_a_rule_can_carry", "holds_keys_in_the_clear", "count_no_rule_can_carry",
     "rule_functions", "ways_too_long_to_wrap",
     "SMALL_BASE", "MALWARE_PHRASE", "THANKS_CONTACT", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
@@ -854,9 +854,42 @@ def can_keep_its_files_here(hashcat):
     return "--cache-path" in listed and "--profile-dir" in listed
 
 
+_UTF16_BYTE_ORDER_MARKS = (b"\xff\xfe", b"\xfe\xff")
+
+
+def _as_the_wallet_wrote_it(raw):
+    """A key export's bytes as MultiBit wrote them: plain ASCII. An editor that
+    opened the file and saved it again may have put a byte-order mark in front
+    or written every character as two bytes, and neither changes what it says."""
+    if raw.startswith(_UTF8_BYTE_ORDER_MARK):
+        return raw[len(_UTF8_BYTE_ORDER_MARK):]
+    if raw.startswith(_UTF16_BYTE_ORDER_MARKS):
+        return raw.decode("utf-16", "replace").encode("utf-8")
+    for offset, encoding in ((1, "utf-16-le"), (0, "utf-16-be")):
+        if len(raw) > 1 and not any(raw[offset:64:2]):
+            return raw.decode(encoding, "replace").encode("utf-8")
+    return raw
+
+
+def read_key_export(key_path):
+    return _as_the_wallet_wrote_it(Path(key_path).read_bytes())
+
+
+_A_KEY_IN_THE_CLEAR = re.compile(rb"^[5KL][1-9A-HJ-NP-Za-km-z]{50,51}(\s|$)", re.MULTILINE)
+
+
+def holds_keys_in_the_clear(key_path):
+    """True for an export MultiBit wrote with no password: its private keys
+    are in the file as text, one to a line."""
+    try:
+        return bool(_A_KEY_IN_THE_CLEAR.search(read_key_export(key_path)))
+    except OSError:
+        return False
+
+
 def extract_hash(key_path):
     """Read a MultiBit Classic .key file and return the $multibit$ hash line."""
-    raw = Path(key_path).read_bytes()
+    raw = read_key_export(key_path)
     b64 = b"".join(raw.split())          # drop any line breaks or spaces
     try:
         data = base64.b64decode(b64[:64])
@@ -3076,8 +3109,7 @@ def decrypt_to_wif(key_path, pw, pw_bytes=None):
     carried through surrogateescape.
     """
     try:
-        raw = Path(key_path).read_bytes()
-        blob = base64.b64decode(b"".join(raw.split()))
+        blob = base64.b64decode(b"".join(read_key_export(key_path).split()))
     except Exception:
         return None
     secret = pw_bytes if pw_bytes is not None else pw.encode("utf-8", "surrogateescape")
@@ -3183,7 +3215,7 @@ SEARCH_LONG_OPTIONS = frozenset({
     "increment", "increment-min", "increment-max",
     "markov-disable", "markov-classic", "markov-inverse", "markov-threshold",
     "skip", "limit", "runtime", "slow-candidates", "keep-guessing",
-    "wordlist-autohex-disable", "outfile-autohex-disable",
+    "wordlist-autohex-disable",
     "optimized-kernel-enable", "multiply-accel-disable", "workload-profile",
     "kernel-accel", "kernel-loops", "kernel-threads", "segment-size",
     "bitmap-min", "bitmap-max", "cpu-affinity", "hook-threads", "spin-damp",

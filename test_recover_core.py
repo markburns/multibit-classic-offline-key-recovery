@@ -1524,6 +1524,16 @@ class AffixRulesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             recover.write_affix_rules([("set", "a", 3, 3)], [], [], "x.rule", 1000)
 
+    def test_a_rule_adds_the_bytes_multibit_stored_and_not_the_text_typed(self):
+        # MultiBit kept the low byte of each character: U+00E9 as e9, U+010D as 0d
+        self.assertEqual(recover._append_rule("caf\u00e9"), "$c$a$f$\\xe9")
+        self.assertEqual(recover._prepend_rule("\u010da"), "^a^\\x0d")
+        self.assertEqual(recover._append_rule("a b~"), "$a$ $b$~")
+
+    def test_a_rule_is_as_long_as_the_bytes_it_adds(self):
+        self.assertEqual(recover.rule_functions("caf\u00e9"), 4)
+        self.assertEqual(recover.rule_functions("\U0001f600"), 2)
+
     LONG, SHORT = "a" * 19, "b" * 12
     BOTH_SIDES = ([("chunks",)], [("chunks",)])
 

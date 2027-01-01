@@ -384,6 +384,16 @@ class HashcatIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(found, self._what_hashcat_printed())
         self.assertEqual(ui._multibit_hit(["\u010dab"], found, 4), "\u010dab07")
 
+    def test_an_accented_chunk_in_front_of_a_list_word_is_found_as_multibit_stored_it(self):
+        forge_wallet("caf\udce9sunshine")
+        Path("words.txt").write_text("".join(f"word{n}\n" for n in range(60)) + "sunshine\n")
+        self._silence_ui()
+        ui._rebuild_frags(["caf\u00e9"], [""])
+        built = ui._compile_built([("chunks",), ("list",)], "frags.txt", "words.txt")
+        found = ui._run_built(HASHCAT, built, "x")
+        self.assertEqual(found.encode("utf-8", "surrogateescape"), b"caf\xe9sunshine",
+                         self._what_hashcat_printed())
+
     def _silence_ui(self):
         said = []
         for name, fn in [("say", lambda m="": said.append(str(m))),

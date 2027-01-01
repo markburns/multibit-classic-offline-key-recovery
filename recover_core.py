@@ -1318,8 +1318,15 @@ RULE_FUNCTIONS_MAX = 31
 
 
 def rule_functions(text):
-    """How many functions a rule spends on putting `text` beside a word."""
-    return len(text)
+    """How many functions a rule spends on putting `text` beside a word: one
+    for each byte MultiBit stored."""
+    return len(multibit_truncate(text))
+
+
+def _in_a_rule(byte):
+    """One stored byte as the character a rule function adds. hashcat reads
+    \\xNN there as the byte itself, which carries what is not plain text."""
+    return chr(byte) if 0x20 <= byte < 0x7F else f"\\x{byte:02x}"
 
 
 def chunks_a_rule_can_carry(words_path):
@@ -1349,12 +1356,12 @@ def count_a_rule_can_carry(words_path):
 def _prepend_rule(word):
     """A hashcat rule that prepends `word` to each candidate (insert each
     character at the front, last first, so the order comes out right)."""
-    return "".join("^" + c for c in reversed(word))
+    return "".join("^" + _in_a_rule(byte) for byte in reversed(multibit_truncate(word)))
 
 
 def _append_rule(word):
     """A hashcat rule that appends `word` to each candidate."""
-    return "".join("$" + c for c in word)
+    return "".join("$" + _in_a_rule(byte) for byte in multibit_truncate(word))
 
 
 # ----------------------------------------------------------------------------

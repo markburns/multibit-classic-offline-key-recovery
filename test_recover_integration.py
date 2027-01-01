@@ -581,6 +581,12 @@ class HashcatIntegrationTests(unittest.TestCase):
                                           common_words=["hello", "lazy"])
         self.assertEqual(found, "layzCrayz", self._what_hashcat_printed())
 
+    def test_us_keys_on_a_japanese_computer_are_found_from_the_generated_layouts(self):
+        forge_wallet('Crazy"12')
+        found = self._keyboard_pass_finds(["Crazy@"], ["jp", "us"])
+        self.assertEqual(found, 'Crazy"12', self._what_hashcat_printed())
+        self.assertEqual(ui._keys_meant(found), (("us", "jp"), "Crazy@12"))
+
     def _what_hashcat_printed(self):
         printed = Path(ui.DETAIL_LOG).read_text(encoding="utf-8", errors="replace")
         return "hashcat printed:\n" + printed[-4000:]

@@ -2750,8 +2750,11 @@ _SYSTEMS_BY_NUMBER = {"1": "windows", "2": "mac", "3": "linux"}
 LAYOUT_WORDS_CAP = 1_000_000
 
 
-def _is_a_layout(ident):
-    return isinstance(ident, str) and ident in keyboard_layouts.LAYOUTS
+# The number-row batch tries fewer keys where this many guesses would be passed:
+# with hundreds of mix-ups the keys of the number row type most of a byte.
+LAYOUT_MASK_CAP = 1_000_000_000_000
+
+MOST_LAYOUTS_LISTED = 30
 
 
 def _keyboards():
@@ -2764,11 +2767,11 @@ def _keyboards():
         return None
     system, layouts, left_out = (picked.get(key) for key in ("system", "layouts", "left_out"))
     sound = ((system is None or system in keyboard_layouts.SYSTEMS)
-             and isinstance(layouts, list) and all(map(_is_a_layout, layouts))
+             and isinstance(layouts, list) and all(map(keyboard_layouts.is_layout, layouts))
              and isinstance(picked.get("every"), bool)
              and isinstance(left_out, list)
-             and all(isinstance(pair, list) and len(pair) == 2 and all(map(_is_a_layout, pair))
-                     for pair in left_out))
+             and all(isinstance(pair, list) and len(pair) == 2
+                     and all(map(keyboard_layouts.is_layout, pair)) for pair in left_out))
     return picked if sound else None
 
 
@@ -2802,8 +2805,51 @@ def _ask_the_system():
     return _SYSTEMS_BY_NUMBER.get(ask("  number: ").strip())
 
 
+def _layouts_picked_from(found, asked):
+    """The layouts picked by number from the several a name fits."""
+    say(f"  {len(found)} layouts are called {asked}:")
+    for number, (name, ident) in enumerate(found[:MOST_LAYOUTS_LISTED], 1):
+        shown_as = keyboard_layouts.layout_name(ident)
+        say("  " + paint(f"{number:>2}", BOLD, CYAN) + f"  {name}"
+            + ("" if shown_as == name else paint(f"   (the same keys as {shown_as})", DIM)))
+    listed = min(len(found), MOST_LAYOUTS_LISTED)
+    if len(found) > listed:
+        say(paint(f"  ... and {len(found) - listed} more. Add a word to narrow it, such as "
+                  f"the country or the variant.", DIM))
+    while True:
+        raw = ask("  which of these (numbers, or Enter for none): ")
+        numbers = [_number_typed(part) for part in raw.replace(",", " ").split()]
+        if all(number is not None and 1 <= number <= listed for number in numbers):
+            return [found[number - 1][1] for number in numbers]
+        say(f"  Type numbers from 1 to {listed}, or just Enter.")
+
+
+def _layouts_named(answer):
+    """(layouts, what named none) for an answer to the places question. Each
+    part between commas is a place on the short list, by number or name, or
+    else the name of any layout there is."""
+    layouts, unknown = [], []
+    for part in answer.replace(";", ",").split(","):
+        part = " ".join(part.split())
+        if not part:
+            continue
+        places, not_places = keyboard_layouts.places_named(part)
+        if places and not not_places:
+            layouts += keyboard_layouts.layouts_of(places)
+            continue
+        found = keyboard_layouts.layouts_called(part)
+        if len(found) > 1:
+            layouts += _layouts_picked_from(found, part)
+        elif found:
+            layouts.append(found[0][1])
+        else:
+            unknown.append(part)
+    return layouts, unknown
+
+
 def _ask_the_places():
-    """The layouts of the places picked, or None for every layout."""
+    """The layouts picked, or None for the commonest ones, each against
+    every other."""
     rule()
     say(paint("  Which countries or languages could the keyboards have been from?", BOLD))
     say("  Count each one that might be involved: the keyboard you set the password")
@@ -2812,16 +2858,21 @@ def _ask_the_places():
     say()
     _say_the_places()
     say()
+    say("  Not on the list? Type its country, its language or the layout's name:")
+    say(f"  I know {keyboard_layouts.layout_count()} layouts.")
     while True:
-        raw = ask("  numbers or names, with commas (Enter for every layout I know): ")
+        raw = ask(f"  numbers or names, with commas (Enter for the "
+                  f"{len(keyboard_layouts.LAYOUTS)} commonest layouts): ")
         if not raw:
             return None
-        places, unknown = keyboard_layouts.places_named(raw)
-        if unknown or not places:
-            say("  I don't know " + ", ".join(unknown or [raw])
-                + ". Pick from the list by number or by name.")
-            continue
-        return keyboard_layouts.layouts_of(places)
+        layouts, unknown = _layouts_named(raw)
+        if unknown:
+            say("  I don't know " + ", ".join(unknown)
+                + ". Pick from the list, or name a country, a language or a layout.")
+        elif not layouts:
+            say("  Nothing picked.")
+        else:
+            return list(dict.fromkeys(layouts + ["us"]))
 
 
 def _the_way_round_to_show(pair, system):
@@ -2850,8 +2901,8 @@ def _ask_which_to_leave_out(pairs, system):
     say()
     _say_the_pairs(pairs, system)
     say()
-    say(f"  If none of these is it, I'll offer to try all {len(keyboard_layouts.LAYOUTS)} "
-        f"layouts I know.")
+    say(f"  If none of these is it, I'll offer to try them against all "
+        f"{keyboard_layouts.layout_count()} layouts I know.")
     while True:
         raw = ask("  Enter to try all of these, or the numbers of any to leave out: ")
         numbers = [_number_typed(part) for part in raw.replace(",", " ").split()]
@@ -2869,8 +2920,8 @@ def _choose_keyboards():
                  "left_out": []}
     if layouts is None:
         rule()
-        say(f"  Every layout I know, then: {len(_mixups_picked(keyboards))} mix-ups between "
-            f"{len(keyboard_layouts.LAYOUTS)} layouts.")
+        say(f"  The {len(keyboard_layouts.LAYOUTS)} commonest layouts, then, each against "
+            f"every other: {len(_mixups_picked(keyboards))} mix-ups.")
     else:
         keyboards["left_out"] = _ask_which_to_leave_out(
             keyboard_layouts.pairs(layouts, system), system)
@@ -2909,7 +2960,7 @@ def _keyboards_for_the_pass(choose):
     if not choose:
         return keyboards
     rule()
-    names = ("every layout I know" if keyboards["every"] else
+    names = (f"the {len(keyboard_layouts.LAYOUTS)} commonest layouts" if keyboards["every"] else
              ", ".join(keyboard_layouts.layout_name(ident) for ident in keyboards["layouts"]))
     say("  The keyboards picked so far: " + paint(names, BOLD))
     return keyboards if yesno("  Use these?") else _choose_keyboards()
@@ -2949,12 +3000,14 @@ def _layout_batches(chunks, mixups, system):
         return []
     digits = keys_as_stored_hex(number_row_keys(mixups, system))
     symbols = keys_as_stored_hex(symbol_keys(mixups, system))
+    most = max([1] + [keys for keys in (2, 3, 4)
+                      if n_chunks * _growing(len(digits) // 2, keys) <= LAYOUT_MASK_CAP])
     batches = [
         (["-a", "0", LAYOUT_CHUNKS],
          "a chunk you remember, as the other keyboard setting typed it.", n_chunks),
-        (["-1", digits, "--hex-charset", "--increment", "-a", "6", LAYOUT_CHUNKS, "?1?1?1?1"],
-         "that, then up to 4 keys of the number row (a year or PIN).",
-         n_chunks * _growing(len(digits) // 2, 4)),
+        (["-1", digits, "--hex-charset", "--increment", "-a", "6", LAYOUT_CHUNKS, "?1" * most],
+         f"that, then up to {most} keys of the number row (a year or PIN).",
+         n_chunks * _growing(len(digits) // 2, most)),
         (["-1", symbols, "--hex-charset", "--increment", "-a", "6", LAYOUT_CHUNKS, "?1?1"],
          "that, then one or two symbol keys.",
          n_chunks * _growing(len(symbols) // 2, 2)),
@@ -3021,14 +3074,14 @@ def keyboard_layout_pass(hashcat, wordlist, choose=True):
     pw, stopped, ran = _run_the_mixups(hashcat, chunks, mixups, system)
     if pw:
         return pw
-    every = keyboard_layouts.every_mixup(system)
-    if not stopped and len(every) > len(mixups):
+    if not stopped and not keyboards["every"]:
         rule()
         if ran:
             say("  No match from those mix-ups.")
-        if yesno(f"  Try all {len(keyboard_layouts.LAYOUTS)} layouts I know, each against "
-                 f"every other?"):
-            pw, stopped, ran = _run_the_mixups(hashcat, chunks, every, system)
+        if yesno(f"  Try the keyboards you picked against each of the "
+                 f"{keyboard_layouts.layout_count()} layouts I know?"):
+            wider = keyboard_layouts.against_every(keyboards["layouts"], system)
+            pw, stopped, ran = _run_the_mixups(hashcat, chunks, wider, system)
             if pw:
                 return pw
     rule()

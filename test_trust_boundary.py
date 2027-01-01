@@ -17,7 +17,8 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-MODULES = ["recover.py", "recover_core.py", "recover_ui.py", "aes_cbc.py", "keyboard_layouts.py"]
+MODULES = ["recover.py", "recover_core.py", "recover_ui.py", "aes_cbc.py", "keyboard_layouts.py",
+           "keyboard_layouts_more.py"]
 
 # The only two functions allowed to touch the network, both in recover_core,
 # plus the helper that builds download_file's HTTPS-only opener and the
@@ -44,7 +45,8 @@ ALLOWED_IMPORTS = {
                       "random", "re", "string", "subprocess", "sys", "tarfile",
                       "warnings"},
     "aes_cbc.py": {"hashlib"},
-    "keyboard_layouts.py": {"unicodedata"},
+    "keyboard_layouts.py": {"keyboard_layouts_more", "unicodedata"},
+    "keyboard_layouts_more.py": set(),
 }
 
 # Names that load or build code at run time, or reach an attribute by a computed
@@ -184,7 +186,8 @@ def _reflective_lookups(tree):
 
 class NetworkConfinementTests(unittest.TestCase):
     def test_only_the_core_imports_a_network_module(self):
-        for name in ("recover.py", "recover_ui.py", "aes_cbc.py", "keyboard_layouts.py"):
+        for name in ("recover.py", "recover_ui.py", "aes_cbc.py", "keyboard_layouts.py",
+                     "keyboard_layouts_more.py"):
             roots = _imported_roots(_tree(name))
             leaked = roots & NETWORK_MODULES
             self.assertFalse(leaked, f"{name} imports {leaked}; network belongs in recover_core")

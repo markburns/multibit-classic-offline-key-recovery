@@ -199,7 +199,7 @@ is the case the offline steps exist for. So the tool does three things at start:
 
 - It reads no bytecode cache and writes none. What runs is compiled from the
   `.py` files each time.
-- It takes nothing from its own folder but its four modules. A `json.py`
+- It takes nothing from its own folder but its five modules. A `json.py`
   dropped beside it is never loaded, and neither is a file named after a
   module that Python asks for and this system lacks: `subprocess` looks for
   `msvcrt` on every start, and only Windows has one. This holds however the
@@ -247,7 +247,10 @@ cross-checks a full decrypt against it.
 
 [`keyboard_layouts.py`](../keyboard_layouts.py) is tables of keyboard layouts
 and the functions that work out what one layout types for the keys of another.
-It imports `unicodedata` and nothing else, reads no file and starts nothing.
+It reads no file and starts nothing, and imports only `unicodedata` and
+[`keyboard_layouts_more.py`](../keyboard_layouts_more.py). That file is
+generated from xkeyboard-config and is data alone: a docstring and two
+literals, which a test holds it to.
 
 [`recover_ui.py`](../recover_ui.py) is the prompts, menus and flow; it calls the
 core to do anything sensitive (and writes `hash.txt` from what `extract_hash`

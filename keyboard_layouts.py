@@ -14,8 +14,12 @@ is written by hand from the Windows and Mac layouts and holds the characters
 printed on the keys, since xkeyboard-config adds many there that Windows
 does not have. Three keys follow Windows where the two differ: the extra
 key beside the left Shift on the US, Russian and Ukrainian layouts, and the
-Ukrainian backslash key. A layout here is the common one of its name; a
-rarer variant of it is a different layout and is not in this file.
+Ukrainian backslash key. A layout here is the common one of its name.
+
+LAYOUTS is those, checked by hand. EVERY_LAYOUT adds the rest of
+xkeyboard-config from keyboard_layouts_more.py, all three levels as Linux
+has them: the rarer variants, and the countries and languages LAYOUTS leaves
+out.
 
 A dead key is a key that types nothing until the next key is pressed, then
 types the two as one accented letter. It is written here as the combining
@@ -28,6 +32,8 @@ nothing."""
 
 import unicodedata
 
+import keyboard_layouts_more
+
 KEY_COUNT = 48
 NO_CHARACTER = "\0"
 MOST_READINGS = 24
@@ -37,9 +43,12 @@ PC, MAC, ANY = "pc", "mac", "any"
 
 GRAVE, ACUTE, CIRCUMFLEX, TILDE = "\u0300", "\u0301", "\u0302", "\u0303"
 DIAERESIS, RING, CARON, CEDILLA = "\u0308", "\u030a", "\u030c", "\u0327"
+MACRON, BREVE, DOT_ABOVE, DOUBLE_ACUTE, OGONEK = "\u0304", "\u0306", "\u0307", "\u030b", "\u0328"
 
 _MARK_ALONE = {GRAVE: "`", ACUTE: "\u00b4", CIRCUMFLEX: "^", TILDE: "~",
-               DIAERESIS: "\u00a8", RING: "\u00b0", CARON: "\u02c7", CEDILLA: "\u00b8"}
+               DIAERESIS: "\u00a8", RING: "\u00b0", CARON: "\u02c7", CEDILLA: "\u00b8",
+               MACRON: "\u00af", BREVE: "\u02d8", DOT_ABOVE: "\u02d9",
+               DOUBLE_ACUTE: "\u02dd", OGONEK: "\u02db"}
 
 _SPACE_BAR = KEY_COUNT
 _PLAIN, _SHIFT, _THIRD = 0, 1, 2
@@ -383,8 +392,25 @@ PLACES = [
 ]
 
 
+def _from_the_catalogue(name, plain, shift, third):
+    return {"name": name, "family": ANY, "levels": (plain, shift, third),
+            "marks": _MARK_ALONE, "pairs": {}, "wide": True}
+
+
+EVERY_LAYOUT = {**LAYOUTS, **{ident: _from_the_catalogue(*table)
+                              for ident, table in keyboard_layouts_more.TABLES.items()}}
+
+
+def is_layout(ident):
+    return isinstance(ident, str) and ident in EVERY_LAYOUT
+
+
+def layout_count():
+    return len(EVERY_LAYOUT)
+
+
 def layout_name(ident):
-    return LAYOUTS[ident]["name"]
+    return EVERY_LAYOUT[ident]["name"]
 
 
 def runs_on(ident, system):
@@ -392,7 +418,7 @@ def runs_on(ident, system):
     layout. A PC layout stands in on a Mac where this file has no Mac layout
     of its own for that language: the letters and the Shift level are the
     same on both, and only the Option level differs."""
-    family = LAYOUTS[ident]["family"]
+    family = EVERY_LAYOUT[ident]["family"]
     if system is None or family == ANY:
         return True
     if system == "mac":
@@ -434,7 +460,7 @@ def _ways_to_type(ident):
     a letter."""
     if ident in _WAYS:
         return _WAYS[ident]
-    layout = LAYOUTS[ident]
+    layout = EVERY_LAYOUT[ident]
     plain, shift, third = layout["levels"]
     own_key, dead_keys = {}, {}
     for level, keys in ((_PLAIN, plain), (_SHIFT, shift)):
@@ -462,7 +488,7 @@ def _ways_to_type(ident):
 def _typed_by(presses, ident, system):
     """Every text these key presses may type with the computer set to this
     layout, or nothing when one of them types no character there."""
-    layout = LAYOUTS[ident]
+    layout = EVERY_LAYOUT[ident]
     marks = layout["marks"]
     readings = {("", "")}
     for level, at in presses:
@@ -499,7 +525,7 @@ def _one_key_each(pressed_as, set_to):
     a list of a million words is retyped in a few seconds this way."""
     pair = (pressed_as, set_to)
     if pair not in _ONE_KEY_EACH:
-        levels = LAYOUTS[set_to]["levels"]
+        levels = EVERY_LAYOUT[set_to]["levels"]
         table = {}
         for character, runs in _ways_to_type(pressed_as).items():
             if len(runs) == 1 and len(runs[0]) == 1:
@@ -549,6 +575,18 @@ def mixups(layouts, system=None):
 
 def every_mixup(system=None):
     return mixups(LAYOUTS, system)
+
+
+def against_every(layouts, system=None):
+    """Each of these layouts mixed up with every layout there is, both ways
+    round, the computer always set to a layout the system has."""
+    found = {}
+    for one in layouts:
+        for other in EVERY_LAYOUT:
+            for mixup in ((one, other), (other, one)):
+                if one != other and runs_on(mixup[1], system):
+                    found[mixup] = None
+    return list(found)
 
 
 def pairs(layouts, system=None):
@@ -632,6 +670,41 @@ def _places_called(word):
         return [PLACES[int(word) - 1]] if 1 <= int(word) <= len(PLACES) else []
     return [place for place in PLACES
             if word in place["also"] or word in place["name"].lower().split(", ")]
+
+
+def _plain_words(text):
+    letters = "".join(character for character in unicodedata.normalize("NFD", text.lower())
+                      if not unicodedata.combining(character))
+    return tuple("".join(c if c.isalnum() else " " for c in letters).split())
+
+
+_NAMES = []
+
+
+def _every_name():
+    """(name, layout, the words of the name, each country it belongs to):
+    the layouts written by hand first, then the usual layout of each country
+    or language, then the variants."""
+    if not _NAMES:
+        by_hand = [(layout["name"], ident, "") for ident, layout in LAYOUTS.items()]
+        listed = sorted(keyboard_layouts_more.NAMES,
+                        key=lambda entry: (entry[1] not in LAYOUTS, ":" in entry[1]))
+        _NAMES.extend((name, ident, frozenset(_plain_words(name)),
+                       {_plain_words(country) for country in countries.split(",")})
+                      for name, ident, countries in by_hand + listed)
+    return _NAMES
+
+
+def layouts_called(words):
+    """(name, layout) for each layout these words name: a country, or words
+    that are all in the layout's name. Each layout once, under the first name
+    that fits."""
+    asked = _plain_words(words)
+    found = {}
+    for name, ident, in_name, countries in _every_name() if asked else ():
+        if asked in countries or in_name.issuperset(asked):
+            found.setdefault(ident, name)
+    return [(name, ident) for ident, name in found.items()]
 
 
 def layouts_of(places):

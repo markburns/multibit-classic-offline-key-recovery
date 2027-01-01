@@ -51,10 +51,14 @@ keyboard. A yes, or a "not sure", brings three more questions.
 1. Which system MultiBit ran on: Windows, Mac, Linux or not sure. This limits
    which layouts the computer could have been set to, and settles what a dead
    key does before a letter it cannot accent.
-2. Which countries or languages the keyboards could have been from. Pick from
-   the list by number or name, as many as apply: the keyboard you set the
-   password on, the one you have typed it on since, and what either computer
-   was set up for. Enter on its own takes every layout the tool knows.
+2. Which countries or languages the keyboards could have been from, as many
+   as apply: the keyboard you set the password on, the one you have typed it
+   on since, and what either computer was set up for. The screen lists 24
+   common places to pick by number or name. Any other country, language or
+   layout name works too, from the 653 layouts the tool knows: `japan`,
+   `polish qwertz`, `turkish f`, `bepo`. A name that fits several layouts
+   lists them to choose from. Enter on its own takes the 32 commonest
+   layouts, each against every other.
 3. Which of the pairs it proposes to leave out, if any.
 
 From the Netherlands on Windows it proposes:
@@ -88,9 +92,13 @@ capitals and with the endings the other batches use, it tries:
 The number row and the symbol keys are tried as what those keys type under the
 mix-ups you picked, along with the digits and symbols themselves.
 
-If none of that matches it offers all 32 layouts, each against every other.
-With that many mix-ups the common words are left out, because retyping each of
-them for every mix-up would make millions of lines before hashcat started.
+If none of that matches it offers to try the keyboards you picked against
+each of the 653 layouts, both ways round. Picking three layouts makes about
+3,900 mix-ups, so the cost grows with how many you pick, and the size of the
+catalogue adds little. With that many mix-ups the common words are left out,
+because retyping each of them for every mix-up would make millions of lines
+before hashcat started, and the number-row batch tries three keys or fewer
+where four would pass a trillion guesses.
 
 ## When it finds the password
 
@@ -107,8 +115,9 @@ so you can see that the password you remembered was the right one.
 - The search on its own (choice 1) does not use the retyped chunks.
 - Caps Lock, and input methods for Chinese, Japanese and Korean.
 - The extra key of the Brazilian ABNT2 keyboard, which carries `/` and `?`.
-- A character typed with AltGr, or Option on a Mac, is followed only where it
-  is printed on the key. Where the tool has no Mac layout for a language it
+- On the 32 common layouts a character typed with AltGr, or Option on a Mac,
+  is followed only where it is printed on the key. Where the tool has no Mac
+  layout for a language it
   uses the PC one on a Mac too. The letters and the Shift level match, and the
   Option level may not.
 
@@ -119,6 +128,9 @@ reading.
 
 ## The layouts
 
+There are 653. Thirty-two are the common layout of a country or language and
+were checked by hand:
+
 US English, US International, UK English, UK English (Mac), German, German
 (Mac), Swiss German, Swiss French, Swiss German (Mac), French (AZERTY), French
 (Mac), Belgian (AZERTY), Dutch, Spanish, Spanish (Latin America), Italian,
@@ -126,18 +138,29 @@ Italian (older Mac, QZERTY), Portuguese, Brazilian (ABNT2), Swedish and
 Finnish, Norwegian, Danish, Czech (QWERTZ), Hungarian, Turkish (Q), Canadian
 French, Russian, Ukrainian, Greek, Hebrew, Dvorak and Colemak.
 
-Each is the common layout of its name. A rarer variant, such as Polish 214 or
-Turkish F, is a different layout and is not here.
-
-## Where the tables come from
-
-The plain and Shift levels of each layout in
-[`keyboard_layouts.py`](../keyboard_layouts.py) were read from
+The other 621 are the rest of
 [xkeyboard-config](https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config)
-2.46, the layout data Linux uses, and each table was compared with it key by
-key. Three keys follow Windows where the two differ, and the file says which.
-The AltGr level is written by hand from the Windows and Mac layouts and agrees
-with xkeyboard-config wherever it has the same key.
+2.46, the layout data Linux uses: every layout and variant it lists, from
+Japanese, Polish, Arabic and Thai to BÉPO, Neo and Workman. They are in
+[`keyboard_layouts_more.py`](../keyboard_layouts_more.py), which is generated
+and holds data only. xkeyboard-config is the work of its authors, under
+[these terms](xkeyboard-config-COPYING.txt).
 
-[`test_keyboard_layouts.py`](../test_keyboard_layouts.py) holds the facts the
-tables are tested against, each one checkable against a picture of the keyboard.
+## How far to trust the tables
+
+The plain and Shift levels of the 32 were read from xkeyboard-config and each
+table was compared with it key by key. Three keys follow Windows where the two
+differ, and [`keyboard_layouts.py`](../keyboard_layouts.py) says which. Their
+AltGr level is written by hand from the Windows and Mac layouts.
+
+The 621 are xkeyboard-config's tables as they stand, at all three levels, and
+nobody has compared them with Windows or macOS one by one. Where Windows gives
+a layout of the same name different keys, the tool follows Linux. A keyboard
+with more than the usual 48 character keys loses the extra ones, such as the
+yen and `ro` keys of a Japanese keyboard. Ten layouts are left out because
+they put characters on fewer than 36 of the 48 keys.
+
+[`test_keyboard_layouts.py`](../test_keyboard_layouts.py) and
+[`test_keyboard_layouts_more.py`](../test_keyboard_layouts_more.py) hold the
+facts the tables are tested against, each one checkable against a picture of
+the keyboard.

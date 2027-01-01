@@ -3195,7 +3195,9 @@ class SettingsOfTheWrongKindTests(FlowHarness):
     def test_keyboards_of_the_right_kind_are_read_back(self):
         for good in ({"system": "windows", "layouts": ["de", "us"], "every": False,
                       "left_out": [["de", "us"]]},
-                     {"system": None, "layouts": [], "every": True, "left_out": []}):
+                     {"system": None, "layouts": [], "every": True, "left_out": []},
+                     {"system": "mac", "layouts": ["jp", "pl:qwertz"], "every": False,
+                      "left_out": [["jp", "pl:qwertz"]]}):
             recover_ui.save_prefs({"keyboards": good})
             self.assertEqual(recover_ui._keyboards(), good)
 
@@ -3680,9 +3682,54 @@ class KeyboardQuestionTests(FlowHarness):
     def test_the_offer_to_widen_is_made_with_the_proposal(self):
         self.drive(["y", "1", "germany", ""])
         recover_ui._ask_keyboards()
-        count = len(recover_ui.keyboard_layouts.LAYOUTS)
-        self.assertIn(f"If none of these is it, I'll offer to try all {count} layouts I know",
-                      self.prose())
+        count = recover_ui.keyboard_layouts.layout_count()
+        self.assertIn(f"If none of these is it, I'll offer to try them against all {count} "
+                      f"layouts I know", self.prose())
+
+    def test_the_question_says_how_many_layouts_can_be_asked_for_by_name(self):
+        self.drive(["y", "1", "germany", ""])
+        recover_ui._ask_keyboards()
+        count = recover_ui.keyboard_layouts.layout_count()
+        self.assertIn(f"I know {count} layouts", self.prose())
+
+    def test_a_name_off_the_list_that_fits_one_layout_picks_it(self):
+        self.drive(["y", "1", "polish qwertz", ""])
+        choice = recover_ui._ask_keyboards()
+        self.assertEqual(choice["layouts"], ["pl:qwertz", "us"])
+        self.assertIn("1 Polish (QWERTZ) and US English", self.prose())
+
+    def test_a_name_that_fits_several_layouts_lists_them_to_pick_from(self):
+        self.drive(["y", "1", "germany, japan", "1 2", ""])
+        choice = recover_ui._ask_keyboards()
+        self.assertEqual(choice["layouts"], ["de", "de-mac", "us", "jp", "jp:kana"])
+        self.assertIn("1 Japanese", self.prose())
+        self.assertIn("2 Japanese (Kana)", self.prose())
+
+    def test_a_layout_listed_under_another_name_says_whose_keys_it_has(self):
+        self.drive(["y", "1", "montenegro", "", "germany", ""])
+        recover_ui._ask_keyboards()
+        self.assertIn("Montenegrin (Cyrillic) (the same keys as Serbian)", self.prose())
+
+    def test_a_long_list_of_layouts_is_cut_short_and_says_how_to_narrow_it(self):
+        found = recover_ui.keyboard_layouts.layouts_called("india")
+        listed = recover_ui.MOST_LAYOUTS_LISTED
+        self.drive(["y", "1", "india", str(listed + 1), "1", ""])
+        choice = recover_ui._ask_keyboards()
+        self.assertEqual(choice["layouts"], ["in", "us"])
+        self.assertIn(f"and {len(found) - listed} more. Add a word to narrow it", self.prose())
+        self.assertIn(f"{listed} {found[listed - 1][0]}", self.prose())
+        self.assertNotIn(found[listed][0], self.prose())
+        self.assertIn(f"from 1 to {listed}", self.prose())
+
+    def test_a_number_off_that_list_is_asked_for_again(self):
+        self.drive(["y", "1", "japan", "99", "1", ""])
+        choice = recover_ui._ask_keyboards()
+        self.assertEqual(choice["layouts"], ["jp", "us"])
+
+    def test_picking_none_of_the_layouts_listed_asks_the_places_again(self):
+        self.drive(["y", "1", "japan", "", "germany", ""])
+        choice = recover_ui._ask_keyboards()
+        self.assertEqual(choice["layouts"], ["de", "de-mac", "us"])
 
     def test_saying_no_later_forgets_the_keyboards_picked_before(self):
         self.drive(["y", "1", "germany", "", "n"])
@@ -3791,8 +3838,9 @@ class KeyboardPassTests(FlowHarness):
     def test_a_miss_offers_every_other_layout_and_runs_them_on_a_yes(self):
         self.remember(["crazy"], ["de", "us"])
         self.assertIsNone(self.the_pass(["y"]))
-        count = len(recover_ui.keyboard_layouts.LAYOUTS)
-        self.assertIn(f"Try all {count} layouts I know, each against every other?", self.prose())
+        count = recover_ui.keyboard_layouts.layout_count()
+        self.assertIn(f"Try the keyboards you picked against each of the {count} layouts I know?",
+                      self.prose())
         self.assertEqual(len(self.ran), 8)
         self.assertIn(b"crqwy", self.ran[4][3])
         self.assertIn(b"crayz", self.ran[4][3])
@@ -3811,15 +3859,31 @@ class KeyboardPassTests(FlowHarness):
     def test_there_is_nothing_to_widen_to_when_every_layout_was_tried(self):
         self.remember(["crazy"], [], every=True)
         self.assertIsNone(self.the_pass())
-        self.assertNotIn("each against every other", self.prose())
+        self.assertNotIn("layouts I know?", self.prose())
         self.assertEqual(len(self.ran), 4)
 
     def test_only_layouts_the_system_has_are_widened_to(self):
         self.remember(["crazy"], ["de", "us"], system="windows")
         self.the_pass(["y"])
-        every = len(recover_ui.keyboard_layouts.every_mixup("windows"))
-        self.assertLess(every, len(recover_ui.keyboard_layouts.every_mixup()))
+        wider = recover_ui.keyboard_layouts.against_every
+        every = len(wider(["de", "us"], "windows"))
+        self.assertLess(every, len(wider(["de", "us"])))
         self.assertIn(f"Retyping your chunks for {every} mix-ups", self.prose())
+
+    def test_a_layout_off_the_short_list_is_retyped_like_any_other(self):
+        self.remember(["p@ss"], ["jp", "us"])
+        self.the_pass(["n"])
+        self.assertIn(b'p"ss', self.ran[0][3])
+
+    def test_fewer_number_row_keys_are_tried_where_four_would_be_too_many_guesses(self):
+        self.patch("LAYOUT_MASK_CAP", 50_000)
+        self.remember(["crazy"], ["fr", "us"])
+        self.the_pass(["n"])
+        args, title, count, lines = self.ran[1]
+        keys = len(args[1]) // 2
+        self.assertEqual(args[-1], "?1?1")
+        self.assertIn("up to 2 keys of the number row", title)
+        self.assertEqual(count, len(lines) * (keys + keys ** 2))
 
     def test_a_pass_hashcat_stopped_in_is_not_called_a_miss_and_is_not_widened(self):
         self.remember(["crazy"], ["de", "us"])
@@ -3827,14 +3891,14 @@ class KeyboardPassTests(FlowHarness):
         self.assertIsNone(self.the_pass())
         self.assertIn("hashcat stopped one of those batches", self.prose())
         self.assertNotIn("No match from the keyboard pass", self.prose())
-        self.assertNotIn("each against every other", self.prose())
+        self.assertNotIn("layouts I know?", self.prose())
 
     def test_chunks_no_mix_up_changes_run_nothing_and_go_on_to_the_offer(self):
         self.remember(["hello"], ["de", "us"])
         self.assertIsNone(self.the_pass(["n"]))
         self.assertEqual(self.ran, [])
         self.assertIn("None of those mix-ups changes your chunks", self.prose())
-        self.assertIn("each against every other", self.prose())
+        self.assertIn("layouts I know?", self.prose())
 
     def test_with_no_chunks_the_parts_to_retype_are_asked_for(self):
         prefs = {"keyboards": {"system": None, "layouts": ["de", "us"], "every": False,

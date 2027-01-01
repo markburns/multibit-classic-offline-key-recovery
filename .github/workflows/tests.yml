@@ -35,7 +35,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Import every module
-        run: python -c "import recover, recover_core, recover_ui, aes_cbc, keyboard_layouts"
+        run: python -c "import recover, recover_core, recover_ui, aes_cbc, keyboard_layouts, keyboard_layouts_more"
       - name: Run the tests
         run: python -m unittest -v
 

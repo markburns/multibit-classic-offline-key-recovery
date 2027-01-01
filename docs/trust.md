@@ -194,10 +194,42 @@ and its `tar.gz` had
 A matching value shows that your download is the file that was checked, whole
 and unchanged. It does not show more than that. The value is published in the
 same repository as the file, so someone who controlled the account could
-change both, and the tag is not signed with a key of the author's. GitHub
-makes these archives when they are asked for and does not promise that their
-bytes stay the same for ever, so a value that differs is a reason to stop and
-look, and the check that settles it is the next section's: the commit.
+change both. GitHub makes these archives when they are asked for and does not
+promise that their bytes stay the same for ever, so a value that differs is a
+reason to stop and look.
+
+### The signature on a release
+
+Tags from `v1.0.1` on are signed with the author's key. `v1.0.0` was made
+before that key existed and is not. The key's fingerprint is
+
+```
+C27A 0878 4E5D 585C B59B  251A 0E9F CD78 648B 9D10
+```
+
+A signature needs git's own copy of the repository, which a zip does not
+carry. So this check starts from a clone:
+
+```
+git clone https://github.com/markburns/multibit-classic-offline-key-recovery
+cd multibit-classic-offline-key-recovery
+gpg --import docs/release-signing-key.asc
+git tag -v v1.0.1           # use the release you want
+git checkout v1.0.1
+```
+
+`git tag -v` must say `Good signature` and print the fingerprint above. gpg
+also warns that the key is not certified, which is true of any key you have
+only just imported and is not a fault.
+
+The key file comes from the repository it vouches for, so importing it proves
+nothing by itself. What carries the weight is the fingerprint, and that it
+stays the same from one release to the next. Compare it with a copy you got
+some other way: GitHub serves the keys on the author's account at
+<https://github.com/markburns.gpg>, and a note you made at an earlier release
+is better still. A release signed by a different key, or by none, is a reason
+to stop. The badge GitHub shows beside a commit made on its website is
+GitHub's own signature and says nothing about who made it.
 
 ## Run the commit you read
 

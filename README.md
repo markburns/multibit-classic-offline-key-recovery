@@ -114,14 +114,10 @@ under the newest release, "Source code (zip)", then unzip. Type or check that
 address yourself. No other site or account publishes this tool.
 
 A release is a fixed copy, where the green "Code" button gives whatever was
-last changed. For release `v1.0.0` the zip's SHA-256 is
-
-```
-5cb9132f79e1e6e4806eeff348b50b15254d61fb5fe807253e9e2a4dad1c64ab
-```
-
-(`shasum -a 256` on a Mac, `sha256sum` on Linux, `certutil -hashfile … SHA256`
-on Windows). [What that check does and does not show](docs/trust.md#get-it-from-the-one-place-it-is-published).
+last changed. Releases from `v1.0.1` on are signed with the author's key,
+fingerprint `C27A 0878 4E5D 585C B59B  251A 0E9F CD78 648B 9D10`.
+[How to check that signature](docs/trust.md#the-signature-on-a-release), which
+takes a `git clone` in place of the zip.
 
 **3. Run the helper:**
 

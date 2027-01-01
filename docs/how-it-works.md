@@ -183,6 +183,8 @@ Before you go offline
          https://electrum.readthedocs.io/en/latest/coldstorage.html
        - Electrum FAQ: a wallet from private keys, or from addresses to watch
          https://electrum.readthedocs.io/en/latest/faq.html
+       - Electrum: checking the signature on the copy you download
+         https://electrum.readthedocs.io/en/latest/gpg-check.html
        - Electrum on Tails  (running the current version there)
          https://electrum.readthedocs.io/en/latest/tails.html
        - Tails: the Electrum guide  (opening it; signing in an offline session)
@@ -193,6 +195,11 @@ Before you go offline
      signs, and is offline for as long as it does: this machine, or Tails,
      which has Electrum built in. A second one stays online. It finds your
      coins and sends the finished transaction, and never sees the key.
+     Download it from electrum.org and nowhere else: fake copies have
+     stolen coins. Check its signature before you open it, as the guide
+     above describes. The key that signs it, ThomasV's, ends the check with
+       6694 D8DE 7BE8 EE56 31BE D950 2BD5 824B 7F94 70E6
+     The Electrum inside Tails came with Tails and needs no check.
      Only one computer? Its everyday system can be the online one and Tails
      the offline one, if it can start Tails: most PCs can, a Mac with an
      Apple chip cannot. You restart between them.
@@ -327,7 +334,7 @@ FOUND IT
      Address written down? Press Enter.
   2. On the ONLINE device, start another new wallet of the same kind and
      give it that address instead of a key. It can see the coins and cannot
-     spend them.
+     spend them. Write the balance down: step 6 checks against it.
      One computer, restarting between Tails and its everyday system?
      Tails forgets the wallet you just made when it shuts down. Nothing
      is lost: back in Tails with the transaction, run sh run.sh --reveal
@@ -342,7 +349,9 @@ FOUND IT
      Transaction open on this machine? Press Enter.
   5. Check it here. What this machine shows is what you sign.
      Destination matches your address, character for character? [y/N] y
-  6. Read the TOTAL fee, in BTC and in your own currency.
+     It pays that one address and no other? [y/N] y
+  6. Read the amount and the TOTAL fee, in BTC and in your own currency.
+     Amount plus fee comes to the whole balance you wrote down? [y/N] y
      Fee read on this machine, and it looks right? [y/N] y
   7. Sign it, and save the signed transaction back to the stick.
      Signed and saved? Press Enter.

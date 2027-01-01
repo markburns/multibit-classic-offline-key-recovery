@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -64,6 +65,20 @@ def files_in_hashcats_own_folders():
     if (program / "modules").is_dir():
         folders.append(program)
     return {str(found) for folder in folders if folder.is_dir() for found in folder.rglob("*")}
+
+
+# restore_data_t in hashcat's types.h: a version, the folder, two positions of
+# four bytes each, then words_cur, which the compiler aligns to eight bytes.
+_WORDS_DONE_IS_AT = 272
+
+
+def words_done_in(restore_file):
+    """The position a resume would start from, as hashcat wrote it, or None
+    for a file too short to hold one."""
+    data = Path(restore_file).read_bytes()
+    if len(data) < _WORDS_DONE_IS_AT + 8:
+        return None
+    return struct.unpack_from("<Q", data, _WORDS_DONE_IS_AT)[0]
 
 
 def sessionless(args):
@@ -201,7 +216,12 @@ class HashcatIntegrationTests(unittest.TestCase):
         list too short for the device, the first status arrives with the batch
         finished or still inside its first chunk, and a restore file left then
         resumes at the end or at the start, which proves nothing. So the list
-        grows until a run is caught between two chunks."""
+        grows until a run is caught between two chunks.
+
+        What counts is the position in the restore file, which is where a
+        resume starts. hashcat reports a chunk as done in its status before
+        it writes the file, so a batch stopped in between leaves a file that
+        still says the start."""
         forge_wallet(password)
         appended = [f"${a}${b}${c}" for a in "0123456789" for b in "0123456789"
                     for c in "0123456789"]
@@ -214,12 +234,12 @@ class HashcatIntegrationTests(unittest.TestCase):
             def inside(status):
                 return 0 < status.get("restore_point", 0) < count
 
-            _rc, statuses, _pw = run_cmd(
-                core.build_cmd(HASHCAT, args) + core.resume_flags(args, True),
-                interrupt_when=inside)
-            if core.restore_path(args).exists() and any(inside(s) for s in statuses):
+            run_cmd(core.build_cmd(HASHCAT, args) + core.resume_flags(args, True),
+                    interrupt_when=inside)
+            restore = core.restore_path(args)
+            if restore.exists() and 0 < (words_done_in(restore) or 0) < count:
                 return args, words
-            core.restore_path(args).unlink(missing_ok=True)
+            restore.unlink(missing_ok=True)
         self.fail("this device finished every list before hashcat reported a restore point inside it")
 
     def _needs_a_hashcat_that_resumes(self):

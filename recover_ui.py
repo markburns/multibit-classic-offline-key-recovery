@@ -1828,9 +1828,10 @@ def _do_wipe():
     end rather than continue. Only ever touches the dedicated working folder: if
     there isn't one, or it isn't safe to shred, nothing is removed.
 
-    A .key file in that folder is no working file. It is asked about here, in
-    a step of its own, so that no wipe can reach one without asking, and it
-    stays with its folder unless the answer is a typed yes."""
+    A .key file in that folder is no working file, and neither is any other
+    file this tool did not write. Each kind is asked about here, in a step of
+    its own, so that no wipe can reach one without asking, and it stays with
+    its folder unless the answer is a typed yes."""
     workdir = current_workdir()
     if workdir is None:
         say(paint("  Nothing was written to disk this run - nothing to wipe.", DIM))
@@ -1838,16 +1839,22 @@ def _do_wipe():
     kept_outside_before = load_prefs().get(HASHCAT_KEPT_FILES_OUTSIDE)
     os.chdir(LAUNCH_DIR)
     key_files = key_files_under(workdir)
-    kept = [] if _delete_the_key_files_too(key_files) else key_files
+    not_mine = files_the_tool_did_not_write(workdir)
+    kept = (([] if _delete_the_key_files_too(key_files) else key_files)
+            + ([] if _delete_what_is_not_mine_too(not_mine) else not_mine))
     only_removed = files_a_wipe_only_removes(workdir, keep=kept)
     n = wipe_workdir(workdir, keep=kept)
     if n < 0:
         say(paint(f"  Left everything in place: {workdir} isn't the working folder, "
                   "so I won't shred it.", YELLOW))
         return
-    deleted = [path for path in key_files if path not in kept and not os.path.lexists(path)]
+    deleted = [path for path in key_files + not_mine
+               if path not in kept and not os.path.lexists(path)]
     say(paint(f"  Wiped {n - len(deleted)} working file(s).", GREEN))
-    _say_what_became_of_the_key_files(deleted, kept)
+    _say_what_became_of_the_key_files([path for path in deleted if path in key_files],
+                                      [path for path in kept if path in key_files])
+    _say_what_became_of_what_is_not_mine([path for path in deleted if path in not_mine],
+                                         [path for path in kept if path in not_mine])
     _say_what_was_only_removed(only_removed)
     _say_what_would_not_go(workdir, kept)
     if not in_ram_mode():
@@ -1867,7 +1874,7 @@ def _do_wipe():
 KEY_FILES_NAMED = 5
 
 
-def _say_which_key_files(key_files):
+def _say_which_files(key_files):
     for path in key_files[:KEY_FILES_NAMED]:
         say("       " + _printable(str(path)))
     if len(key_files) > KEY_FILES_NAMED:
@@ -1886,7 +1893,7 @@ def _delete_the_key_files_too(key_files):
     say(paint("  ⚠  A .key file is in the folder I am about to wipe:" if one else
               f"  ⚠  {len(key_files)} .key files are in the folder I am about to wipe:",
               BOLD, RED))
-    _say_which_key_files(key_files)
+    _say_which_files(key_files)
     say("  No .key file is a working file of mine, and I cannot tell a copy from")
     say("  the only one you have. Deleting the only copy of a wallet's key")
     say(paint("  loses its coins for good:", BOLD)
@@ -1904,7 +1911,37 @@ def _say_what_became_of_the_key_files(deleted, kept):
         return
     say(paint("  Left the .key file where it was:" if len(kept) == 1 else
               f"  Left the {len(kept)} .key files where they were:", BOLD))
-    _say_which_key_files(kept)
+    _say_which_files(kept)
+
+
+def _delete_what_is_not_mine_too(not_mine):
+    """The wipe's own step for the files in its folder that this tool never
+    wrote. True only on a typed yes. With no such file nothing is asked."""
+    if not not_mine:
+        return False
+    one = len(not_mine) == 1
+    rule()
+    say(paint("  ⚠  A file in the folder I am about to wipe is not one I made:" if one else
+              f"  ⚠  {len(not_mine)} files in the folder I am about to wipe are not ones I made:",
+              BOLD, RED))
+    _say_which_files(not_mine)
+    say("  I cannot tell what is in a file of yours. A wallet, or a backup of one,")
+    say("  is overwritten like anything else, and the coins of a wallet whose only")
+    say(paint("  copy is deleted are lost for good.", BOLD))
+    return yesno("  Delete this file too?" if one else "  Delete these files too?",
+                 default_yes=False)
+
+
+def _say_what_became_of_what_is_not_mine(deleted, kept):
+    if len(deleted) == 1:
+        say("  Deleted that file too, as you asked.")
+    elif deleted:
+        say(f"  Deleted those {len(deleted)} files too, as you asked.")
+    if not kept:
+        return
+    say(paint("  Left the file where it was:" if len(kept) == 1 else
+              f"  Left the {len(kept)} files where they were:", BOLD))
+    _say_which_files(kept)
 
 
 def _say_what_was_only_removed(only_removed):
@@ -1952,16 +1989,24 @@ def _say_where_a_wipe_stops(cut_short, *in_full):
     kept elsewhere. With a .key file in the working folder the account is
     `cut_short` before that promise and says the file gets its own question."""
     key_files = key_files_under(current_workdir())
+    not_mine = files_the_tool_did_not_write(current_workdir())
     if not key_files:
         for line in in_full:
             say(line)
-        return
-    say(cut_short)
-    say("  A word list you keep elsewhere is not touched.")
-    say(paint("  ⚠  A .key file is in this folder too. I ask about it separately."
-              if len(key_files) == 1 else
-              f"  ⚠  {len(key_files)} .key files are in this folder too. "
-              "I ask about them separately.", BOLD, YELLOW))
+    else:
+        say(cut_short)
+        say("  A word list you keep elsewhere is not touched.")
+        say(paint("  ⚠  A .key file is in this folder too. I ask about it separately."
+                  if len(key_files) == 1 else
+                  f"  ⚠  {len(key_files)} .key files are in this folder too. "
+                  "I ask about them separately.", BOLD, YELLOW))
+    if not_mine:
+        say(paint("  ⚠  1 file in this folder is not one I made. I ask about it separately."
+                  if len(not_mine) == 1 else
+                  f"  ⚠  {len(not_mine)} files in this folder are not ones I made. "
+                  "I ask about them", BOLD, YELLOW))
+        if len(not_mine) > 1:
+            say(paint("  separately.", BOLD, YELLOW))
 
 
 def _say_ram_mode_clears_anyway():

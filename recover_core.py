@@ -514,6 +514,44 @@ def key_files_under(workdir):
                   if _is_a_key_file(path))
 
 
+_LEFT_BY_A_FILE_MANAGER = (".DS_Store", "Thumbs.db", "desktop.ini")
+
+
+def _working_file_names():
+    return {"hash.txt", "runlog.txt", "rockyou.txt", "rockyou.txt.tar.gz",
+            "my-attacks.sh", "my-attacks.bat", CHUNK_LIST, DETAIL_LOG, PREFS_FILE,
+            FRAG_RULE_FILE, FRAG_BASES_FILE, FRAG_ENDINGS_FILE, MASK_FILE, TYPED_MASK_FILE,
+            MULTIBIT_WORDLIST, LAYOUT_CHUNKS, LAYOUT_CHUNKS_TYPED, LAYOUT_WORDS,
+            AFFIX_RULE_FILE, WORKSHOP_RULE_FILE, DELTA_FILE, BAKED_LIST,
+            *STORED_CHUNK_LISTS.values(), *_LEFT_BY_A_FILE_MANAGER}
+
+
+def _is_a_working_file(path, workdir):
+    where = path.relative_to(workdir).parts
+    if len(where) == 1:
+        return where[0] in _working_file_names()
+    return where[0] in (RUNS_DIR, HASHCAT_CACHE, HASHCAT_PROFILE)
+
+
+def files_the_tool_did_not_write(workdir):
+    """The files a wipe of `workdir` would destroy that this tool never
+    made, in the order of their paths: anything under a name it does not
+    write, and anything in a folder that is not one of its own. A wallet can
+    be kept under many names (multibit.wallet, wallet.dat, an export with no
+    password saved as text), and no test of a file's contents knows them all,
+    so a wipe asks about every such file.
+
+    The key files are left out, since the wipe asks about those on their
+    own, and so is a link, which a wipe removes without touching what it
+    leads to. A folder the wipe refuses is not searched."""
+    if unsafe_wipe_target(workdir):
+        return []
+    workdir = Path(workdir)
+    return sorted(path for _, files in _folders_under(workdir) for path in files or ()
+                  if not _is_a_link(path) and not _is_a_key_file(path)
+                  and not _is_a_working_file(path, workdir))
+
+
 # hashcat keeps files of its own: the kernels it compiled, an entry for each
 # word list it read (the list's name, its size and a hash of its contents) and
 # a folder for each session. They sit in hashcat's own folders, where a wipe of
@@ -660,7 +698,7 @@ __all__ = [
     "ram_workdir_base", "ram_workdir", "in_ram_mode", "current_workdir", "secure_delete", "SHRED_BLOCK",
     "UnsafeWorkdir",
     "unsafe_wipe_target", "wipe_workdir", "files_a_wipe_only_removes", "left_behind",
-    "key_files_under",
+    "key_files_under", "files_the_tool_did_not_write",
     "network_reachable", "PROBE_HOSTS", "ROUTE_PROBES", "forbid_core_dumps",
     "folder_open_to_others", "FOLDER_IGNORES_PERMISSIONS", "FOLDER_OUTSIDE_HOME",
     "sync_service_for", "SYNC_FOLDER_NAMES",
@@ -2990,6 +3028,7 @@ def _rule_phrase(rule_file):
 
 
 CHUNK_LIST = "frags.txt"
+BAKED_LIST = "shape-baked.txt"
 
 
 def _is_the_chunk_list(path):

@@ -141,9 +141,13 @@ and asks whether to delete that too. Enter keeps it, whatever Enter did at the
 question before: the working files go, and the `.key` file stays where it was,
 in a `tmp/` that holds nothing else. It goes only when you type `y` there.
 The step covers any file with `.key` in its name, and any file that starts the
-way a MultiBit key export does under another name. It does not cover other
-files you put in `tmp/` yourself, which go with the rest. Keeping your `.key`
-copy outside `tmp/` avoids the question altogether.
+way a MultiBit key export does under another name. Keeping your `.key` copy
+outside `tmp/` avoids the question altogether.
+
+Any other file in `tmp/` that the tool did not write gets the same treatment
+in a second step: a `multibit.wallet`, a `wallet.dat`, an export with no
+password saved as text, a word list you copied in. The tool knows its own
+files by name, names the rest, and deletes them only when you type `y`.
 
 A file can have a second name in another folder (a hard link). The two names
 are one file, so overwriting it in `tmp/` would destroy it under the other name

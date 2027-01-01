@@ -2230,6 +2230,65 @@ class AKeyFileKeptInTheWorkingFolderTests(FlowHarness):
         self.assertFalse(self.work.exists())
 
 
+class AFileTheToolDidNotWriteInTheWorkingFolderTests(FlowHarness):
+    """A wipe overwrites everything in the working folder. A wallet file its
+    owner put there under a name no key file has goes only on a typed yes."""
+
+    def setUp(self):
+        super().setUp()
+        self.patch("_do_wipe", THE_WIPE_ITSELF)
+        self.work = Path.cwd() / "tmp"
+        self.work.mkdir()
+        os.chdir(self.work)
+        self.patch("current_workdir", lambda: self.work)
+        self.patch("in_ram_mode", lambda: False)
+        self.patch("hashcat_files_are_here", lambda: True)
+        Path("hash.txt").write_text("$multibit$1*aa*bb\n")
+        self.wallet = self.work / "multibit.wallet"
+        self.wallet.write_bytes(b"the only copy")
+        recover_ui.save_prefs({})
+
+    def _wipe_answering(self, *answers):
+        self.drive(["y", *answers])
+        return recover_ui._offer_wipe(default_yes=False, reason="  Stopping for now.")
+
+    def test_the_offer_says_such_a_file_is_there(self):
+        self._wipe_answering("")
+        self.assertIn("1 file in this folder is not one I made", self.prose())
+
+    def test_enter_keeps_it_and_wipes_the_rest(self):
+        self._wipe_answering("")
+        self.assertEqual(os.listdir(self.work), ["multibit.wallet"])
+        self.assertEqual(self.wallet.read_bytes(), b"the only copy")
+        self.assertIn("multibit.wallet", self.screen())
+        self.assertIn("Left the file where it was", self.prose())
+
+    def test_it_goes_only_on_a_yes_to_its_own_question(self):
+        self._wipe_answering("y")
+        self.assertFalse(self.work.exists())
+        self.assertIn("Deleted that file too, as you asked", self.prose())
+
+    def test_a_key_file_beside_it_gets_its_own_question_first(self):
+        key = self.work / "mywallet.key"
+        key.write_text("x")
+        self._wipe_answering("", "")
+        self.assertEqual(sorted(os.listdir(self.work)), ["multibit.wallet", "mywallet.key"])
+        prose = self.prose()
+        self.assertLess(prose.index("Delete this .key file too?"),
+                        prose.index("Delete this file too?"))
+
+    def test_the_working_files_counted_as_wiped_leave_it_out(self):
+        self._wipe_answering("y")
+        self.assertIn("Wiped 2 working file(s).", self.prose())
+
+    def test_every_line_fits_an_80_column_terminal(self):
+        (self.work / ("a-long-name-" * 4 + ".zip")).write_text("x")
+        self._wipe_answering("")
+        for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+            if str(self.work) not in line:
+                self.assertLessEqual(len(line), 80, line)
+
+
 class CameraGateTests(FlowHarness):
     def test_the_gate_asks_about_clipboard_history_and_sync(self):
         self.drive(["y"] * len(recover_ui.CAMERA_CHECKS))

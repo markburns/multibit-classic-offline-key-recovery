@@ -55,7 +55,7 @@ keyboard. A yes, or a "not sure", brings three more questions.
    as apply: the keyboard you set the password on, the one you have typed it
    on since, and what either computer was set up for. The screen lists 24
    common places to pick by number or name. Any other country, language or
-   layout name works too, from the 653 layouts the tool knows: `japan`,
+   layout name works too, from the 663 layouts the tool knows: `japan`,
    `polish qwertz`, `turkish f`, `bepo`. A name that fits several layouts
    lists them to choose from. Enter on its own takes the 32 commonest
    layouts, each against every other.
@@ -93,7 +93,7 @@ The number row and the symbol keys are tried as what those keys type under the
 mix-ups you picked, along with the digits and symbols themselves.
 
 If none of that matches it offers to try the keyboards you picked against
-each of the 653 layouts, both ways round. Picking three layouts makes about
+each of the 663 layouts, both ways round. Picking three layouts makes about
 3,900 mix-ups, so the cost grows with how many you pick, and the size of the
 catalogue adds little. With that many mix-ups the common words are left out,
 because retyping each of them for every mix-up would make millions of lines
@@ -128,7 +128,7 @@ reading.
 
 ## The layouts
 
-There are 653. Thirty-two are the common layout of a country or language and
+There are 663. Thirty-two are the common layout of a country or language and
 were checked by hand:
 
 US English, US International, UK English, UK English (Mac), German, German
@@ -138,7 +138,7 @@ Italian (older Mac, QZERTY), Portuguese, Brazilian (ABNT2), Swedish and
 Finnish, Norwegian, Danish, Czech (QWERTZ), Hungarian, Turkish (Q), Canadian
 French, Russian, Ukrainian, Greek, Hebrew, Dvorak and Colemak.
 
-The other 621 are the rest of
+The other 631 are the rest of
 [xkeyboard-config](https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config)
 2.46, the layout data Linux uses: every layout and variant it lists, from
 Japanese, Polish, Arabic and Thai to BÉPO, Neo and Workman. They are in
@@ -153,12 +153,11 @@ table was compared with it key by key. Three keys follow Windows where the two
 differ, and [`keyboard_layouts.py`](../keyboard_layouts.py) says which. Their
 AltGr level is written by hand from the Windows and Mac layouts.
 
-The 621 are xkeyboard-config's tables as they stand, at all three levels, and
+The 631 are xkeyboard-config's tables as they stand, at all three levels, and
 nobody has compared them with Windows or macOS one by one. Where Windows gives
 a layout of the same name different keys, the tool follows Linux. A keyboard
 with more than the usual 48 character keys loses the extra ones, such as the
-yen and `ro` keys of a Japanese keyboard. Ten layouts are left out because
-they put characters on fewer than 36 of the 48 keys.
+yen and `ro` keys of a Japanese keyboard.
 
 [`test_keyboard_layouts.py`](../test_keyboard_layouts.py) and
 [`test_keyboard_layouts_more.py`](../test_keyboard_layouts_more.py) hold the

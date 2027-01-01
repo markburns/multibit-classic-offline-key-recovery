@@ -1080,14 +1080,14 @@ class AWrapTooLongForARuleTests(FlowHarness):
         self._hashcat_runs_to_its_end()
         self.assertIsNone(recover_ui._run_built("hashcat", self._built(), "x"))
         log = Path("runlog.txt").read_text(encoding="utf-8")
-        self.assertIn(f"no match tried=54 left_out={self.too_long}", log)
+        self.assertIn(f"no match tried=54 left_out={self.too_long * 2}", log)
 
     def test_the_history_says_ways_were_left_out_of_a_batch_that_found_nothing(self):
         self._hashcat_runs_to_its_end()
         recover_ui._run_built("hashcat", self._built(), "x")
         self.said.clear()
         recover_ui._show_history()
-        self.assertIn(f"no match ({self.too_long} ways too long for hashcat were left out)",
+        self.assertIn(f"no match ({self.too_long * 2} guesses too long for hashcat were left out)",
                       self.prose())
 
     def test_a_batch_with_nothing_left_out_is_logged_as_it_always_was(self):
@@ -1104,6 +1104,37 @@ class AWrapTooLongForARuleTests(FlowHarness):
             self.assertEqual(built["size"], 1 * 3, shape)
             self.assertEqual(recover_ui._node_cost((tuple(shape), 0), "frags.txt", "words.txt"),
                              (built["size"], "rules"), shape)
+
+    def test_the_run_log_keeps_the_guesses_a_long_chunk_took_out_of_two_lists(self):
+        Path("frags.txt").write_text("hunter\n" + "x" * 32 + "\n")
+        Path("words.txt").write_text("sunshine\ndragon\nlondon\n")
+        self._hashcat_runs_to_its_end()
+        for shape in ([("chunks",), ("list",)], [("list",), ("chunks",)]):
+            built = recover_ui._compile_built(shape, "frags.txt", "words.txt")
+            recover_ui._run_built("hashcat", built, "x")
+        log = Path("runlog.txt").read_text(encoding="utf-8")
+        self.assertEqual(log.count("no match tried=54 left_out=3\n"), 2)
+
+    def test_two_big_lists_glued_whole_leave_nothing_out(self):
+        self.patch("WORKSHOP_RULE_CAP", 1, obj=sys.modules[recover_ui.compile_attempt.__module__])
+        Path("frags.txt").write_text("hunter\n" + "x" * 32 + "\n")
+        Path("words.txt").write_text("sunshine\ndragon\nlondon\n")
+        built = recover_ui._compile_built([("chunks",), ("list",)], "frags.txt", "words.txt")
+        self.assertEqual(built["args"][:2], ["-a", "1"])
+        self.assertEqual(built["guesses_left_out"], 0)
+
+    def test_the_first_run_logs_what_a_long_chunk_took_out_of_its_rule_batches(self):
+        Path("frags.txt").write_text("hunter\nHunter\n" + "x" * 32 + "\n")
+        Path("words.txt").write_text("sunshine\ndragon\n")
+        given = {}
+        self.patch("run_attack", lambda hashcat, args, *a, left_out=0, **k:
+                   given.__setitem__(tuple(args), left_out))
+        self.patch("pause", lambda *a, **k: None)
+        recover_ui._run_the_common_shapes("hashcat", "frags.txt", "words.txt")
+        rule = recover_ui.FRAG_RULE_FILE
+        self.assertEqual(given[("-a", "0", "words.txt", "-r", rule)], 1 * 2)
+        self.assertEqual(given[("-a", "0", "frags.txt", "-r", rule)], 1 * 3)
+        self.assertEqual(given[("-a", "0", "frags.txt")], 0)
 
     def test_two_lists_with_nothing_a_rule_can_carry_are_never_queued(self):
         Path("frags.txt").write_text("x" * 32 + "\n")

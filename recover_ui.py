@@ -1963,7 +1963,8 @@ def _run_plan(hashcat, plan, frags_for_bake, interruptible=False, quiet=False, o
         args = ["-a", "0", wf, "-r", FRAG_RULE_FILE]
         return run_attack(hashcat, args, f"Shape: {plan['desc']}.",
                           plan["count"], confirm=False, interruptible=interruptible,
-                          quiet=quiet, on_progress=on_progress)
+                          quiet=quiet, on_progress=on_progress,
+                          left_out=_guesses_a_long_chunk_takes_out(wf, wf))
 
     bake = plan["bake"]
     base_words = Path(frags_for_bake).read_text(encoding="utf-8").splitlines()
@@ -2274,12 +2275,20 @@ def _affix_compile(segments, word_index, frags, wordlist, common, chunk_bases=No
     src = _slot_source(segments[word_index], frags, wordlist, common)
     around = _affix_chunk_words(frags, chunk_bases)
     count = write_affix_rules(prefix, suffix, around, AFFIX_RULE_FILE, WORKSHOP_RULE_CAP)
+    left_out = ways_too_long_to_wrap(prefix, suffix, around)
     return {"kind": "two",
             "args": ["-a", "0", src, "-r", AFFIX_RULE_FILE],
             "size": count * count_lines(src),
             "ways": count,
-            "left_out": ways_too_long_to_wrap(prefix, suffix, around),
+            "left_out": left_out,
+            "guesses_left_out": left_out * count_lines(src),
             "label": _describe_built(segments)}
+
+
+def _guesses_a_long_chunk_takes_out(baked, listed):
+    """How many guesses a batch goes without when the chunks in one file are
+    baked into rules and put beside each line of another."""
+    return count_no_rule_can_carry(baked) * count_lines(listed)
 
 
 def _say_which_ways_to_wrap_are_left_out(built):
@@ -2329,7 +2338,14 @@ def _compile_built(segments, frags, wordlist, chunk_bases=None):
         def part(seg):
             return list_part(_slot_source(seg, frags, wordlist, common), _slot_label(seg))
         args, size, label = compile_attempt(part(segments[0]), part(segments[1]))
-        return {"kind": "two", "args": args, "size": size, "label": label}
+        left_out = 0
+        if "-r" in args:
+            listed = args[2]
+            sources = [_slot_source(seg, frags, wordlist, common) for seg in segments]
+            baked = next((source for source in sources if source != listed), listed)
+            left_out = _guesses_a_long_chunk_takes_out(baked, listed)
+        return {"kind": "two", "args": args, "size": size, "label": label,
+                "guesses_left_out": left_out}
 
     # one dictionary word wrapped by chunks (+ symbols / text): keep that word's
     # list as the source and bake the wrap into rules
@@ -2678,7 +2694,7 @@ def _run_built(hashcat, built, label, interruptible=False, quiet=False, on_progr
         return run_attack(hashcat, built["args"], label, built["size"],
                           confirm=False, interruptible=interruptible,
                           quiet=quiet, on_progress=on_progress,
-                          left_out=built.get("left_out", 0))
+                          left_out=built.get("guesses_left_out", 0))
     all_searched = True
     for plan in built["plans"]:
         pw = _run_plan(hashcat, plan, built["source"], interruptible=interruptible,
@@ -3183,7 +3199,7 @@ def _outcome_phrase(line):
     if "no match" in low:
         left_out = _parse_field(low, _LEFT_OUT)
         if left_out:
-            return f"no match ({left_out:,} ways too long for hashcat were left out)", DIM
+            return f"no match ({left_out:,} guesses too long for hashcat were left out)", DIM
         return "no match", DIM
     if "stopped by you" in low:
         return "you stopped this one", YELLOW
@@ -3627,7 +3643,10 @@ def _run_the_common_shapes(hashcat, frags, wordlist):
     runnable = [b for b in batches if (frags or not b[1]) and None not in b[0]]
     stopped = 0
     for i, (batch_args, _needs, title, count, example) in enumerate(runnable, 1):
-        pw = run_attack(hashcat, batch_args, f"Batch {i}: {title}", count, example=example)
+        left_out = (_guesses_a_long_chunk_takes_out(frags, batch_args[2])
+                    if FRAG_RULE_FILE in batch_args else 0)
+        pw = run_attack(hashcat, batch_args, f"Batch {i}: {title}", count, example=example,
+                        left_out=left_out)
         if pw:
             return pw
         if pw is DID_NOT_FINISH:

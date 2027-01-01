@@ -660,7 +660,7 @@ __all__ = [
     "ROCKYOU_URL", "ROCKYOU_SHA256", "ROCKYOU_TGZ_SHA256",
     "DETAIL_LOG", "PREFS_FILE", "FRAG_RULE_FILE", "FRAG_BASES_FILE",
     "FRAG_ENDINGS_FILE", "MASK_FILE", "growing_mask_keyspace",
-    "RULE_FUNCTIONS_MAX", "chunks_a_rule_can_carry", "count_a_rule_can_carry",
+    "RULE_FUNCTIONS_MAX", "chunks_a_rule_can_carry", "count_a_rule_can_carry", "count_no_rule_can_carry",
     "rule_functions", "ways_too_long_to_wrap",
     "SMALL_BASE", "MALWARE_PHRASE", "THANKS_CONTACT", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
@@ -1354,6 +1354,12 @@ def chunks_a_rule_can_carry(words_path):
     """The chunks in a file that fit in one hashcat rule."""
     chunks = Path(words_path).read_text(encoding="utf-8").splitlines()
     return [chunk for chunk in chunks if chunk and rule_functions(chunk) <= RULE_FUNCTIONS_MAX]
+
+
+def count_no_rule_can_carry(words_path):
+    """How many chunks in a file are too long for one hashcat rule."""
+    chunks = Path(words_path).read_text(encoding="utf-8").splitlines()
+    return sum(1 for chunk in chunks if rule_functions(chunk) > RULE_FUNCTIONS_MAX)
 
 
 _CARRIED_COUNTS = {}

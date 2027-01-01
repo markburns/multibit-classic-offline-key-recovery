@@ -2718,15 +2718,6 @@ class LongChunkTests(FlowHarness):
         self.assertIn("longer than 31 characters", self.prose())
         self.assertIn("two chunks", self.prose())
 
-    def test_a_chunk_multibit_stored_differently_is_pointed_out_when_it_is_given(self):
-        recover_ui._rebuild_frags(["hunter", "caf\u00e9"], [""])
-        self.assertIn("One of your chunks has a character outside plain", self.prose())
-        self.assertIn("non-Latin pass", self.prose())
-
-    def test_plain_chunks_bring_no_note_about_how_multibit_stored_them(self):
-        recover_ui._rebuild_frags(["hunter"], [""])
-        self.assertNotIn("non-Latin pass", self.prose())
-
     def test_the_first_run_makes_the_non_latin_pass_for_such_a_chunk_unasked(self):
         recover_ui._rebuild_frags(["caf\u00e9"], [""])
         Path("words.txt").write_text("x\n")

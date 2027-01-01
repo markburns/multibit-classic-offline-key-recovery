@@ -1733,6 +1733,9 @@ def _fast_wordmask(args):
     wordlist, mask = rest
     if not Path(wordlist).is_file() or count_lines(wordlist) > SMALL_BASE:
         return args
+    if any(has_non_ascii(word) for word in args):
+        return args          # typed text outside ASCII reaches hashcat as the
+        #                      bytes MultiBit stored (see typed_text_in_a_file)
     try:
         text = Path(wordlist).read_text(encoding="utf-8")
     except UnicodeDecodeError:
@@ -1791,6 +1794,24 @@ def _names_a_file(word):
         return False
 
 
+def _stored_bytes(character):
+    """The bytes MultiBit stored for one typed character. A byte that came in
+    as itself, carried by surrogateescape, stays that byte."""
+    if 0xDC80 <= ord(character) <= 0xDCFF:
+        return bytes([ord(character) - 0xDC00])
+    return multibit_truncate(character)
+
+
+def _mask_in_stored_bytes(mask):
+    """A mask or custom set as hashcat reads it under --hex-charset: each
+    typed character as the hex of the bytes MultiBit stored for it, and each
+    set such as ?d as it is."""
+    return "".join(
+        position if len(position) == 2 and position != "??"
+        else _stored_bytes(position[-1]).hex()
+        for position in _mask_positions(mask))
+
+
 def typed_text_in_a_file(args):
     """The batch as hashcat is given it. A mask holding text somebody typed is
     read from TYPED_MASK_FILE: a command line can be read from the process
@@ -1812,6 +1833,11 @@ def typed_text_in_a_file(args):
     mask = operands[mask_at]
     if _names_a_file(mask) or not any(_holds_typed_text(part) for part in sets + [mask]):
         return args
+    if any(has_non_ascii(part) for part in sets + [mask]):
+        line = ",".join(_mask_in_stored_bytes(part) for part in sets + [mask])
+        Path(TYPED_MASK_FILE).write_text(line + "\n", encoding="ascii")
+        operands[mask_at] = TYPED_MASK_FILE
+        return ["--hex-charset", "-a", mode] + operands
     line = "".join(_in_mask_file(part) + "," for part in sets + [mask])[:-1]
     if "\n" in line or "\r" in line:
         return args
@@ -1944,12 +1970,17 @@ def _current_hash_id():
 
 
 _HASH_MARKER = " ##"
+# Ends the identity of a batch whose typed text went to hashcat as the bytes
+# MultiBit stored. One logged before that searched the text as UTF-8, and
+# does not count as searched.
+_AS_STORED = "~stored"
 
 
 def _batch_signature(args):
     """The runlog identity of a batch: its flags and list contents, tied to the
     wallet it ran against."""
-    return f"{_signature(args)}{_HASH_MARKER}{_current_hash_id()}"
+    typed = [word for word in args if has_non_ascii(word) and not _names_a_file(word)]
+    return f"{_signature(args)}{_HASH_MARKER}{_current_hash_id()}{_AS_STORED if typed else ''}"
 
 
 def _restore_key(args):

@@ -1186,10 +1186,6 @@ class TypedTextInAFileTests(unittest.TestCase):
         recover.typed_text_in_a_file(["-a", "3", "#tag?d"])
         self.assertEqual(self._file(), ["\\#tag?d"])
 
-    def test_text_beyond_ascii_is_written_as_utf8(self):
-        recover.typed_text_in_a_file(["-a", "3", "caf\u00e9?d"])
-        self.assertEqual(Path(recover.TYPED_MASK_FILE).read_bytes(), b"caf\xc3\xa9?d\n")
-
     def test_a_mask_that_is_already_a_file_is_left_alone(self):
         Path(recover.MASK_FILE).write_text("cat?d\n")
         args = ["-a", "3", recover.MASK_FILE]
@@ -1391,6 +1387,45 @@ class AChunkListAsMultiBitStoredItTests(unittest.TestCase):
         self._chunks("caf\u00e9\n")
         args = ["-a", "6", "frags.txt", "?d"]
         self.assertEqual(recover._fast_wordmask(args), args)
+
+
+class TypedTextAsMultiBitStoredItTests(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(d)
+
+    def _line(self):
+        return Path(recover.TYPED_MASK_FILE).read_text(encoding="ascii")
+
+    def test_typed_text_outside_ascii_goes_to_hashcat_as_the_bytes_multibit_stored(self):
+        given = recover.typed_text_in_a_file(["-a", "3", "caf\u00e9?d??"])
+        self.assertEqual(given, ["--hex-charset", "-a", "3", recover.TYPED_MASK_FILE])
+        self.assertEqual(self._line(), "636166e9?d3f\n")
+
+    def test_the_custom_sets_are_written_in_the_same_bytes(self):
+        given = recover.typed_text_in_a_file(["-1", "?l\u00e9", "-a", "6", "words.txt", "\u010d?1"])
+        self.assertEqual(given, ["--hex-charset", "-a", "6", "words.txt", recover.TYPED_MASK_FILE])
+        self.assertEqual(self._line(), "?le9,0d?1\n")
+
+    def test_plain_typed_text_is_written_as_it_always_was(self):
+        given = recover.typed_text_in_a_file(["-a", "3", "cafe?d"])
+        self.assertEqual(given, ["-a", "3", recover.TYPED_MASK_FILE])
+        self.assertEqual(self._line(), "cafe?d\n")
+
+    def test_a_short_list_is_not_folded_into_a_mask_file_with_such_text(self):
+        Path("words.txt").write_text("hunter\n")
+        args = ["-a", "6", "words.txt", "\u00e9?d"]
+        self.assertEqual(recover._fast_wordmask(args), args)
+
+    def test_a_mask_once_searched_as_typed_text_does_not_count_as_searched(self):
+        plain = recover._batch_signature(["-a", "3", "cafe?d"])
+        accented = recover._batch_signature(["-a", "3", "caf\u00e9?d"])
+        self.assertFalse(plain.endswith(recover._AS_STORED))
+        self.assertTrue(accented.endswith(recover._AS_STORED))
+        self.assertEqual(recover.explain_run(accented), recover.explain_run(
+            accented[:-len(recover._AS_STORED)]))
 
 
 class CleanPathTests(unittest.TestCase):

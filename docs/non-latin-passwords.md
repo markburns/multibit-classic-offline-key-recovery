@@ -32,13 +32,17 @@ did (keeping the low byte of each character), and tests those exact bytes with
 hashcat. It tries the parts on their own, then with up to four trailing digits (a
 year or PIN), then with one or two symbols.
 
-Only this pass tries a chunk the way MultiBit stored it. The other batches and
-the search on its own try an accented or non-Latin chunk as you typed it, and
-those bytes cannot open a MultiBit wallet. A "no match" from them therefore
-says nothing about such a chunk: a word from the list beside it, or a chunk on
-each side of a word, has not been tried in MultiBit's form. The tool says so
-when you give such a chunk, and the first run then makes this pass whatever you
-answered at the start.
+Every other batch treats your own text the same way. A chunk with accented
+or non-Latin characters, and exact text you type into a shape, reach hashcat as
+the bytes MultiBit stored, whether the chunk stands alone, beside a word from
+the list, or around one. A batch logged before the tool did this searched the
+typed text, so it runs again. A password found this way can show the stored
+bytes in place of the characters you typed; it opens the wallet all the same.
+
+Two things are still tested as the bytes in the file: the words of a password
+list such as `rockyou.txt`, and anything you run by hand with the scripts from
+"write hashcat scripts". If a word you need has such characters, give it as a
+chunk.
 
 If it finds the password, it shows it to you the way you'd recognise it, and
 handles the mangling for you when you reveal the private key and sweep. The

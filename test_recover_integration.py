@@ -413,6 +413,14 @@ class HashcatIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(found, self._what_hashcat_printed())
         self.assertEqual(found.encode("utf-8", "surrogateescape"), b"sunshinecaf\xe9")
 
+    def test_accented_text_typed_into_a_shape_is_found_as_multibit_stored_it(self):
+        forge_wallet("caf\udce9?42")
+        self._silence_ui()
+        built = ui._compile_built([("lit", "caf\u00e9?"), ("set", "d", 2, 2)], None, None)
+        found = ui._run_built(HASHCAT, built, "x")
+        self.assertIsNotNone(found, self._what_hashcat_printed())
+        self.assertEqual(found.encode("utf-8", "surrogateescape"), b"caf\xe9?42")
+
     def _silence_ui(self):
         said = []
         for name, fn in [("say", lambda m="": said.append(str(m))),

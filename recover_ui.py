@@ -686,7 +686,22 @@ def _rebuild_frags(bases, endings):
     Path(FRAG_BASES_FILE).write_text("\n".join(bases) + "\n", encoding="utf-8")
     Path(FRAG_ENDINGS_FILE).write_text(json.dumps(endings), encoding="utf-8")
     _say_which_chunks_no_rule_can_carry(frags)
+    _say_which_chunks_multibit_stored_differently(bases)
     return frags
+
+
+def _say_which_chunks_multibit_stored_differently(bases):
+    changed = sum(1 for base in bases if has_non_ascii(base))
+    if not changed:
+        return
+    which = ("One of your chunks has" if changed == 1 else f"{changed} of your chunks have")
+    say()
+    say(paint(f"  {which} a character outside plain a-z, 0-9 and symbols.", YELLOW))
+    say("  MultiBit stored such a character as a different byte, and only the")
+    say("  non-Latin pass tries a chunk that way: on its own, with up to four")
+    say("  digits, and with one or two symbols. The other batches and the search")
+    say("  on its own try it as typed, which cannot open a MultiBit wallet, so a")
+    say("  no match from them says nothing about that chunk.")
 
 
 def _say_which_chunks_no_rule_can_carry(frags):
@@ -3599,7 +3614,7 @@ def _run_the_common_shapes(hashcat, frags, wordlist):
             return pw
         if pw is DID_NOT_FINISH:
             stopped += 1
-    if load_prefs().get("nonlatin"):
+    if load_prefs().get("nonlatin") or any(has_non_ascii(base) for base in _load_bases()):
         pw = multibit_nonlatin_fix(hashcat, wordlist)
         if pw:
             return pw

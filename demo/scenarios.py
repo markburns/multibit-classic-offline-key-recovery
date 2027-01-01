@@ -110,7 +110,6 @@ def signing_offline(password):
         Step("Showing up? Press Enter."),
         Step("There yet? Press Enter."),
         Step("Wallet deleted? Press Enter."),
-        Step("Done? Press Enter."),
     ]
 
 

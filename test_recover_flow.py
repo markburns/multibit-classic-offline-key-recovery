@@ -1712,15 +1712,15 @@ class SignWalkthroughTests(FlowHarness):
         self.assertIn("block explorer", s)
         self.assertIn("confirmations", s)
 
-    def test_this_machine_stays_offline_until_the_sweep_has_confirmed(self):
+    def test_the_wallet_made_from_the_key_is_deleted_once_the_sweep_has_confirmed(self):
         s = self._broadcast()
-        self.assertLess(s.index("confirmations"), s.index("safe to turn wifi back on here"))
+        self.assertLess(s.index("confirmations"),
+                        s.index("delete the wallet you made from the key"))
 
-    def test_the_wallet_made_from_the_key_is_deleted_before_reconnecting(self):
-        s = self._broadcast()
-        self.assertIn("delete the wallet you made from the key", s)
-        self.assertLess(s.index("delete the wallet you made from the key"),
-                        s.index("safe to turn wifi back on here"))
+    def test_the_broadcast_step_does_not_say_to_reconnect(self):
+        # this process still holds the key and the password, and the working
+        # folder has not been offered for wiping yet
+        self.assertNotIn("wifi", self._broadcast())
 
     def test_broadcasting_no_longer_offers_to_put_this_machine_online(self):
         self.assertNotIn("broadcast from this machine", self._broadcast())
@@ -2148,6 +2148,30 @@ class PaperCopyTests(FlowHarness):
     def test_on_this_machine_a_checked_paper_lets_enter_wipe_at_the_end(self):
         self._sweep_here([self.FOUND, ""])
         self.assertEqual(self.wiped, [1])
+
+    def test_on_this_machine_reconnecting_comes_last_after_the_wipe(self):
+        self._sweep_here([self.FOUND, ""])
+        prose = self.prose()
+        self.assertLess(prose.index("Now I wipe my working folder"),
+                        prose.index("Close this window before you turn wifi back on"))
+        self.assertIn("the key and the password stay in this program's memory", prose)
+        self.assertNotIn("still here", prose)
+
+    def test_a_folder_left_unwiped_is_named_before_reconnecting(self):
+        self._sweep_here(["", ""])
+        prose = self.prose()
+        self.assertIn("My working folder is still here", prose)
+        self.assertLess(prose.index("My working folder is still here"),
+                        prose.index("Close this window before you turn wifi back on"))
+
+    def test_revealing_from_a_key_file_alone_ends_the_same_way(self):
+        self.patch("current_workdir", lambda: None)
+        self.patch("sign_walkthrough", lambda: None)
+        self.patch("broadcast_step", lambda: None)
+        self.drive([])
+        recover_ui._show_key_and_guide(FORGED_KEY + " 2020-01-01")
+        self.assertIn("Close this window before you turn wifi back on", self.prose())
+        self.assertNotIn("still here", self.prose())
 
     def test_on_this_machine_an_unchecked_paper_keeps_the_folder_on_enter(self):
         self._sweep_here(["", ""])

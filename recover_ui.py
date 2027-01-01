@@ -1542,10 +1542,11 @@ def _show_key_and_guide(wif, pw=None):
     sign_walkthrough()
     broadcast_step()
     closing_note()
-    if pw:
-        _offer_wipe_now_it_is_found(
-            paper_checked,
-            paint("  The coins are on their way, so nothing here is needed now.", BOLD))
+    wiped = bool(pw) and _offer_wipe_now_it_is_found(
+        paper_checked,
+        paint("  The coins are on their way, so nothing here is needed now.", BOLD))
+    when_to_reconnect(folder_is_still_here=bool(pw) and not wiped
+                      and current_workdir() is not None)
 
 
 def _must_confirm(question, *advice):
@@ -1636,9 +1637,10 @@ def sign_walkthrough():
 
 def broadcast_step():
     """The last step, paced. The signed transaction carries no key, so the
-    online device that wrote it can send it. This machine stays offline until
-    the coins have confirmed, and the wallet made from the key is deleted
-    before it reconnects, because that wallet's file still holds the key."""
+    online device that wrote it can send it. This machine stays offline
+    throughout, and once the coins have confirmed the wallet made from the key
+    is deleted, because that wallet's file still holds the key. When to go
+    back online is said last of all, by when_to_reconnect."""
     rule()
     say(paint("  BROADCAST - the signed transaction holds no key, so this part is safe.", BOLD))
     say("  Take the stick back to the online device, load the signed file into the")
@@ -1650,7 +1652,19 @@ def broadcast_step():
     say("  Now delete the wallet you made from the key on this machine (Electrum:")
     say("  File ▸ Delete). Its file still holds the key.")
     pause("  Wallet deleted? Press Enter. ")
-    pause("  Safe to turn wifi back on here now. Done? Press Enter. ")
+
+
+def when_to_reconnect(folder_is_still_here):
+    """The last thing said once a key has been shown. Until this process ends
+    it holds the key and the password, so going back online waits for that."""
+    rule()
+    if folder_is_still_here:
+        say(paint("  ⚠  My working folder is still here, and it can find the password", BOLD, YELLOW))
+        say(paint("  again in seconds.", BOLD, YELLOW))
+        say("  Wipe it before this machine goes online, or keep the machine offline.")
+    say("  Until this window closes, the key and the password stay in this program's")
+    say("  memory.")
+    say(paint("  Close this window before you turn wifi back on.", BOLD))
 
 
 def reveal_standalone():

@@ -108,10 +108,20 @@ the helper finds it first. Version 8 fixed security bugs in how hashcat reads
 its files, and it is the first that can safely carry on a batch you stopped.
 [More on why, and how to check the download](docs/trust.md#hashcat-is-the-part-you-have-to-check-yourself).
 
-**2. Download this folder** from
-<https://github.com/markburns/multibit-classic-offline-key-recovery>
-(green "Code" button → Download ZIP, then unzip). Type or check that address
-yourself. No other site or account publishes this tool.
+**2. Download this folder** from the releases page,
+<https://github.com/markburns/multibit-classic-offline-key-recovery/releases>:
+under the newest release, "Source code (zip)", then unzip. Type or check that
+address yourself. No other site or account publishes this tool.
+
+A release is a fixed copy, where the green "Code" button gives whatever was
+last changed. For release `v1.0.0` the zip's SHA-256 is
+
+```
+5cb9132f79e1e6e4806eeff348b50b15254d61fb5fe807253e9e2a4dad1c64ab
+```
+
+(`shasum -a 256` on a Mac, `sha256sum` on Linux, `certutil -hashfile … SHA256`
+on Windows). [What that check does and does not show](docs/trust.md#get-it-from-the-one-place-it-is-published).
 
 **3. Run the helper:**
 

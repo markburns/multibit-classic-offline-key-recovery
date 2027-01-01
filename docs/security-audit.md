@@ -95,8 +95,8 @@ password. What it found was around the code: nothing said where the tool is
 published or warned about people who offer to help, the gate before a secret
 did not notice tmux, an editor's terminal or an AI agent's shell, a wipe
 deleted wallet files kept under other names, and the tool said to reconnect
-before it had offered to wipe. Those are fixed. There is still no signed
-release, so a download is whatever `main` holds.
+before it had offered to wipe. Those are fixed. A release, `v1.0.0`, followed
+it, so there is a fixed copy to download. Its tag is not signed.
 Two things stay open: nothing stops two copies of the tool from sharing a
 working folder, and the fingerprint the tool keeps of hashcat covers a
 launcher and none of the code it loads.
@@ -1674,12 +1674,22 @@ not run: nothing in this review changes what reaches hashcat.
 
 | #   | What                                                                                                                                                                       | Why                                                                                             |
 |-----|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------|
-| 29  | There is no signed tag or release, so finding 101 is closed only as far as an address closes it.                                                                           | It needs the author's signing key.                                                              |
+| 29  | There is a release, `v1.0.0`, and its tag is not signed.                                                                                                                   | Signing needs the author's key.                                                                 |
 | 42  | Capture the tool cannot see: Windows Recall, a screen-capture app, a terminal that logs its sessions, and the terminals of finding 103 when their variable has been unset. | Not detectable in general. The gate asks, and the trust guide names them.                       |
 | 107 | An AI coding agent in the author's checkout can read the real working folder.                                                                                              | A deny rule in the repository, or a separate clone for real recoveries, is the author's choice. |
 
 The open lists of the eighth pass and the ninth review stand as well: 23, 46,
 47, 96 and 100.
+
+The author published release `v1.0.0` the same day, at `b6b4d98`, the merge of
+this review's commits. Its source zip was downloaded and unpacked to exactly
+the files of that commit. The README now sends a person to the releases page
+and gives the zip's SHA-256, and the trust guide says what that check shows.
+The tag is a plain one, not signed, and the merge commit carries GitHub's own
+signature, which says it was made on github.com and nothing about by whom. So
+finding 101 is closed as far as a fixed, named copy closes it, and finding 29
+stays open for the signature. The hand-off screen still prints the
+repository's address and not the releases page.
 
 ## What the review confirmed is already correct
 

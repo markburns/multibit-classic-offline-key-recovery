@@ -48,8 +48,9 @@ keyboard types (a bell character) between `hunter` and `2`.
 ## Part 1. The offline check
 
 Start Tails normally, connected to a network. Download this tool in Tor Browser
-(`Code ▸ Download ZIP` on the repository page), extract it, and copy the two
-forged wallets into its folder. Open a terminal in that folder.
+(the newest release's "Source code (zip)" on the repository's releases page),
+extract it, and copy the two forged wallets into its folder. Open a terminal
+in that folder.
 
 | #   | Do                                           | Should happen                                        |
 |-----|----------------------------------------------|------------------------------------------------------|

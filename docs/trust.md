@@ -178,8 +178,26 @@ give it your `.key` file and your password. The tool prints this address when
 it hands over to a clean machine, so that the copy you fetch there is not one a
 search engine chose.
 
-There is no signed release yet, so a download is whatever `main` held at that
-moment. The next section is how to pin what you run to what was read.
+Download a release, not the green "Code" button's ZIP, which is whatever
+`main` held at that moment. Release `v1.0.0` is commit `b6b4d98`, the one the
+[tenth review](security-audit.md#tenth-review) ended at. On 2027-01-01 its
+"Source code (zip)" unpacked to exactly the files of that commit, and had the
+SHA-256
+
+```
+5cb9132f79e1e6e4806eeff348b50b15254d61fb5fe807253e9e2a4dad1c64ab
+```
+
+and its `tar.gz` had
+`7d98a84e956374a234904e4f486cc8d72790c95bd62fa7f0aaf7fa430946c27b`.
+
+A matching value shows that your download is the file that was checked, whole
+and unchanged. It does not show more than that. The value is published in the
+same repository as the file, so someone who controlled the account could
+change both, and the tag is not signed with a key of the author's. GitHub
+makes these archives when they are asked for and does not promise that their
+bytes stay the same for ever, so a value that differs is a reason to stop and
+look, and the check that settles it is the next section's: the commit.
 
 ## Run the commit you read
 

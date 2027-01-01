@@ -3910,6 +3910,14 @@ class KeyboardsOfThisComputerTests(unittest.TestCase):
         self.assertIsInstance(found, list)
         self.assertTrue(all(recover.keyboard_layouts.is_layout(ident) for ident in found))
 
+    @unittest.skipUnless(sys.platform == "win32", "only Windows has a registry")
+    def test_the_layouts_windows_has_loaded_are_read_from_its_registry(self):
+        ids = recover.windows_keyboard_ids()
+        self.assertTrue(ids)
+        for number in ids:
+            self.assertRegex(number, r"\A[0-9A-Fa-f]{8}\Z")
+        self.assertTrue(recover.keyboard_layouts.layouts_for_windows_ids(ids))
+
     def test_a_system_whose_settings_cannot_be_read_gives_none(self):
         def broken(*args):
             raise OSError("no such settings")

@@ -8,6 +8,7 @@ the tests replace those with a scripted queue and a capture, and stub the heavy
 actions (search, build, sweep) to record that they were reached.
 """
 
+import base64
 import builtins
 import json
 import os
@@ -25,6 +26,8 @@ from test_recover_core import restore_file_recording
 # The private key 1 in WIF, a public test value: it passes the Base58Check test
 # the key display applies, and controls nothing anyone would keep coins on.
 FORGED_KEY = "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn"
+
+THE_WIPE_ITSELF = recover_ui._do_wipe
 
 class FlowHarness(unittest.TestCase):
     def setUp(self):
@@ -1767,6 +1770,52 @@ class PaperCopyTests(FlowHarness):
         recover_ui._offer_wipe(default_yes=False, reason="  Stopping for now.")
         for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
             self.assertLessEqual(len(line), 80, line)
+
+
+class AKeyFileKeptInTheWorkingFolderTests(FlowHarness):
+    """On the way to a clean machine the working folder is wiped, and the next
+    thing said is to put the .key file on a USB stick. A .key file kept in
+    that folder has to be there still."""
+
+    FOUND = "CARRYME123"
+
+    def setUp(self):
+        super().setUp()
+        self.patch("_do_wipe", THE_WIPE_ITSELF)
+        self.work = Path.cwd() / "tmp"
+        self.work.mkdir()
+        os.chdir(self.work)
+        self.patch("current_workdir", lambda: self.work)
+        self.patch("in_ram_mode", lambda: False)
+        self.patch("hashcat_files_are_here", lambda: True)
+        self.patch("camera_warning", lambda what: True)
+        Path("hash.txt").write_text("$multibit$1*aa*bb\n")
+        self.key = self.work / "mywallet.key"
+        self.key.write_bytes(base64.encodebytes(b"Salted__" + bytes(8) + bytes(range(96))))
+        recover_ui.save_prefs({"sweep_where": recover_ui.SWEEP_TAILS,
+                               "winner": {"args": ["-a", "0", "w.txt"], "near": 0,
+                                          "signature": "-a 0 w.txt"}})
+
+    def _typed_back_then(self, *answers):
+        self.drive([self.FOUND, *answers])
+        recover_ui.win(self.FOUND)
+
+    def test_enter_all_the_way_wipes_the_folder_and_keeps_the_key_file(self):
+        as_it_was = self.key.read_bytes()
+        self._typed_back_then("", "")
+        self.assertEqual(os.listdir(self.work), ["mywallet.key"])
+        self.assertEqual(self.key.read_bytes(), as_it_was)
+
+    def test_the_key_file_is_asked_about_before_the_usb_stick_is_mentioned(self):
+        self._typed_back_then("", "")
+        prose = self.prose()
+        self.assertLess(prose.index("Delete this .key file too?"),
+                        prose.index("Put your .key file on a USB stick"))
+        self.assertIn("Left the .key file where it was", prose)
+
+    def test_it_goes_only_on_a_yes_to_its_own_question(self):
+        self._typed_back_then("", "y")
+        self.assertFalse(self.work.exists())
 
 
 class CameraGateTests(FlowHarness):

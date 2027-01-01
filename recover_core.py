@@ -378,11 +378,12 @@ def unsafe_wipe_target(workdir):
     return any(target in anchor.parents for anchor in (HERE, launch))
 
 
-def wipe_workdir(workdir):
+def wipe_workdir(workdir, keep=()):
     """Shred every file under `workdir` (overwrite then unlink) and remove the
     tree. Returns the count of files removed, or -1 if `workdir` is not a safe
     dedicated working folder (see unsafe_wipe_target) and nothing was touched.
-    Idempotent: a missing directory is zero. The caller must not be inside
+    Idempotent: a missing directory is zero. A path in `keep` is left as it
+    is, and so is each folder above it. The caller must not be inside
     `workdir` (chdir out first), or the directory itself can't be removed on
     some systems."""
     workdir = Path(workdir)
@@ -390,7 +391,7 @@ def wipe_workdir(workdir):
         return 0
     if unsafe_wipe_target(workdir):
         return -1
-    return _shred_tree(workdir)
+    return _shred_tree(workdir, keep)
 
 
 def _folders_under(top):
@@ -420,16 +421,18 @@ def _folders_under(top):
         yield folder, files
 
 
-def _shred_tree(top):
+def _shred_tree(top, keep=()):
     """Shred every file under the folder `top` and remove its folders, `top`
     included. A link is removed and never followed, whether it is inside
-    `top` or is `top`. Returns how many files and links went."""
+    `top` or is `top`. A path in `keep` stays, and so the folders above it
+    stay too. Returns how many files and links went."""
     if _is_a_link(top):
         return int(secure_delete(top))
     removed, emptied = 0, []
     for folder, files in _folders_under(top):
         emptied.append(folder)
-        removed += sum(1 for path in files or () if secure_delete(path))
+        removed += sum(1 for path in files or ()
+                       if path not in keep and secure_delete(path))
     for folder in reversed(emptied):
         try:
             folder.rmdir()
@@ -438,23 +441,70 @@ def _shred_tree(top):
     return removed
 
 
-def files_a_wipe_only_removes(workdir):
+def files_a_wipe_only_removes(workdir, keep=()):
     """How many files a wipe of `workdir` will remove without overwriting,
     each for having a second name (_has_a_second_name). A folder the wipe
-    refuses is not searched."""
+    refuses is not searched, and a path in `keep` is not removed at all."""
     if unsafe_wipe_target(workdir):
         return 0
-    return sum(1 for _, files in _folders_under(workdir)
-               for path in files or () if _has_a_second_name(path))
+    return sum(1 for _, files in _folders_under(workdir) for path in files or ()
+               if path not in keep and _has_a_second_name(path))
 
 
-def left_behind(folder):
-    """How many things a wipe of `folder` did not remove: each file still
-    under it, each link (which is not gone into), and each folder that cannot
-    be listed, which counts once for whatever it holds."""
+def left_behind(folder, kept=()):
+    """How many things a wipe of `folder` did not remove and was not told to
+    keep: each file still under it, each link (which is not gone into), and
+    each folder that cannot be listed, which counts once for whatever it
+    holds."""
     if _is_a_link(folder):
         return 1
-    return sum(1 if files is None else len(files) for _, files in _folders_under(folder))
+    return sum(1 if files is None else len([path for path in files if path not in kept])
+               for _, files in _folders_under(folder))
+
+
+KEY_FILE_NAME_HOLDS = ".key"
+_KEY_EXPORT_OPENS_WITH = b"U2FsdGVkX1"      # 'Salted__' in base64
+_KEY_EXPORT_HEAD = 4096
+_UTF8_BYTE_ORDER_MARK = b"\xef\xbb\xbf"
+
+
+def _opens_as_a_key_export(path):
+    """True for a file that starts as a MultiBit Classic key export does,
+    whatever it is called. Only its start is read: the word list that shares
+    the folder is over a hundred megabytes."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(_KEY_EXPORT_HEAD)
+    except OSError:
+        return False
+    if head.startswith(_UTF8_BYTE_ORDER_MARK):
+        head = head[len(_UTF8_BYTE_ORDER_MARK):]
+    return b"".join(head.split()).startswith(_KEY_EXPORT_OPENS_WITH)
+
+
+def _is_a_key_file(path):
+    try:
+        regular = stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+    if not regular or _is_a_link(path):
+        return False
+    return KEY_FILE_NAME_HOLDS in path.name.lower() or _opens_as_a_key_export(path)
+
+
+def key_files_under(workdir):
+    """The wallet key files a wipe of `workdir` would destroy, in the order of
+    their paths: each file with .key in its name, and each that starts as a
+    key export does under any other name. None of them is a working file, and
+    nothing here can tell a copy from the only one there is, so a wipe asks
+    about them on their own.
+
+    A link is left out, since a wipe removes the link and leaves what it
+    leads to. A folder the wipe refuses is not searched."""
+    if unsafe_wipe_target(workdir):
+        return []
+    return sorted(path for _, files in _folders_under(workdir) for path in files or ()
+                  if _is_a_key_file(path))
 
 
 # hashcat keeps files of its own: the kernels it compiled, an entry for each
@@ -603,6 +653,7 @@ __all__ = [
     "ram_workdir_base", "ram_workdir", "in_ram_mode", "current_workdir", "secure_delete", "SHRED_BLOCK",
     "UnsafeWorkdir",
     "unsafe_wipe_target", "wipe_workdir", "files_a_wipe_only_removes", "left_behind",
+    "key_files_under",
     "network_reachable", "PROBE_HOSTS", "ROUTE_PROBES", "forbid_core_dumps",
     "folder_open_to_others", "FOLDER_IGNORES_PERMISSIONS", "FOLDER_OUTSIDE_HOME",
     "sync_service_for", "SYNC_FOLDER_NAMES",

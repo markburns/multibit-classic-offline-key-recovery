@@ -116,6 +116,18 @@ The wipe only ever touches that working folder — never the directory you launc
 from, your tool copy, or anything above it. The `--reveal` step writes nothing to
 disk, so there it has nothing to wipe and doesn't ask.
 
+A `.key` file inside `tmp/` gets a step of its own. It is the one thing in
+there the tool did not make, and the tool cannot tell a copy from the only one
+you have. The offer to wipe says a `.key` file is in the folder. Say yes to
+the wipe and the tool names the file, says what deleting the only copy costs,
+and asks whether to delete that too. Enter keeps it, whatever Enter did at the
+question before: the working files go, and the `.key` file stays where it was,
+in a `tmp/` that holds nothing else. It goes only when you type `y` there.
+The step covers any file with `.key` in its name, and any file that starts the
+way a MultiBit key export does under another name. It does not cover other
+files you put in `tmp/` yourself, which go with the rest. Keeping your `.key`
+copy outside `tmp/` avoids the question altogether.
+
 A file can have a second name in another folder (a hard link). The two names
 are one file, so overwriting it in `tmp/` would destroy it under the other name
 as well. The wipe removes such a file from `tmp/`, leaves its contents alone,

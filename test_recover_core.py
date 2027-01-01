@@ -3058,6 +3058,117 @@ class WhatAWipeLeftTests(unittest.TestCase):
         self.assertEqual(recover.left_behind(work), 1)
 
 
+class AKeyFileInTheWorkingFolderTests(unittest.TestCase):
+    """A wipe destroys whatever the working folder holds. A wallet's key file
+    is no working file, and the one in there may be the only copy."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.work = self.d / "tmp"
+        self.work.mkdir()
+        (self.work / "hash.txt").write_text("$multibit$1*aa*bb\n")
+        (self.work / "frags.txt").write_text("hunter\n")
+
+    def _export(self, name):
+        path = self.work / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(base64.encodebytes(b"Salted__" + bytes(8) + bytes(range(96))))
+        return path
+
+    def test_a_folder_of_working_files_holds_none(self):
+        self.assertEqual(recover.key_files_under(self.work), [])
+
+    def test_an_export_is_one_and_reads_as_the_wallet_it_is(self):
+        key = self._export("mywallet.key")
+        self.assertIsNotNone(recover.extract_hash(key))
+        self.assertEqual(recover.key_files_under(self.work), [key])
+
+    def test_a_file_named_as_one_is_one_whatever_it_holds(self):
+        unencrypted = self.work / "exported.key"
+        unencrypted.write_text("# KEEP YOUR PRIVATE KEYS SAFE !\nKwDi 2013-01-01T00:00:00Z\n")
+        self.assertEqual(recover.key_files_under(self.work), [unencrypted])
+
+    def test_the_name_counts_in_any_capitals_and_with_more_after_it(self):
+        named = [self.work / name for name in ("WALLET.KEY", "wallet.key.bak", "wallet.key~")]
+        for path in named:
+            path.write_text("x")
+        self.assertEqual(recover.key_files_under(self.work), sorted(named))
+
+    def test_an_export_under_another_name_is_one_by_what_it_holds(self):
+        renamed = self._export("backup-2013.txt")
+        self.assertEqual(recover.key_files_under(self.work), [renamed])
+
+    def test_an_export_that_opens_with_a_byte_order_mark_is_still_one(self):
+        marked = self._export("backup-2013.txt")
+        marked.write_bytes(b"\xef\xbb\xbf" + marked.read_bytes())
+        self.assertEqual(recover.key_files_under(self.work), [marked])
+
+    def test_one_further_down_is_found(self):
+        deep = self._export(os.path.join("from-usb", "key-backup", "mywallet.key"))
+        self.assertEqual(recover.key_files_under(self.work), [deep])
+
+    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                     "needs a file this user cannot read")
+    def test_a_file_that_cannot_be_read_is_one_only_by_its_name(self):
+        for name in ("locked.txt", "locked.key"):
+            path = self._export(name)
+            path.chmod(0)
+            self.addCleanup(path.chmod, 0o600)
+        self.assertEqual(recover.key_files_under(self.work), [self.work / "locked.key"])
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_a_link_to_one_kept_elsewhere_is_not_one(self):
+        elsewhere = self.d / "mywallet.key"
+        elsewhere.write_text("x")
+        (self.work / "mywallet.key").symlink_to(elsewhere)
+        self.assertEqual(recover.key_files_under(self.work), [])
+
+    def test_a_folder_a_wipe_refuses_is_not_searched(self):
+        self._export("mywallet.key")
+        self.addCleanup(setattr, recover, "LAUNCH_DIR", recover.LAUNCH_DIR)
+        recover.LAUNCH_DIR = self.work
+        self.assertEqual(recover.key_files_under(self.work), [])
+
+    def test_a_wipe_told_to_keep_one_leaves_it_as_it_was(self):
+        key = self._export("mywallet.key")
+        as_it_was = key.read_bytes()
+        self.assertEqual(recover.wipe_workdir(self.work, keep=[key]), 2)
+        self.assertEqual(os.listdir(self.work), ["mywallet.key"])
+        self.assertEqual(key.read_bytes(), as_it_was)
+
+    def test_one_kept_further_down_keeps_only_the_folders_above_it(self):
+        key = self._export(os.path.join("from-usb", "mywallet.key"))
+        (self.work / "from-usb" / "notes.txt").write_text("x")
+        (self.work / "runs").mkdir()
+        (self.work / "runs" / "a.restore").write_text("x")
+        self.assertEqual(recover.wipe_workdir(self.work, keep=[key]), 4)
+        self.assertEqual(os.listdir(self.work), ["from-usb"])
+        self.assertEqual(os.listdir(self.work / "from-usb"), ["mywallet.key"])
+
+    def test_a_wipe_told_to_keep_nothing_destroys_it_with_the_rest(self):
+        self._export("mywallet.key")
+        self.assertEqual(recover.wipe_workdir(self.work), 3)
+        self.assertFalse(self.work.exists())
+
+    def test_one_that_was_kept_is_not_counted_as_left_behind(self):
+        key = self._export("mywallet.key")
+        recover.wipe_workdir(self.work, keep=[key])
+        self.assertEqual(recover.left_behind(self.work), 1)
+        self.assertEqual(recover.left_behind(self.work, kept=[key]), 0)
+
+    def test_one_that_is_kept_is_not_counted_as_only_removed(self):
+        elsewhere = self.d / "kept-elsewhere.key"
+        elsewhere.write_text("the only copy")
+        key = self.work / "mywallet.key"
+        try:
+            os.link(elsewhere, key)
+        except (OSError, NotImplementedError) as e:
+            self.skipTest(f"this folder takes no hard links: {e}")
+        self.assertEqual(recover.files_a_wipe_only_removes(self.work), 1)
+        self.assertEqual(recover.files_a_wipe_only_removes(self.work, keep=[key]), 0)
+
+
 @unittest.skipUnless(os.name == "nt", "a directory junction is a Windows thing")
 class JunctionTests(unittest.TestCase):
     """On Windows a folder can be a junction: a link to another folder that

@@ -1658,22 +1658,30 @@ def _do_wipe():
     """Shred the working files and remove the working folder. Steps out of it
     first so it can be removed. After this the session has no state, so callers
     end rather than continue. Only ever touches the dedicated working folder: if
-    there isn't one, or it isn't safe to shred, nothing is removed."""
+    there isn't one, or it isn't safe to shred, nothing is removed.
+
+    A .key file in that folder is no working file. It is asked about here, in
+    a step of its own, so that no wipe can reach one without asking, and it
+    stays with its folder unless the answer is a typed yes."""
     workdir = current_workdir()
     if workdir is None:
         say(paint("  Nothing was written to disk this run - nothing to wipe.", DIM))
         return
     kept_outside_before = load_prefs().get(HASHCAT_KEPT_FILES_OUTSIDE)
     os.chdir(LAUNCH_DIR)
-    only_removed = files_a_wipe_only_removes(workdir)
-    n = wipe_workdir(workdir)
+    key_files = key_files_under(workdir)
+    kept = [] if _delete_the_key_files_too(key_files) else key_files
+    only_removed = files_a_wipe_only_removes(workdir, keep=kept)
+    n = wipe_workdir(workdir, keep=kept)
     if n < 0:
         say(paint(f"  Left everything in place: {workdir} isn't the working folder, "
                   "so I won't shred it.", YELLOW))
         return
-    say(paint(f"  Wiped {n} working file(s).", GREEN))
+    deleted = [path for path in key_files if path not in kept and not os.path.lexists(path)]
+    say(paint(f"  Wiped {n - len(deleted)} working file(s).", GREEN))
+    _say_what_became_of_the_key_files(deleted, kept)
     _say_what_was_only_removed(only_removed)
-    _say_what_would_not_go(workdir)
+    _say_what_would_not_go(workdir, kept)
     if not in_ram_mode():
         say(paint("  On an SSD or USB stick, overwriting can't fully guarantee the old", DIM))
         say(paint("  bytes are gone (wear-levelling). For that, use amnesic Tails or", DIM))
@@ -1688,6 +1696,49 @@ def _do_wipe():
     say(paint("  under \"Wiping it all\", says where they are and how to clear them.", DIM))
 
 
+KEY_FILES_NAMED = 5
+
+
+def _say_which_key_files(key_files):
+    for path in key_files[:KEY_FILES_NAMED]:
+        say("       " + _printable(str(path)))
+    if len(key_files) > KEY_FILES_NAMED:
+        say(f"       and {len(key_files) - KEY_FILES_NAMED} more")
+
+
+def _delete_the_key_files_too(key_files):
+    """The wipe's own step for the .key files in the folder it is about to
+    remove. Names them and says what deleting the only copy of one costs.
+    True only on a typed yes, so Enter keeps them, whatever Enter did at the
+    question before. With no .key file there nothing is asked."""
+    if not key_files:
+        return False
+    one = len(key_files) == 1
+    rule()
+    say(paint("  ⚠  A .key file is in the folder I am about to wipe:" if one else
+              f"  ⚠  {len(key_files)} .key files are in the folder I am about to wipe:",
+              BOLD, RED))
+    _say_which_key_files(key_files)
+    say("  No .key file is a working file of mine, and I cannot tell a copy from")
+    say("  the only one you have. Deleting the only copy of a wallet's key")
+    say(paint("  loses its coins for good:", BOLD)
+        + " the password opens nothing without that file.")
+    return yesno("  Delete this .key file too?" if one else "  Delete these .key files too?",
+                 default_yes=False)
+
+
+def _say_what_became_of_the_key_files(deleted, kept):
+    if len(deleted) == 1:
+        say("  Deleted the .key file too, as you asked.")
+    elif deleted:
+        say(f"  Deleted the {len(deleted)} .key files too, as you asked.")
+    if not kept:
+        return
+    say(paint("  Left the .key file where it was:" if len(kept) == 1 else
+              f"  Left the {len(kept)} .key files where they were:", BOLD))
+    _say_which_key_files(kept)
+
+
 def _say_what_was_only_removed(only_removed):
     if not only_removed:
         return
@@ -1696,8 +1747,8 @@ def _say_what_was_only_removed(only_removed):
     say("  only removed from this folder.")
 
 
-def _say_what_would_not_go(workdir):
-    left = left_behind(workdir)
+def _say_what_would_not_go(workdir, kept=()):
+    left = left_behind(workdir, kept)
     if not left:
         return
     say(paint(f"  ⚠  {left} more would not go. What is left is in:", BOLD, YELLOW))
@@ -1720,9 +1771,29 @@ def _offer_wipe(default_yes, reason):
     say(reason)
     _say_ram_mode_clears_anyway()
     say("  This overwrites and deletes the working files - your chunks, the hash,")
-    say("  the logs, and any word list downloaded into this folder. Your .key file,")
-    say("  and a word list you keep elsewhere, are not touched.")
+    _say_where_a_wipe_stops(
+        "  the logs, and any word list downloaded into this folder.",
+        "  the logs, and any word list downloaded into this folder. Your .key file,",
+        "  and a word list you keep elsewhere, are not touched.")
     return _wipe_if_told_to(default_yes)
+
+
+def _say_where_a_wipe_stops(cut_short, *in_full):
+    """End an offer's account of what a wipe takes. The lines `in_full` close
+    on the promise that the .key file is not touched, which holds for one
+    kept elsewhere. With a .key file in the working folder the account is
+    `cut_short` before that promise and says the file gets its own question."""
+    key_files = key_files_under(current_workdir())
+    if not key_files:
+        for line in in_full:
+            say(line)
+        return
+    say(cut_short)
+    say("  A word list you keep elsewhere is not touched.")
+    say(paint("  ⚠  A .key file is in this folder too. I ask about it separately."
+              if len(key_files) == 1 else
+              f"  ⚠  {len(key_files)} .key files are in this folder too. "
+              "I ask about them separately.", BOLD, YELLOW))
 
 
 def _say_ram_mode_clears_anyway():
@@ -1749,8 +1820,10 @@ def _offer_wipe_of_the_way_back(reason, headline):
     say("  with the paper wrong or lost, and the password is gone:")
     say(paint("  the search starts over from nothing.", BOLD))
     say("  Wiping deletes your chunks, the hash, the logs, and any word list")
-    say("  downloaded into this folder. Your .key file, and a word list you keep")
-    say("  elsewhere, are not touched.")
+    _say_where_a_wipe_stops(
+        "  downloaded into this folder.",
+        "  downloaded into this folder. Your .key file, and a word list you keep",
+        "  elsewhere, are not touched.")
     return _wipe_if_told_to(default_yes=False)
 
 
@@ -1768,8 +1841,10 @@ def _offer_wipe_now_it_is_found(paper_checked, reason):
     say(paint("  ⚠  Now I wipe my working folder. Your paper becomes the ONLY copy.", BOLD, RED))
     say("  The folder can still find the password again in seconds, for you and for")
     say("  anyone who gets it. Wiping removes that: your chunks, the hash, the logs,")
-    say("  and any word list downloaded into this folder. Your .key file, and a")
-    say("  word list you keep elsewhere, are not touched.")
+    _say_where_a_wipe_stops(
+        "  and any word list downloaded into this folder.",
+        "  and any word list downloaded into this folder. Your .key file, and a",
+        "  word list you keep elsewhere, are not touched.")
     return _wipe_if_told_to(default_yes=True)
 
 

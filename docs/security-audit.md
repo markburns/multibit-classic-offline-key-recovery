@@ -1701,9 +1701,12 @@ nobody else has yet made that check. The trust guide gives the fingerprint and
 the commands, and the public key is in `docs/`. That closes finding 29, which
 leaves the list above. `v1.0.0` stays unsigned.
 
-On the day it was pushed GitHub showed the tag as unverified, with the reason
-that the address on the key is not one it has confirmed for the account. That
-is GitHub's view of the address and not of the signature.
+GitHub shows `v1.0.1` as unverified. Its tagger address is the account's
+numbered no-reply address, and for an account as old as this one GitHub
+confirms only the older form without the number. That is GitHub's view of the
+address and not of the signature. The key has since been given the older
+address as well, which GitHub lists as verified, so a later tag made with that
+address should carry the badge. None has been made yet.
 
 ## What the review confirmed is already correct
 

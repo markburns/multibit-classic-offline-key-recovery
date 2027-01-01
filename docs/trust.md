@@ -35,8 +35,10 @@ and the full threat model - see the [Security audit](security-audit.md).
   folder is created private to your user (mode `0700`). The one thing outside it
   is hashcat's own cache and session files, which hashcat keeps under its cache
   and profile folders. The tool passes `--logfile-disable` so hashcat doesn't
-  log the run, and keeps hashcat's restore files in the working folder. What
-  still lands in hashcat's folders is listed under
+  log the run, and keeps hashcat's restore files in the working folder. It can
+  keep the cache and session files there as well: it does when the working
+  folder is in RAM, and on disk when started with `--hashcat-files-here`. What
+  lands in hashcat's folders otherwise, and what that option costs, is under
   [Wiping it all](everyday-use.md#wiping-it-all).
 - **It checks where that folder sits before using it.** Mode `0700` is a
   request, and a USB stick or SD card formatted FAT or exFAT ignores it; on
@@ -73,12 +75,17 @@ Four honest caveats:
   have moved.
 - **The chunks you remember are stored in plaintext** in the working folder.
   hashcat reads its word lists and rules as plain text, so they can't be
-  encrypted while it runs.
+  encrypted while it runs. They reach hashcat in files, and so does exact text
+  you type into a shape, so neither is on hashcat's command line, which every
+  account on the computer can read while a batch runs. What you type after
+  `--run` is on the tool's own command line for as long as it runs.
 - **The tool remembers which batch found the password, and roughly where in that
   batch.** It stores this (in `recover-prefs.json` and `runlog.txt`, in the
   working folder) so it can show the password again without searching from
   scratch. That is not the password itself, but for a plain-wordlist hit it does
   narrow it to a small window of a public list. Treat those files as sensitive.
+  Once the password is found the tool checks your paper copy and then offers to
+  wipe the folder, which removes this. After that the paper is the only copy.
 - **A crash can leave a memory image on disk.** If hashcat or Python crashes, a
   desktop Linux may save what was in its memory, and that can include your
   chunks, the guesses in flight, the password or the key. The tool asks the
@@ -102,44 +109,60 @@ this tool's Python could stop it. The tool does four things about that:
 - The first time it runs hashcat it shows the full path and the file's SHA-256,
   and remembers both. If either differs on a later run it stops and asks whether
   you changed hashcat yourself. An upgrade triggers this too. The fingerprint
-  covers the executable only, and it is stored in the working folder, so it
-  detects a swap during a recovery; it cannot tell you the first copy was
-  genuine.
+  is stored in the working folder, so it detects a swap during a recovery; it
+  cannot tell you the first copy was genuine. It also covers that one file and
+  nothing hashcat loads. Homebrew's `hashcat` is a two-line script that starts
+  the real program, and the download's `hashcat.bin` or `hashcat.exe` is a
+  small launcher beside the library and the modules that do the work. A change
+  to any of those goes unseen.
 - It never has hashcat run a command read from a file. Before version 8,
   resuming a stopped batch meant exactly that: hashcat re-ran the command line
-  stored in its restore file. The tool resumes only on a hashcat that takes the
-  position alone from that file, and on an older one a stopped batch
-  [starts over](everyday-use.md#stopping-and-carrying-on).
+  stored in its restore file. Version 8 takes the position alone from that
+  file, and the tool runs
+  [no hashcat older than that](everyday-use.md#stopping-and-carrying-on).
 - It warns and defaults to stopping if you run it as root (on Windows, don't use
   an Administrator prompt; the tool can't detect that one).
 
-Checking that first copy is yours to do. Install hashcat from your system's
-package manager (`brew`, `apt`, `dnf`, `pacman`), which verifies what it
-downloads, or from <https://hashcat.net/hashcat/>, which publishes a PGP
-signature next to each release and the signing key to check it with:
+Checking that first copy is yours to do. On a Mac, Homebrew verifies what it
+downloads. On Linux and Windows the download comes from
+<https://hashcat.net/hashcat/>, which publishes a PGP signature next to each
+release and the signing key to check it with:
 
 ```
 gpg --verify hashcat-X.Y.Z.7z.asc hashcat-X.Y.Z.7z
 ```
 
-Prefer hashcat 8 or later. hashcat's own notes for version 8.0 list fixes that
-close security issues in 7.1.2 and everything before it. One is the restore
-file above. Another is in how hashcat reads its input: a line that filled the
-read buffer exactly wrote a byte past it (CVE-2026-68767). The lists and rules
-the tool builds come from what you type, and `rockyou.txt` is
-fingerprint-checked, so on an older hashcat the file to think about is a word
-list you fetched from somewhere else. Ubuntu packages hashcat 6.2.6 in 24.04
-and 7.1.2 in 26.04, and whether it has patched them is for Ubuntu to say.
-Homebrew and hashcat.net carry version 8. The tool tells you, the first time it
-shows you hashcat, when the one it found is older.
+gpg names the key that made the signature. On 2026-12-31 hashcat.net gave its
+signing key's fingerprint as `A708 3322 9D04 0B41 99CC 0052 3C17 DA8B 8A16 544F`,
+and the 8.1.0 release verified against that key. Read the fingerprint from
+hashcat.net yourself as well: this page is only as trustworthy as the copy of
+it you are reading. A Linux package of hashcat 8 or later works too, and your
+package manager verifies it.
 
-On Windows the tool will not run a hashcat older than 8 at all. Up to 7.1.2,
-hashcat for Windows takes the folder it is started in as the place its own
-files live, and one of those files is the library it loads for each kind of
-hash. The tool starts hashcat in its working folder. An older hashcat would
-find none of its files there and fail, or find a set that someone else put
-there and load it. This is from hashcat's source and its notes for 8.0, where
-it is listed as fixed. It has not been tried on a Windows machine.
+The tool runs no hashcat older than version 8, on any system. It stops when
+the one it finds is older and says how to get the current one. There are three
+reasons, and a fourth on Windows.
+
+- hashcat's own notes for version 8.0 list fixes that close security issues in
+  7.1.2 and everything before it. One is the restore file above. Another is in
+  how hashcat reads its input: a line that filled the read buffer exactly
+  wrote a byte past it (CVE-2026-68767). Ubuntu packages hashcat 6.2.6 in 24.04
+  and 7.1.2 in 26.04, and whether it has patched them is for Ubuntu to say.
+- With no safe way to resume, an older hashcat starts a stopped batch again
+  from its beginning.
+- One of the tool's batches, the one that tries a stray space at either end,
+  found nothing on hashcat 6.2.6 where 7.1.2 and 8.1.0 found the password. The
+  cause was never tracked down. The tool is now tested against version 8 only.
+- Up to 7.1.2, hashcat for Windows takes the folder it is started in as the
+  place its own files live, and one of those files is the library it loads for
+  each kind of hash. The tool starts hashcat in its working folder. An older
+  hashcat would find none of its files there and fail, or find a set that
+  someone else put there and load it. This is from hashcat's source and its
+  notes for 8.0, where it is listed as fixed. It has not been tried on a
+  Windows machine.
+
+The tool tells an old hashcat from a current one by the options hashcat lists
+for itself, and reads no version number.
 
 For a wallet that matters, do the search on a machine with the cable out and
 Wi-Fi off. A hashcat that cannot reach a network cannot send anything.
@@ -299,8 +322,10 @@ Windows machine to hand.
 **Against a real hashcat.** A few tests in
 [`test_recover_integration.py`](../test_recover_integration.py) crack a forged
 wallet with hashcat itself, and skip themselves where hashcat is not installed.
-The same workflow installs hashcat and runs them on Linux three times over:
-with Ubuntu 24.04's package (hashcat 6), with the current Ubuntu's (hashcat 7),
-and with Homebrew's (hashcat 8). The first two cannot resume a stopped batch
-and the third can, and the tool [takes a different path](everyday-use.md#stopping-and-carrying-on)
-for each. They run on the CPU there, so they say nothing about a GPU driver.
+The same workflow installs hashcat 8.1.0 and runs them on Linux three times
+over: the hashcat.net release on Ubuntu 24.04 and on the current Ubuntu, and
+Homebrew's build. The release runs from the folder it was unpacked into and
+keeps its own files there, and Homebrew's keeps them per user, so both layouts
+get a real run. A fourth job installs Ubuntu 24.04's own package, hashcat
+6.2.6, and checks that the tool refuses it as too old. They run on the CPU
+there, so they say nothing about a GPU driver.

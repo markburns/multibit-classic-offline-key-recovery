@@ -114,6 +114,15 @@ def ask(question):
         sys.exit(0)
 
 
+def _halves_joined(typed):
+    """Each character that arrived in two halves, made whole. getpass on
+    Windows reads the keyboard one UTF-16 unit at a time, and a character
+    outside the first 65,536 (an emoji, a rarer Chinese character) is two of
+    them. Left in halves the text cannot be turned into the bytes a wallet
+    opens with. Everything else comes back as it was typed."""
+    return typed.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")
+
+
 def ask_secret(question):
     """Ask for something that must not be echoed as it is typed, so it never
     lands in the terminal's scrollback or a screen capture."""
@@ -123,7 +132,7 @@ def ask_secret(question):
         # warning is turned into a stop before anything is typed.
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
-            return getpass.getpass(_screen_safe(question)).strip()
+            return _halves_joined(getpass.getpass(_screen_safe(question))).strip()
     except getpass.GetPassWarning:
         say(paint("  I can't hide what you type in this terminal, so I won't ask for", RED))
         say(paint("  the password here.", RED))
@@ -211,6 +220,25 @@ def _say_estimate(count):
 # step 1: find hashcat
 # ----------------------------------------------------------------------------
 
+def _hashcat_is_a_windows_program():
+    return sys.platform in ("win32", "cygwin", "msys")
+
+
+def _names_hashcat_goes_by():
+    """The download from hashcat.net holds hashcat.exe for Windows and
+    hashcat.bin for Linux in one folder, so the folder alone does not say
+    which to run."""
+    if _hashcat_is_a_windows_program():
+        return ("hashcat.exe", "hashcat")
+    return ("hashcat", "hashcat.bin")
+
+
+def _say_the_hashcat_net_steps():
+    say("  1. Download the hashcat binaries from https://hashcat.net/hashcat/")
+    say("  2. Unpack them somewhere you'll remember. It is a .7z file.")
+    say("  3. Run me again - I'll ask you for that folder.")
+
+
 def find_hashcat():
     exe = resolve_tool("hashcat")
     if exe:
@@ -223,15 +251,11 @@ def find_hashcat():
     if sys.platform == "darwin":
         say("  1. If you don't have Homebrew yet, install it from https://brew.sh")
         say("  2. Then run:   brew install hashcat")
-    elif sys.platform.startswith("linux"):
-        say("  Run the one that matches your system:")
-        say("     sudo apt install hashcat      (Debian / Ubuntu / Mint)")
-        say("     sudo dnf install hashcat      (Fedora)")
-        say("     sudo pacman -S hashcat        (Arch)")
     else:
-        say("  1. Download the zip from https://hashcat.net/hashcat/")
-        say("  2. Unzip it somewhere you'll remember (your Desktop is fine).")
-        say("  3. Run me again - I'll ask you for that folder.")
+        _say_the_hashcat_net_steps()
+        if not _hashcat_is_a_windows_program():
+            say("  What a Linux system installs for you (apt, dnf) is often older than")
+            say("  version 8, which I can't use.")
     say()
     say("If you already have it, tell me where it is. Otherwise press Enter to")
     say("stop, install it with the steps above, and run me again.")
@@ -240,7 +264,7 @@ def find_hashcat():
         sys.exit(0)
     p = Path(resolve_input(path))
     if p.is_dir():
-        for name in ("hashcat", "hashcat.exe", "hashcat.bin"):
+        for name in _names_hashcat_goes_by():
             if (p / name).exists():
                 return _accept_hashcat_path(p / name)
     if p.exists():
@@ -260,17 +284,6 @@ def _say_no_resume_note(out=None, paint_as=()):
         (out or say)(paint(line, *paint_as))
 
 
-# hashcat's release notes for 8.0 list fixes that "close security issues in
-# v7.1.2 and earlier", one of them a line of an input file written a byte past
-# its buffer (CVE-2026-68767). The lists and rules this tool builds come from
-# what the person typed and rockyou is fingerprint-checked, which leaves a word
-# list fetched from elsewhere as the file an older hashcat should not be given.
-OLDER_HASHCAT_NOTE = (
-    "  Version 8 also fixed security bugs in how hashcat reads files. With this",
-    "  one, use only word lists from a source you trust. docs/trust.md has more.",
-)
-
-
 def _confirm_hashcat_identity(hashcat):
     """hashcat is the one program here that isn't this tool's own code, and it
     runs with the person's full access. We can't vouch for it, so show which
@@ -278,7 +291,11 @@ def _confirm_hashcat_identity(hashcat):
     publisher's, and stop if that file later changes underneath us. The
     fingerprint covers the executable only, not the kernels it loads, and it
     lives in the working folder - a tripwire for a swapped binary, not proof
-    that the first one seen was genuine."""
+    that the first one seen was genuine.
+
+    Only a hashcat this tool will run is remembered. One it refuses as too
+    old never ran a batch, and the hashcat installed in its place should be
+    met as new and not as a swap."""
     path = str(Path(hashcat).resolve())
     try:
         seen = {"path": path, "sha256": sha256_of(path)}
@@ -300,8 +317,9 @@ def _confirm_hashcat_identity(hashcat):
     else:
         rule()
         say(paint("  ⚠  hashcat is not the program I ran last time.", BOLD, RED))
-        say("    before: " + known.get("path", "?"))
-        say("            SHA-256 " + known.get("sha256", "?"))
+        before = known if isinstance(known, dict) else {}
+        say("    before: " + str(before.get("path", "?")))
+        say("            SHA-256 " + str(before.get("sha256", "?")))
         say("    now:    " + seen["path"])
         say("            SHA-256 " + seen["sha256"])
         say("  If you upgraded or reinstalled hashcat yourself, that explains it.")
@@ -309,33 +327,150 @@ def _confirm_hashcat_identity(hashcat):
         if not yesno("  Did you change hashcat yourself? Run the new one?", default_yes=False):
             say("  Stopping. Nothing was run.")
             sys.exit(1)
-    prefs["hashcat"] = seen
-    save_prefs(prefs)
-    if not can_resume(hashcat):          # asked only now: it runs the file just shown
-        _say_no_resume_note()
-        for line in OLDER_HASHCAT_NOTE:
-            say(line)
+    if can_resume(hashcat):              # asked only now: it runs the file just shown
+        prefs["hashcat"] = seen
+        save_prefs(prefs)
 
 
-def _hashcat_is_a_windows_program():
-    return os.name == "nt" or sys.platform in ("cygwin", "msys")
+def _in_lines_of(width, text):
+    lines = [""]
+    for word in text.split():
+        if lines[-1] and len(lines[-1]) + 1 + len(word) > width:
+            lines.append("")
+        lines[-1] = (lines[-1] + " " + word).strip()
+    return lines
 
 
-def refuse_a_hashcat_that_reads_its_files_from_here(hashcat):
-    """Before version 8, hashcat for Windows took the folder it was started in
-    as the place its own files live, the library for each hash type among
-    them. Here that is the working folder: either the files are missing and
-    every batch fails, or they are there and are not hashcat's."""
-    if not _hashcat_is_a_windows_program() or can_resume(hashcat):
+def _say_hashcat_would_not_start(hashcat, reason):
+    say(paint("  ⚠  hashcat would not start when I asked it what it can do:", BOLD, RED))
+    say("       " + paint(hashcat, CYAN))
+    for line in _in_lines_of(72, reason)[:3]:
+        say("     " + line)
+    say("  Check that it is the download for this computer, and that it runs when")
+    say("  you start it yourself with --version.")
+
+
+def _say_how_to_get_hashcat_8():
+    if sys.platform == "darwin":
+        say("  Get the current one with Homebrew:   " + paint("brew upgrade hashcat", CYAN))
+        say("  If Homebrew did not install this one, remove it and run:")
+        say("     " + paint("brew install hashcat", CYAN))
+    elif _hashcat_is_a_windows_program():
+        # Up to 7.1.2 that folder was where hashcat for Windows took its own
+        # files to live, the library for each hash type among them: missing
+        # here, so every batch fails, or present and not hashcat's.
+        say("  Before version 8, hashcat for Windows also looked for its own files in")
+        say("  the folder it is started from, and I start it in my working folder.")
+        say("  Download the current hashcat from https://hashcat.net/hashcat/ and")
+        say("  run me again with that one.")
+    else:
+        say("  What a Linux system installs for you is often older. To get version 8:")
+        _say_the_hashcat_net_steps()
+        say("  Before step 3, remove the old one, or I will find it again:")
+        say("     " + paint("sudo apt remove hashcat", CYAN) + "     (or however it was installed)")
+
+
+def refuse_a_hashcat_i_cannot_use(hashcat):
+    """Stop over a hashcat that will not start, or is older than version 8.
+
+    hashcat's notes for 8.0 list fixes that "close security issues in v7.1.2
+    and earlier": a line of an input file written a byte past its buffer
+    (CVE-2026-68767), and a restore file whose stored command line was run
+    (CVE-2026-68766), which left no safe way to resume a stopped batch. One of
+    this tool's batches also found nothing on 6.2.6 where 7.1.2 and 8.1.0 found
+    the password, for a reason nobody tracked down. Only version 8 is tested.
+
+    Asking runs hashcat, so this comes after its fingerprint has been read."""
+    if can_resume(hashcat):
         return
     rule()
-    say(paint("  ⚠  This hashcat is older than version 8. On Windows I can't use it.",
-              BOLD, RED))
-    say("  Before version 8, hashcat for Windows looks for its own files in the")
-    say("  folder it is started from. I start it in my working folder, where it")
-    say("  would find none of them, or find files that are not its own.")
-    say("  Download the current hashcat from https://hashcat.net/hashcat/ and")
-    say("  run me again with that one.")
+    reason = why_hashcat_would_not_start(hashcat)
+    if reason is not None:
+        _say_hashcat_would_not_start(hashcat, reason)
+        sys.exit(1)
+    say(paint("  ⚠  This hashcat is older than version 8. I can't use it:", BOLD, RED))
+    say("       " + paint(hashcat, CYAN))
+    say("  Version 8 fixed security bugs in how hashcat reads its files, and it is")
+    say("  the first that can safely pick a stopped batch back up. It is also the")
+    say("  only version I am tested with.")
+    _say_how_to_get_hashcat_8()
+    sys.exit(1)
+
+
+KEEP_HASHCAT_FILES_HERE = "--hashcat-files-here"
+
+HASHCAT_FILES_ELSEWHERE_NOTE = (
+    "  ⚠  This hashcat is older than version 8, the first that can keep its own",
+    "  files in my working folder. It keeps them in its own folders: its",
+    "  sessions, and a record of each word list it reads.",
+    "  Wiping my working folder does not reach them. docs/everyday-use.md, under",
+    "  \"Wiping it all\", says where they are and how to clear them.",
+)
+
+
+HASHCAT_KEPT_FILES_OUTSIDE = "hashcat_kept_files_outside"
+
+
+def _put_on_record_where_hashcat_keeps_its_files():
+    """hashcat is about to read this folder's lists. When it keeps its own
+    files in its own folders, say so in the prefs: a later start may have it
+    keep them here, and a wipe then has to know the earlier ones are outside."""
+    if hashcat_files_are_here():
+        return
+    prefs = load_prefs()
+    if not prefs.get(HASHCAT_KEPT_FILES_OUTSIDE):
+        prefs[HASHCAT_KEPT_FILES_OUTSIDE] = True
+        save_prefs(prefs)
+
+
+def _has_run_hashcat(prefs):
+    """True for a working folder that has run a batch or timed hashcat. Before
+    that was put on record, it shows in the run log and the measured rates."""
+    return bool(prefs.get(HASHCAT_KEPT_FILES_OUTSIDE) or prefs.get("rates")
+                or any(map(batch_started_on, run_log_lines(read_run_log()))))
+
+
+def settle_where_hashcat_keeps_its_files(hashcat):
+    """Have hashcat keep its cache and its sessions in the working folder when
+    the working files are in memory, or when the person asked for it, on this
+    start or an earlier one in this folder. Left alone they stay in hashcat's
+    own folders, where the kernels it compiled last from one run to the next.
+    A hashcat that cannot do it is said to keep them outside, once for a
+    working folder, and again whenever the flag is typed."""
+    prefs = load_prefs()
+    typed = KEEP_HASHCAT_FILES_HERE in sys.argv[1:]
+    asked = typed or bool(prefs.get("hashcat_files_here"))
+    if not (asked or in_ram_mode()):
+        return
+    if not can_keep_its_files_here(hashcat):
+        if typed or not prefs.get("said_hashcat_files_are_elsewhere"):
+            for line in HASHCAT_FILES_ELSEWHERE_NOTE:
+                say(paint(line, YELLOW))
+            pause("  Noted? Press Enter. ")
+            prefs["said_hashcat_files_are_elsewhere"] = True
+            save_prefs(prefs)
+        return
+    try:
+        keep_hashcat_files_here()
+    except UnsafeWorkdir as unsafe:
+        _stop_over_an_unsafe_folder(unsafe)
+    if asked and not prefs.get("hashcat_files_here"):
+        prefs["hashcat_files_here"] = True
+        if _has_run_hashcat(prefs):
+            prefs[HASHCAT_KEPT_FILES_OUTSIDE] = True
+        save_prefs(prefs)
+    say(paint("  hashcat's own cache and session files are kept in my working folder", DIM))
+    say(paint("  too, and are wiped with it.", DIM))
+    if prefs.get(HASHCAT_KEPT_FILES_OUTSIDE):
+        say(paint("  What it kept on earlier runs is still in its own folders:", DIM))
+        say(paint("  docs/everyday-use.md, under \"Wiping it all\", says where.", DIM))
+
+
+def _stop_over_an_unsafe_folder(unsafe):
+    say(paint("  I won't use this working folder:", BOLD, RED))
+    say(f"    {unsafe}")
+    say("  Something other than this tool put that there. Look at it, remove the")
+    say("  folder if it isn't yours, and run me again.")
     sys.exit(1)
 
 
@@ -583,6 +718,12 @@ def _load_endings(wordlist):
     return _suggested_endings(wordlist)[0]
 
 
+def _number_typed(raw):
+    """The whole number typed at a prompt, or None for anything else. A
+    superscript two passes str.isdigit(), and int() refuses it."""
+    return int(raw) if raw.isascii() and raw.isdigit() else None
+
+
 def _edit_chunks(wordlist):
     while True:
         bases = _load_bases()
@@ -602,8 +743,8 @@ def _edit_chunks(wordlist):
         raw = ask("  > ").strip()
         if not raw:
             return
-        if raw[0] == "-" and raw[1:].strip().isdigit():
-            n = int(raw[1:].strip())
+        n = _number_typed(raw[1:].strip()) if raw[0] == "-" else None
+        if n is not None:
             if 1 <= n <= len(bases):
                 removed = bases.pop(n - 1)
                 _rebuild_frags(bases, _load_endings(wordlist))
@@ -645,10 +786,35 @@ def _names_the_hash(piece):
     return _HASH_TAG in piece or _HASH_TAG_HEX in piece.lower()
 
 
+def _plain_hashcat_found(piece):
+    """What hashcat printed after the hash on the line that reports a find, or
+    None for any other line. The end of the line is kept as it came: hashcat
+    6.2.6 prints a password that ends in spaces as it is, where 7.1.2 and 8.1.0
+    wrap it as $HEX[...], so trimming the line cuts those spaces off."""
+    line = piece.lstrip()
+    if not (line.startswith(_HASH_TAG) and ":" in line):
+        return None
+    return line.split(":", 1)[1]
+
+
+def _masks_read_from(mask_file):
+    """How many masks hashcat takes from a mask file: its lines, less the empty
+    ones and the comments. None for a file that cannot be read."""
+    try:
+        lines = Path(mask_file).read_bytes().splitlines()
+    except OSError:
+        return None
+    return sum(1 for line in lines if line and not line.startswith(b"#"))
+
+
 def _runs_several_masks(args):
-    """True for a batch that reads a mask file or grows its mask with
-    --increment. hashcat before version 8 refuses --skip beside either."""
-    return any(arg.endswith(".hcmask") or arg in ("--increment", "-i") for arg in args)
+    """True for a batch hashcat runs as more than one mask: one that grows its
+    mask with --increment, or reads a mask file of several. hashcat before
+    version 8 refuses --skip beside either. A mask file that cannot be counted
+    is taken to hold several, which only costs a run from the start."""
+    if any(arg in ("--increment", "-i") for arg in args):
+        return True
+    return any(_masks_read_from(arg) != 1 for arg in args if arg.endswith(".hcmask"))
 
 
 def _say_how_many_batches_hashcat_stopped(stopped):
@@ -672,6 +838,73 @@ class _NotFinished:
 
 DID_NOT_FINISH = _NotFinished()
 
+# Begins the run-log line that keeps a batch as it was asked for, when it ran
+# as something else: chunks and a mask run as a file of masks, and the file's
+# name says nothing about what was tried.
+_ASKED = "asked "
+
+
+def _guesses_tried(searched, offset, count, every_mask_ran):
+    """How many guesses a batch tried, for the run log. hashcat's own count is
+    for the mask it ended on, so a batch of several masks that ran to its end
+    is recorded at its known size."""
+    if every_mask_ran and count:
+        return count
+    return (offset + searched) or (count or 0)
+
+
+class _DetailLog:
+    """hashcat's own words for a batch, kept for whoever wants to look. A
+    line that cannot be written is let go: a full disk shows here first, and
+    it must not stop a batch or cost a password hashcat has just handed over.
+    Not being able to open the log at all is still an error, raised before
+    hashcat starts."""
+
+    def __init__(self):
+        self._file = open(DETAIL_LOG, "a", **AS_TYPED)
+
+    def write(self, text):
+        try:
+            self._file.write(text)
+        except OSError:
+            pass
+
+    def close(self):
+        try:
+            self._file.close()
+        except OSError:
+            pass
+
+
+def _note_the_find(args, tried, near, as_the_winner):
+    """Put on record which batch found the password and where in it, so the
+    password can be shown again without a search from the start. The password
+    is in memory only and may have taken days to find, so a note that cannot
+    be written is reported and the find goes on to the screen."""
+    try:
+        if as_the_winner:
+            prefs = load_prefs()
+            prefs["winner"] = {"args": args, "near": near,
+                               "signature": _batch_signature(args)}
+            save_prefs(prefs)
+        log(f"    CRACKED (password kept in memory only, never written) "
+            f"tried={tried} pos={near}")
+    except OSError as e:
+        say(paint(f"  ⚠  I couldn't note which batch found it ({e.strerror or e}).", YELLOW))
+        say("  The password is not lost: it is in memory, and the next screens lead to")
+        say("  it. Write it down when it is shown. To show it again later I would have")
+        say("  to search again.")
+
+
+def _set_aside_progress_saved_elsewhere(args):
+    """Remove this batch's restore file if it records another folder (see
+    recorded_in_this_folder). True if there was one."""
+    kept = restore_path(args)
+    if recorded_in_this_folder(kept) or not os.path.lexists(kept):
+        return False
+    secure_delete(kept)
+    return True
+
 
 def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                interruptible=False, skip=None, quiet=False, on_progress=None):
@@ -692,9 +925,14 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     The command itself (including --potfile-disable, which stops hashcat writing
     the password anywhere) is built by recover_core.build_cmd. The password is
     read from hashcat's output and kept in memory only - never logged.
+
+    args says what is searched, and is what the run log records. hashcat is
+    given the same batch with any typed text moved into a file (see
+    typed_text_in_a_file), so the two differ by that one word.
     """
     show = (lambda *a, **k: None) if quiet else say
     emit_progress = on_progress or _show_progress
+    asked = list(args)
     args = _fast_wordmask(args)      # turn a slow small-base -a 6 into a fast -a 3
     Path(RUNS_DIR).mkdir(exist_ok=True)
     if not quiet:
@@ -725,7 +963,8 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         _say_estimate(count)
 
     resumable = can_resume(hashcat)
-    from_the_start = skip is not None and not resumable and _runs_several_masks(args)
+    given = typed_text_in_a_file(args)
+    from_the_start = skip is not None and not resumable and _runs_several_masks(given)
     if from_the_start:
         skip = 0
         show(paint("    (this hashcat cannot jump into a batch of several masks, so it runs"
@@ -736,12 +975,15 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         # Without a restore file of ours to point at, hashcat keeps one under the
         # default session name in its own folder, recording this folder's path
         # and the whole command, and leaves it there if the run is cut short.
-        cmd = build_cmd(hashcat, args) + ["--restore-disable"]
+        cmd = build_cmd(hashcat, given) + ["--restore-disable"]
         cmd += [] if from_the_start else ["--skip", str(skip)]
     else:
+        if resumable and _set_aside_progress_saved_elsewhere(args):
+            show(paint("  ⤸ the progress saved for this batch belongs to another folder, so the"
+                       " batch runs from its start", DIM))
         resume = resume_flags(args, resumable)
         resuming = "--restore-position" in resume
-        cmd = build_cmd(hashcat, args) + resume
+        cmd = build_cmd(hashcat, given) + resume
     if resuming:
         show(paint("  ⤸ picking up where this batch left off last time", CYAN))
     shown = " ".join([os.path.basename(cmd[0]), *cmd[1:]])
@@ -749,8 +991,11 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     if confirm and not yesno("  Run it?", default_yes=not seen):
         say(paint("  skipped", DIM))
         return None
+    _put_on_record_where_hashcat_keeps_its_files()
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     log(f"[{stamp}] RUN {_batch_signature(args)}")
+    if asked != list(args):
+        log(f"    {_ASKED}{_signature(asked)}")
 
     def _consume(run_cmd):
         """Run hashcat once, stream its output, and return
@@ -762,7 +1007,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         searched = 0
         base_pos = 0
         measured = 0.0
-        detail = open(DETAIL_LOG, "a", encoding="utf-8")
+        detail = _DetailLog()
         detail.write(f"\n===== {stamp}  hashcat {' '.join(args)} =====\n")
         try:
             proc = subprocess.Popen(
@@ -776,14 +1021,12 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         try:
             for raw in proc.stdout:
                 for piece in raw.replace("\r", "\n").split("\n"):
+                    found = _plain_hashcat_found(piece)   # memory only, never logged
+                    if found is not None:
+                        password = decode_plain(found).decode("utf-8", "surrogateescape")
+                        continue
                     piece = piece.strip()
                     if not piece:
-                        continue
-                    if piece.startswith(_HASH_TAG) and ":" in piece:
-                        raw_plain = piece.split(":", 1)[1]   # memory only, never logged
-                        # hashcat wraps a plain with awkward bytes (a trailing
-                        # space, non-ASCII) as $HEX[...]; decode to the exact bytes
-                        password = decode_plain(raw_plain).decode("utf-8", "surrogateescape")
                         continue
                     obj = None
                     if piece.startswith("{") and '"progress"' in piece:
@@ -841,7 +1084,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         restore_path(args).unlink(missing_ok=True)
         show(paint("  ⤸ couldn't pick up last time's progress - running this batch fresh", DIM))
         password, rc, searched, measured, interrupted, base_pos = _consume(
-            build_cmd(hashcat, args) + resume_flags(args, resumable))
+            build_cmd(hashcat, given) + resume_flags(args, resumable))
 
     if interrupted:
         return None
@@ -849,20 +1092,15 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
     if sys.stdout.isatty() and not quiet:
         print()          # finish the in-place progress line
 
-    if measured:         # learn this machine's real rate for the batch's class
-        save_prefs(remember_rate(load_prefs(), args, measured))
-
-    tried = (offset + searched) or (count or 0)
+    every_mask_ran = rc == 1 and skip is None and _runs_several_masks(given)
+    tried = _guesses_tried(searched, offset, count, every_mask_ran)
     if password:
         show(paint("  🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌", BOLD, GREEN))
-        if skip is None:          # remember which batch won, and the base-keyspace
-            prefs = load_prefs()  # position (--skip unit), so it re-runs fast if lost
-            prefs["winner"] = {"args": args, "near": int(base_pos),
-                               "signature": _batch_signature(args)}
-            save_prefs(prefs)
-        log(f"    CRACKED (password kept in memory only, never written) "
-            f"tried={tried} pos={int(base_pos)}")
+        _note_the_find(args, tried, int(base_pos), as_the_winner=skip is None)
         return password
+
+    if measured:         # learn this machine's real rate for the batch's class
+        save_prefs(remember_rate(load_prefs(), args, measured))
     if rc == 1:
         show(paint("  no match - next", DIM))
         log(f"    no match tried={tried}")
@@ -923,22 +1161,59 @@ SWEEP_HERE = "here"      # unlock the key and sign on this machine
 SWEEP_TAILS = "tails"    # carry the password to a clean machine and reveal there
 
 
-def _print_password(pw, on_paper=False):
+def _print_password(pw):
     say()
-    if on_paper:
-        say("  Your password - write it on paper, exactly, character for character.")
-        say(paint("  ON SCREEN ONLY, not saved. Keep the paper apart from your .key file:", RED))
-    else:
-        say("  Your password - the one the search found.")
-        say(paint("  ON SCREEN ONLY, not saved.", RED))
+    say("  Your password - write it on paper, exactly, character for character.")
+    say(paint("  ON SCREEN ONLY, not saved. Keep the paper apart from your .key file:", RED))
     say()
     shown, had_escapes = _safe_secret(pw)
     say("    " + paint(shown, BOLD, GREEN))
     if had_escapes:
         say(paint("  (Part of your password would not show here: a space at either end, or", DIM))
         say(paint("  a byte that could disturb the terminal. Each is written above as \\xNN,", DIM))
-        say(paint("  one real byte apiece. Write it down exactly as shown. Typed that way", DIM))
-        say(paint("  on the clean machine, each \\xNN is read back as that byte.)", DIM))
+        say(paint("  one real byte apiece. Write it down exactly as shown. Typed that way,", DIM))
+        say(paint("  here or into --reveal, each \\xNN is read back as that byte.)", DIM))
+
+
+def _say_the_paper_will_be_the_only_copy():
+    say()
+    say(paint("  ⚠  Get a pen and paper now. The paper will be the ONLY copy.", BOLD, RED))
+    say("  I show the password and you write it down. Then you type it back, so I")
+    say("  can check the copy. Before we finish I wipe my working folder, and with")
+    say("  it everything on this computer that could find the password again.")
+    say(paint("  Lose the paper, or get one character of it wrong, and", BOLD))
+    say(paint("  the search starts over from nothing.", BOLD))
+
+
+def _reads_back_as(typed, pw):
+    """True when what was typed from the paper opens the wallet as the found
+    password does: --reveal, given the same text, tries every byte string the
+    found password may open the wallet with."""
+    tried = password_bytes_to_try(typed)
+    return all(opening in tried for opening in bytes_a_found_password_may_open_with(pw))
+
+
+def _check_the_paper(pw):
+    """Have the password typed back from the paper until it reads back as the
+    one that was found, so a slip of the pen is caught while the password can
+    still be shown. False when the person skips the check or gives up on it."""
+    while True:
+        rule()
+        say(paint("  Now check your paper.", BOLD) + " Type the password back from it, exactly")
+        say("  as you wrote it. It stays hidden as you type. Enter alone skips the check.")
+        typed = ask_secret("  The password from your paper: ")
+        if not typed:
+            return False
+        if _reads_back_as(typed, pw):
+            say(paint("  ✓ That is the password. Your paper is right.", BOLD, GREEN))
+            return True
+        say(paint("  ✗ That is not the password I found.", BOLD, RED))
+        say("  The paper or the typing is off by at least one character.")
+        if not yesno("  Show it again to compare?"):
+            return False
+        with _SecretOnScreen():
+            _print_password(pw)
+            pause("  Paper put right? Press Enter to clear the screen. ")
 
 
 def confirm_offline(what):
@@ -1067,11 +1342,14 @@ def _show_key_and_guide(wif, pw=None):
             _print_password(pw)
         _print_wif(wif)
         import_walkthrough()
+    paper_checked = bool(pw) and _check_the_paper(pw)
     sign_walkthrough()
     broadcast_step()
     closing_note()
-    _offer_wipe(default_yes=True,
-                reason=paint("  The coins are on their way, so nothing here is needed now.", BOLD))
+    if pw:
+        _offer_wipe_now_it_is_found(
+            paper_checked,
+            paint("  The coins are on their way, so nothing here is needed now.", BOLD))
 
 
 def _must_confirm(question, *advice):
@@ -1241,6 +1519,10 @@ def prep_before_offline():
     say("     and make a Tails USB if you'll use one.")
     say(paint("   • Write down a receive ADDRESS you control.", BOLD) + " A hardware wallet is")
     say("     the safest place for the coins to land.")
+    say(paint("   • Keep a pen and paper by you.", BOLD) + " The password is never saved. When")
+    say("     it is found you write it down and I check your copy. Then I wipe")
+    say("     everything here that could find it again, and the paper is the only")
+    say("     copy.")
     rule()
     say("  The password list is already here, and the guessing itself needs no")
     say("  internet. Nothing secret happens until the password is found.")
@@ -1283,6 +1565,7 @@ def win(pw):
     banner("FOUND IT")
     say(paint("  The password is found. 🎉", BOLD, GREEN))
     say("  It stays on this computer - in memory, not saved, not sent anywhere.")
+    _say_the_paper_will_be_the_only_copy()
     if load_prefs().get("sweep_where", SWEEP_HERE) == SWEEP_TAILS:
         return handoff_to_tails(pw)
     reveal_here(pw)
@@ -1316,9 +1599,9 @@ def reveal_here(pw):
 
 def handoff_to_tails(pw):
     """Path B: the reveal and signing happen on a clean machine, so the password
-    has to travel there. It moves on paper only, and it's worthless without the
-    .key. Show it behind the camera gate, let them write it, wipe it, then lay
-    out how to continue on Tails."""
+    has to travel there, on paper only. Show it behind the camera gate, let
+    them write it, clear the screen, check the paper and offer to wipe the
+    working folder, then lay out how to continue on Tails."""
     rule()
     say("  You'll sign on a clean machine, so the password travels there - on paper.")
     say("  Keep that paper apart from your .key file until you're at that machine.")
@@ -1327,8 +1610,10 @@ def handoff_to_tails(pw):
         say("  Okay - not showing it. Come back from the menu when the screen's private.")
         return
     with _SecretOnScreen():
-        _print_password(pw, on_paper=True)
-        pause("  Written it down, exactly, character for character? Press Enter to wipe it. ")
+        _print_password(pw)
+        pause("  Written down, character for character? Press Enter to clear the screen. ")
+    wiped = _offer_wipe_now_it_is_found(
+        _check_the_paper(pw), paint("  One thing is left on this machine: my working folder.", BOLD))
     rule()
     say(paint("  Now continue on your clean machine:", BOLD))
     say("   1. Put your .key file on a USB stick.")
@@ -1339,6 +1624,23 @@ def handoff_to_tails(pw):
     say("        " + paint("sh run.sh --reveal", CYAN))
     say("   4. Give it the .key and the password you just wrote down. It reveals")
     say("      the private key offline and guides the sweep from there.")
+    if wiped:
+        _say_this_machine_has_seen_the_password()
+    else:
+        _say_to_look_after_this_machine()
+    say()
+    say("  The hard part is done.")
+
+
+def _say_this_machine_has_seen_the_password():
+    say()
+    say("  This machine has seen the password, on its screen and its keyboard.")
+    say(paint("  Keep this machine offline until the sweep has confirmed,", BOLD)
+        + " and keep any")
+    say("  copy of your .key off it.")
+
+
+def _say_to_look_after_this_machine():
     say()
     say(paint("  Until the coins have moved, look after this machine too.", BOLD))
     say("  My working folder remembers which search found the password and where,")
@@ -1350,8 +1652,6 @@ def handoff_to_tails(pw):
         + " and keep any")
     say("  copy of your .key off it. Then come back and wipe the folder (menu 4,")
     say("  then w).")
-    say()
-    say("  The hard part is done.")
 
 
 def _do_wipe():
@@ -1363,17 +1663,47 @@ def _do_wipe():
     if workdir is None:
         say(paint("  Nothing was written to disk this run - nothing to wipe.", DIM))
         return
+    kept_outside_before = load_prefs().get(HASHCAT_KEPT_FILES_OUTSIDE)
     os.chdir(LAUNCH_DIR)
+    only_removed = files_a_wipe_only_removes(workdir)
     n = wipe_workdir(workdir)
     if n < 0:
         say(paint(f"  Left everything in place: {workdir} isn't the working folder, "
                   "so I won't shred it.", YELLOW))
         return
     say(paint(f"  Wiped {n} working file(s).", GREEN))
+    _say_what_was_only_removed(only_removed)
+    _say_what_would_not_go(workdir)
     if not in_ram_mode():
         say(paint("  On an SSD or USB stick, overwriting can't fully guarantee the old", DIM))
         say(paint("  bytes are gone (wear-levelling). For that, use amnesic Tails or", DIM))
         say(paint("  full-disk encryption.", DIM))
+    if not hashcat_files_are_here():
+        say(paint("  Anything hashcat kept is in its own folders, outside that one: its", DIM))
+    elif kept_outside_before:
+        say(paint("  What hashcat kept on earlier runs is still in its own folders: its", DIM))
+    else:
+        return
+    say(paint("  sessions, and a record of each word list it read. docs/everyday-use.md,", DIM))
+    say(paint("  under \"Wiping it all\", says where they are and how to clear them.", DIM))
+
+
+def _say_what_was_only_removed(only_removed):
+    if not only_removed:
+        return
+    say(paint(f"  ⚠  {only_removed} of them had a second name (a hard link).", BOLD, YELLOW))
+    say("  Overwriting such a file destroys it under the other name too, so each was")
+    say("  only removed from this folder.")
+
+
+def _say_what_would_not_go(workdir):
+    left = left_behind(workdir)
+    if not left:
+        return
+    say(paint(f"  ⚠  {left} more would not go. What is left is in:", BOLD, YELLOW))
+    say(f"    {workdir}")
+    say("  Another program may have a file open, or a folder in there is closed to")
+    say("  me. Once nothing is using it, delete that folder by hand.")
 
 
 def _offer_wipe(default_yes, reason):
@@ -1383,18 +1713,64 @@ def _offer_wipe(default_yes, reason):
     doesn't ask (and never risks the folder the tool was launched from)."""
     if current_workdir() is None:
         return False
+    if load_prefs().get("winner"):
+        return _offer_wipe_of_the_way_back(
+            reason, "  ⚠  Your password was found here. Wipe only if it is on paper, checked.")
     rule()
     say(reason)
-    if in_ram_mode():
-        say(paint("  (RAM mode: these files are in memory and clear on reboot anyway.)", DIM))
+    _say_ram_mode_clears_anyway()
     say("  This overwrites and deletes the working files - your chunks, the hash,")
     say("  the logs, and any word list downloaded into this folder. Your .key file,")
     say("  and a word list you keep elsewhere, are not touched.")
+    return _wipe_if_told_to(default_yes)
+
+
+def _say_ram_mode_clears_anyway():
+    if in_ram_mode():
+        say(paint("  (RAM mode: these files are in memory and clear on reboot anyway.)", DIM))
+
+
+def _wipe_if_told_to(default_yes):
     if not yesno("  Wipe the working files now?", default_yes=default_yes):
         say(paint("  Left in place.", DIM))
         return False
     _do_wipe()
     return True
+
+
+def _offer_wipe_of_the_way_back(reason, headline):
+    """Offer a wipe that may destroy the only good copy of a found password.
+    Enter leaves the folder, so this wipe has to be asked for."""
+    rule()
+    say(reason)
+    _say_ram_mode_clears_anyway()
+    say(paint(headline, BOLD, RED))
+    say("  My working folder is the only other way back to the password. Wipe it")
+    say("  with the paper wrong or lost, and the password is gone:")
+    say(paint("  the search starts over from nothing.", BOLD))
+    say("  Wiping deletes your chunks, the hash, the logs, and any word list")
+    say("  downloaded into this folder. Your .key file, and a word list you keep")
+    say("  elsewhere, are not touched.")
+    return _wipe_if_told_to(default_yes=False)
+
+
+def _offer_wipe_now_it_is_found(paper_checked, reason):
+    """After a find, offer to wipe the working folder and say what that costs.
+    With the paper checked the folder is only a way to the password for whoever
+    gets it, so Enter wipes it. Returns True if it wiped."""
+    if current_workdir() is None:
+        return False
+    if not paper_checked:
+        return _offer_wipe_of_the_way_back(reason, "  ⚠  Your paper has NOT been checked.")
+    rule()
+    say(reason)
+    _say_ram_mode_clears_anyway()
+    say(paint("  ⚠  Now I wipe my working folder. Your paper becomes the ONLY copy.", BOLD, RED))
+    say("  The folder can still find the password again in seconds, for you and for")
+    say("  anyone who gets it. Wiping removes that: your chunks, the hash, the logs,")
+    say("  and any word list downloaded into this folder. Your .key file, and a")
+    say("  word list you keep elsewhere, are not touched.")
+    return _wipe_if_told_to(default_yes=True)
 
 
 def closing_note():
@@ -1543,6 +1919,12 @@ ATTACK_EXAMPLES = [
 COMMON_FLAGS = "-m 22500 hash.txt --potfile-disable --logfile-disable --status --status-timer 5"
 
 
+def _by_hand_flags():
+    """COMMON_FLAGS and, when hashcat keeps its own files in the working
+    folder, the two folders, so a run by hand keeps them there too."""
+    return " ".join([COMMON_FLAGS, *hashcat_files_flags()])
+
+
 def _fmt_args(args, quote):
     """Join hashcat args for a script, quoting masks on POSIX (where ? globs)."""
     out = []
@@ -1572,7 +1954,7 @@ def write_attack_kit():
     ]
     for comment, args in ATTACK_EXAMPLES:
         sh.append(f"# {comment}")
-        sh.append(f"# $HC {COMMON_FLAGS} {_fmt_args(args, quote=True)}")
+        sh.append(f"# $HC {_by_hand_flags()} {_fmt_args(args, quote=True)}")
         sh.append("")
     Path("my-attacks.sh").write_text("\n".join(sh) + "\n", encoding="utf-8")
 
@@ -1588,7 +1970,7 @@ def write_attack_kit():
     ]
     for comment, args in ATTACK_EXAMPLES:
         bat.append(f"rem {comment}")
-        bat.append(f"rem hashcat {COMMON_FLAGS} {_fmt_args(args, quote=False)}")
+        bat.append(f"rem hashcat {_by_hand_flags()} {_fmt_args(args, quote=False)}")
         bat.append("")
     Path("my-attacks.bat").write_text("\n".join(bat) + "\n", encoding="utf-8")
     return ["my-attacks.sh", "my-attacks.bat"]
@@ -1626,7 +2008,8 @@ def _hashcat_args_from_argv(argv):
     if "--" in argv:
         return argv[argv.index("--") + 1:]
     i = argv.index("--run")
-    return [a for a in argv[i + 1:] if a not in ("--color", "--no-color")]
+    return [a for a in argv[i + 1:]
+            if a not in ("--color", "--no-color", KEEP_HASHCAT_FILES_HERE)]
 
 
 def run_custom(argv):
@@ -1661,8 +2044,9 @@ def run_custom(argv):
         return
     hashcat = find_hashcat()
     _confirm_hashcat_identity(hashcat)
-    refuse_a_hashcat_that_reads_its_files_from_here(hashcat)
-    say("  I'll add the safe defaults (" + paint(COMMON_FLAGS, DIM) + ")")
+    refuse_a_hashcat_i_cannot_use(hashcat)
+    settle_where_hashcat_keeps_its_files(hashcat)
+    say("  I'll add the safe defaults (" + paint(_by_hand_flags(), DIM) + ")")
     say("  and log this to runlog.txt. Everything else is exactly what you passed.")
     pw = run_attack(hashcat, args, "Custom attack", count=None, confirm=True)
     if pw:
@@ -1743,6 +2127,25 @@ def _affix_compile(segments, word_index, frags, wordlist, common, chunk_bases=No
             "label": _describe_built(segments)}
 
 
+def _wraps_a_word_in_chunks(segments):
+    """True for a shape that has one word from a list with chunks around it,
+    and more to it than the two side by side. Its chunks are baked into rules,
+    and it is the one kind of shape that a typo in the chunk widens."""
+    words = [s for s in segments if s[0] in _WORD_KINDS]
+    listed = [s for s in segments if s[0] in ("list", "common")]
+    chunks = [s for s in segments if s[0] == "chunks"]
+    side_by_side = len(words) == 2 and len(segments) == 2
+    return (not side_by_side and len(listed) == 1 and bool(chunks)
+            and len(words) == 1 + len(chunks))
+
+
+def _where_typos_widen(nodes):
+    """The shapes among `nodes` whose allowed typos would be searched. Any
+    other shape runs the same batch with typos allowed as without, so queueing
+    it would show typos as searched when none were."""
+    return [node for node in nodes if not node[1] or _wraps_a_word_in_chunks(node[0])]
+
+
 def _compile_built(segments, frags, wordlist, chunk_bases=None):
     """Compile a built-up pattern into a runnable plan. Returns either
     {"kind":"two", args, size, label} for an attempt built from two lists or
@@ -1754,7 +2157,6 @@ def _compile_built(segments, frags, wordlist, chunk_bases=None):
     common = _common_words_path()
     wordslots = [i for i, s in enumerate(segments) if s[0] in _WORD_KINDS]
     wrapped = [i for i, s in enumerate(segments) if s[0] in ("list", "common")]
-    chunk = [i for i, s in enumerate(segments) if s[0] == "chunks"]
 
     # two whole words, nothing else: combine them directly (bake the smaller as
     # rules onto the larger, or the combinator when both are big)
@@ -1766,7 +2168,7 @@ def _compile_built(segments, frags, wordlist, chunk_bases=None):
 
     # one dictionary word wrapped by chunks (+ symbols / text): keep that word's
     # list as the source and bake the wrap into rules
-    if len(wrapped) == 1 and chunk and len(wordslots) == 1 + len(chunk):
+    if _wraps_a_word_in_chunks(segments):
         return _affix_compile(segments, wrapped[0], frags, wordlist, common, chunk_bases)
 
     if len(wordslots) >= 2:
@@ -1827,7 +2229,6 @@ def _node_cost(node, frags, wordlist):
     common = _common_words_path()
     wordslots = [i for i, s in enumerate(segments) if s[0] in _WORD_KINDS]
     wrapped = [i for i, s in enumerate(segments) if s[0] in ("list", "common")]
-    chunk = [i for i, s in enumerate(segments) if s[0] == "chunks"]
 
     def nlines(seg):
         return count_lines(_slot_source(seg, frags, wordlist, common))
@@ -1835,14 +2236,14 @@ def _node_cost(node, frags, wordlist):
     if len(wordslots) == 2 and len(segments) == 2:
         a, b = nlines(segments[0]), nlines(segments[1])
         return a * b, ("combinator" if min(a, b) > WORKSHOP_RULE_CAP else "rules")
-    if len(wrapped) == 1 and chunk and len(wordslots) == 1 + len(chunk):
+    if _wraps_a_word_in_chunks(segments):
         wi = wrapped[0]
-        prefix, suffix = segments[:wi], segments[wi + 1:]
-        chunk_words = _affix_chunk_words(frags, pool)
-        pre, suf = _side_count(prefix, chunk_words), _side_count(suffix, chunk_words)
-        if pre is None or suf is None:
+        try:
+            ways = ways_to_wrap(segments[:wi], segments[wi + 1:],
+                                _affix_chunk_words(frags, pool), WORKSHOP_RULE_CAP)
+        except ValueError:
             return float("inf"), None
-        return pre * suf * nlines(segments[wi]), "rules"
+        return ways * nlines(segments[wi]), "rules"
     if len(wordslots) >= 2:
         return float("inf"), None
     source, converted = None, []
@@ -1898,10 +2299,11 @@ def _ask_part(frags, wordlist, segments=()):
     raw = ask("  number (or Enter to finish): ").strip()
     if not raw:
         return None
-    if not (raw.isdigit() and 1 <= int(raw) <= len(opts)):
+    picked = _number_typed(raw)
+    if picked is None or not 1 <= picked <= len(opts):
         say("  Type one of the numbers above.")
         return _ask_part(frags, wordlist, segments)
-    tag = opts[int(raw) - 1][1]
+    tag = opts[picked - 1][1]
     if tag[0] in _WORD_KINDS:
         trial = list(segments) + [(tag[0],)]
         if _node_cost((tuple(trial), 0), frags, wordlist)[1] is None:
@@ -1985,7 +2387,8 @@ def _multibit_hit(candidates, found_pw, suffix_len):
     low-byte form MultiBit stored), which aren't readable, so rather than show
     those we find which remembered candidate - plus any trailing digits/symbols
     hashcat added - reproduces them exactly, and return its real, readable text.
-    Falls back to a best-effort decode if nothing reproduces it.
+    If nothing reproduces it, the bytes hashcat matched are handed on as they
+    came: they open the wallet, and text made out of them might not.
 
     found_pw is hashcat's plain as text carrying the exact bytes through a
     surrogateescape round-trip; we compare in the byte domain, where the match
@@ -1996,7 +2399,7 @@ def _multibit_hit(candidates, found_pw, suffix_len):
         for cand in candidates:
             if multibit_truncate(cand) + suffix == found:
                 return cand + suffix.decode("latin-1")
-    return found.decode("utf-8", "replace")
+    return found_pw
 
 
 def multibit_nonlatin_fix(hashcat, wordlist):
@@ -2296,21 +2699,56 @@ def _render_tree(snapshot, frags, wordlist, current=None, next_peek=2, examples=
         for gutter, tree, shown in rows])
 
 
-def _seed_shapes(frags, wordlist):
-    """The shapes the unattended search starts from, built from what's available:
-    the chunk next to a word, and the chunk wrapped around a word with a symbol
-    or two. The frontier widens and deepens these from there."""
-    have_chunks = bool(frags and Path(frags).is_file() and _load_bases())
-    common = _common_words_path()
+# A chunk alone and with a short ending: what the first batches search, as
+# shapes. They compile to those same batches, so in a folder where the first
+# run got through them they are skipped as already searched.
+_QUICK_CHUNK_SHAPES = (
+    ((("chunks",),), 0),
+    ((("chunks",), ("set", "d", 1, 4)), 0),
+    ((("chunks",), ("set", "s", 1, 2)), 0),
+)
+
+
+def _have_chunks(frags):
+    return bool(frags and Path(frags).is_file() and _load_bases())
+
+
+def _seeds_with_a_word(frags, wordlist):
+    """The chunk next to a word, and the chunk wrapped around a word with a
+    symbol or two."""
     seeds = []
-    if have_chunks and common:
+    if _have_chunks(frags) and _common_words_path():
         seeds.append(((("chunks",), ("common",)), 0))
-    if have_chunks and wordlist:
+    if _have_chunks(frags) and wordlist:
         seeds.append(((("chunks",), ("list",)), 0))
         seeds.append(((("chunks",), ("set", "s", 1, 2), ("list",)), 0))
+    return seeds
+
+
+def _seed_shapes(frags, wordlist):
+    """The shapes the unattended search starts from, built from what's
+    available: the quick chunk shapes, then the ones with a word in them. The
+    frontier widens and deepens these from there."""
+    seeds = list(_QUICK_CHUNK_SHAPES) if _have_chunks(frags) else []
+    seeds += _seeds_with_a_word(frags, wordlist)
     if not seeds and wordlist:
         seeds.append(((("list",),), 0))
     return seeds
+
+
+def _beyond(seeds, nodes):
+    """The shapes among `nodes` that are no part of one of `seeds`."""
+    return [node for node in nodes if not any(shape_within(node, seed) for seed in seeds)]
+
+
+def _steps_out(node, seeds, frontier, wordlist):
+    """The shapes one step out from `node` that are worth a place in the
+    queue: each has what it reads, searches its typos if it allows any, and is
+    no part of a seed the search is set to run. Those seeds run before
+    anything reached from them, so a shape wholly within one has been searched
+    by the time it would come up. A seed parked as too long covers nothing."""
+    run_first = [seed for seed in seeds if frontier.set_to_run(seed)]
+    return _beyond(run_first, _where_typos_widen(_runnable(shape_neighbours(node), wordlist)))
 
 
 def _seed_probe_args(frags, wordlist):
@@ -2320,7 +2758,7 @@ def _seed_probe_args(frags, wordlist):
     expands into). Combinator and hybrid, which the tool mostly avoids on Apple
     Silicon, are left to be learned from the first live run of each."""
     out = {}
-    for node in _seed_shapes(frags, wordlist):
+    for node in _seeds_with_a_word(frags, wordlist):
         try:
             built = _node_plan(node, frags, wordlist)
         except ValueError:
@@ -2351,6 +2789,7 @@ def _calibrate(hashcat, frags, wordlist, rates):
     todo = {c: a for c, a in _seed_probe_args(frags, wordlist).items() if c not in rates}
     if not todo:
         return rates
+    _put_on_record_where_hashcat_keeps_its_files()
     say(paint("  Measuring your graphics card (a few seconds each)...", DIM))
     prefs = load_prefs()
     for cls, args in todo.items():
@@ -2413,13 +2852,18 @@ def _search_paused(hashcat, frontier, frags, wordlist, current=None, out_of_quic
             return ("quit", None)
         if raw == "":
             return ("resume", None)
-        if raw.isdigit() and parked and 1 <= int(raw) <= len(parked):
-            key, node, _secs = parked[int(raw) - 1]
+        picked = _number_typed(raw)
+        if picked is not None and 1 <= picked <= len(parked):
+            key, node, _secs = parked[picked - 1]
             frontier.unpark(key)
             try:
                 built = _node_plan(node, frags, wordlist)
-            except ValueError:
-                frontier.ran(node)
+            except ValueError as why_not:
+                frontier.set_aside(node)
+                rule()
+                say(paint("  I can't build that one: " + str(why_not), YELLOW))
+                say("  It is not counted as searched.")
+                pause("  Press Enter. ")
                 continue
             _draw_coverage(frontier.snapshot(), frags, wordlist, current=node, resumable=resumable)
             try:
@@ -2470,9 +2914,9 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
                   "search on my own.", YELLOW))
         return None
     banner("Searching on its own")
-    rates = dict(load_prefs().get("rates", {}))
+    rates = measured_rates(load_prefs())
     rates = _calibrate(hashcat, frags, wordlist, rates)
-    frontier = Frontier(seeds, lambda node: _runnable(shape_neighbours(node), wordlist),
+    frontier = Frontier(seeds, lambda node: _steps_out(node, seeds, frontier, wordlist),
                         lambda node: _node_seconds(node, frags, wordlist, rates),
                         ceiling=ceiling)
     resumable = can_resume(hashcat)
@@ -2494,7 +2938,7 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
         try:
             built = _node_plan(node, frags, wordlist)
         except ValueError:
-            frontier.ran(node)                  # unrunnable shape: step past it
+            frontier.set_aside(node)
             continue
         _draw_coverage(frontier.snapshot(), frags, wordlist, current=node, resumable=resumable)
         try:
@@ -2520,7 +2964,7 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
         ran += 1
         if pw:
             return pw
-        rates.update(load_prefs().get("rates", {}))   # fold in what the run just measured
+        rates.update(measured_rates(load_prefs()))   # fold in what the run just measured
         frontier.ran(node)
     # hit the per-run shape cap: say so rather than returning as if exhausted
     _draw_coverage(frontier.snapshot(), frags, wordlist, resumable=resumable)
@@ -2529,9 +2973,6 @@ def unattended(hashcat, frags, wordlist, *, ceiling=PARK_CEILING_DEFAULT,
     return None
 
 
-def _runlog_text():
-    p = Path("runlog.txt")
-    return p.read_text(encoding="utf-8") if p.is_file() else ""
 
 
 def _show_suggestions(wordlist):
@@ -2550,15 +2991,18 @@ def _show_suggestions(wordlist):
 
 def _parse_runlog(body):
     """Pair each RUN line with the outcome line that follows it. Returns a list
-    of (time_text, signature, outcome_text), oldest first."""
+    of (time_text, signature, outcome_text), oldest first. Where the log also
+    says what was asked for, that is the signature given."""
     entries, current = [], None
-    for ln in body.splitlines():
-        marker = ln.find("] RUN ")
-        if marker != -1:
-            stamp = ln[ln.find("[") + 1:ln.find("]")]
+    for ln in run_log_lines(body):
+        started = batch_started_on(ln)
+        if started:
+            stamp, signature = started
             when = stamp.split(" ", 1)[1] if " " in stamp else stamp
-            current = [when, ln[marker + len("] RUN "):].strip(), "ran"]
+            current = [when, signature, "ran"]
             entries.append(current)
+        elif current is not None and ln.strip().startswith(_ASKED):
+            current[1] = ln.strip()[len(_ASKED):]
         elif current is not None and ln.strip():
             current[2] = ln.strip()
     return entries
@@ -2579,7 +3023,7 @@ def _outcome_phrase(line):
 
 def _show_history():
     rule()
-    body = _runlog_text()
+    body = read_run_log()
     if not body.strip():
         say("  Nothing run yet.")
         return
@@ -2596,7 +3040,7 @@ def _show_history():
 
 def _clear_history():
     rule()
-    runs = sum(1 for ln in _runlog_text().splitlines() if "] RUN " in ln)
+    runs = sum(1 for ln in run_log_lines(read_run_log()) if batch_started_on(ln))
     paused = list(Path(RUNS_DIR).glob("*.restore")) if Path(RUNS_DIR).is_dir() else []
     if not runs and not paused:
         say("  Nothing to clear yet.")
@@ -2623,7 +3067,7 @@ def _remember_key_path(path):
 
 def _saved_key_path():
     kp = load_prefs().get("key_path")
-    return kp if kp and Path(kp).exists() else None
+    return kp if kp and isinstance(kp, str) and Path(kp).exists() else None
 
 
 def _remember_wordlist(path):
@@ -2653,7 +3097,7 @@ def _setup_status(frags, wordlist):
              f"{len(bases)} chunk{'' if len(bases) == 1 else 's'}" if bases
              else "no chunks yet",
              "word list ready" if wordlist else "no word list"]
-    tried = cumulative_tried(_runlog_text())
+    tried = cumulative_tried(read_run_log())
     if tried:
         parts.append(f"{_human(tried)} guesses tried")
     return "  " + paint("  ·  ", DIM).join(parts)
@@ -2810,10 +3254,10 @@ def home(hashcat):
                 win(pw)
                 return
             continue
-        if not (raw.isdigit() and 0 <= int(raw) <= 6):
+        choice = _number_typed(raw)
+        if choice is None or not 0 <= choice <= 6:
             say("  Type a number from 0 to 6, or just Enter to search.")
             continue
-        choice = int(raw)
         if choice == 0:
             if _offer_wipe(default_yes=False, reason=paint("  Stopping for now.", BOLD)):
                 say("  All clear. Run " + paint(_launch(), CYAN)
@@ -2898,6 +3342,26 @@ def _say_how_to_read_a_batch(resumable):
     say("  a few seconds of graphics-card setup per batch is normal; the guessing is fast")
 
 
+def _lines_of_the_chunk_list_to_show(frags):
+    """Up to three lines of the chunk list for an example: a chunk as it was
+    typed, the same in other capitals, and one with an ending, then whatever
+    other lines there are."""
+    if not (frags and Path(frags).is_file()):
+        return ", ".join(_sample_chunks(frags))
+    lines = [line for line in
+             Path(frags).read_text(encoding="utf-8", errors="replace").splitlines() if line]
+    typed = _sample_chunks(frags, n=1)[0]
+    in_other_capitals = [line for line in lines
+                         if line != typed and line.lower() == typed.lower()]
+    with_an_ending = [line for line in lines if line != typed and line.startswith(typed)]
+    as_typed = [typed] if typed in lines else []
+    shown = []
+    for line in as_typed + in_other_capitals[:1] + with_an_ending[:1] + lines:
+        if line not in shown:
+            shown.append(line)
+    return ", ".join(shown[:3])
+
+
 def _first_run_batches(frags, wordlist):
     """The first-run batches in the order they run, each as (hashcat arguments,
     whether it needs chunks, title, how many guesses, a few examples)."""
@@ -2913,6 +3377,10 @@ def _first_run_batches(frags, wordlist):
     # only those two plain-list batches run; needs_frags filters the rest out.
     # Each row: args, needs_frags, title, keyspace, a few example passwords.
     batches = [
+        (["-a", "0", frags], True,
+         "a chunk you remember, on its own or with a common ending.",
+         n_frags,
+         _lines_of_the_chunk_list_to_show(frags)),
         (["--increment", "-a", "6", frags, "?d?d?d?d"], True,
          "a chunk you remember, then up to 4 digits (a year or PIN).",
          n_frags * growing_mask_keyspace("?d?d?d?d"),
@@ -3062,11 +3530,7 @@ def main():
     try:
         enter_workdir(ram=_decide_ram())
     except UnsafeWorkdir as unsafe:
-        say(paint("  I won't use this working folder:", BOLD, RED))
-        say(f"    {unsafe}")
-        say("  Something other than this tool put that there. Look at it, remove the")
-        say("  folder if it isn't yours, and run me again.")
-        sys.exit(1)
+        _stop_over_an_unsafe_folder(unsafe)
     if in_ram_mode():
         say(paint("  Keeping the working files in memory only. Nothing is written to "
                   "disk, and it clears on reboot.", DIM))
@@ -3077,7 +3541,8 @@ def main():
         return run_custom(sys.argv[1:])
     hashcat = find_hashcat()
     _confirm_hashcat_identity(hashcat)
-    refuse_a_hashcat_that_reads_its_files_from_here(hashcat)
+    refuse_a_hashcat_i_cannot_use(hashcat)
+    settle_where_hashcat_keeps_its_files(hashcat)
     if not Path("hash.txt").is_file():
         if "--workshop" in sys.argv[1:]:
             rule()

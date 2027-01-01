@@ -8,6 +8,7 @@ the tests replace those with a scripted queue and a capture, and stub the heavy
 actions (search, build, sweep) to record that they were reached.
 """
 
+import builtins
 import json
 import os
 import re
@@ -18,6 +19,7 @@ import unittest
 from pathlib import Path
 
 import recover_ui
+from test_recover_core import restore_file_recording
 
 
 # The private key 1 in WIF, a public test value: it passes the Base58Check test
@@ -458,7 +460,7 @@ class ResumeRetryTests(FlowHarness):
         Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
         args = ["-a", "0", "rockyou.txt", "-r", "shape.rule"]
         rp = recover_ui.restore_path(args)
-        rp.write_text("x")                       # a restore file exists -> resume tried
+        rp.write_bytes(restore_file_recording(os.getcwd()))    # a restore file -> resume tried
         self.drive([])
         self.patch("_show_progress", lambda *a, **k: None)
         self.patch("_progress_line", lambda *a, **k: "")
@@ -475,7 +477,7 @@ class ResumeRetryTests(FlowHarness):
         calls = []
         Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
         args = ["-a", "0", "rockyou.txt", "-r", "shape.rule"]
-        recover_ui.restore_path(args).write_text("x")
+        recover_ui.restore_path(args).write_bytes(restore_file_recording(os.getcwd()))
         self.drive([])
         self.patch("_show_progress", lambda *a, **k: None)
         self.patch("_progress_line", lambda *a, **k: "")
@@ -484,6 +486,25 @@ class ResumeRetryTests(FlowHarness):
         fresh = [c for c in calls if "-m" in c][1]
         self.assertEqual(fresh[fresh.index("--restore-file-path") + 1],
                          str(recover_ui.restore_path(args)))
+
+    def test_progress_saved_in_another_folder_is_set_aside_and_the_batch_runs_here(self):
+        calls = []
+        Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
+        args = ["-a", "0", "rockyou.txt", "-r", "shape.rule"]
+        elsewhere = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, elsewhere)
+        kept = recover_ui.restore_path(args)
+        kept.write_bytes(restore_file_recording(elsewhere))
+        self.drive([])
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", self._fake_popen(calls), obj=recover_ui.subprocess)
+        recover_ui.run_attack("hashcat", args, "x", count=None, confirm=False)
+        (batch,) = [c for c in calls if "-m" in c]
+        self.assertNotIn("--restore-position", batch)
+        self.assertIn("belongs to another folder", self.prose())
+        self.assertNotIn("picking up", self.prose())
+        self.assertFalse(kept.exists())
 
     def test_a_clean_run_is_not_retried(self):
         calls = []
@@ -592,6 +613,263 @@ class OlderHashcatTests(FlowHarness):
         recover_ui._draw_coverage([], "frags.txt", "rockyou.txt")
         self.assertIn("Ctrl-C to pause.", self.screen())
         self.assertNotIn("starts over", self.screen())
+
+
+class TypedTextReachesHashcatInAFileTests(FlowHarness):
+    """hashcat's command line is in the process list for every account on the
+    machine to read, so text typed into a shape goes to it in a file."""
+
+    TYPED = ["-a", "3", "sesame?d?d"]
+
+    class _NoMatchPopen:
+        def __init__(self, cmd, **kw):
+            self.returncode = None
+            self.stdout = iter(['{"progress":[100,100],"devices":[]}\n'])
+
+        def wait(self, timeout=None):
+            self.returncode = 1
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+    def setUp(self):
+        super().setUp()
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        self.commands = []
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", self._spy_on(self._NoMatchPopen), obj=recover_ui.subprocess)
+        self.drive([])
+
+    def _spy_on(self, popen):
+        return lambda cmd, **kw: self.commands.append(list(cmd)) or popen(cmd, **kw)
+
+    def _batches(self):
+        return [command for command in self.commands if "-m" in command]
+
+    def test_hashcat_is_not_given_the_text_typed_into_a_shape(self):
+        recover_ui.run_attack("hashcat", self.TYPED, "x", confirm=False)
+        (batch,) = self._batches()
+        self.assertEqual([word for word in batch if "sesame" in word], [])
+        self.assertIn(recover_ui.TYPED_MASK_FILE, batch)
+        self.assertEqual(Path(recover_ui.TYPED_MASK_FILE).read_text(), "sesame?d?d\n")
+
+    def test_the_run_log_still_names_the_shape_so_it_is_not_searched_twice(self):
+        recover_ui.run_attack("hashcat", self.TYPED, "x", confirm=False)
+        self.assertTrue(recover_ui._batch_completed(self.TYPED))
+        recover_ui.run_attack("hashcat", self.TYPED, "x", confirm=False)
+        self.assertEqual(len(self._batches()), 1)
+        self.assertIn("already searched this batch", self.screen())
+
+    def test_a_batch_already_searched_writes_no_file(self):
+        recover_ui.run_attack("hashcat", self.TYPED, "x", confirm=False)
+        Path(recover_ui.TYPED_MASK_FILE).unlink()
+        recover_ui.run_attack("hashcat", self.TYPED, "x", confirm=False)
+        self.assertFalse(Path(recover_ui.TYPED_MASK_FILE).exists())
+
+    def test_the_command_on_screen_is_the_one_hashcat_is_given(self):
+        recover_ui.run_attack("hashcat", self.TYPED, "x", confirm=False)
+        (shown,) = [line for line in self.said if line.strip().startswith("$ ")]
+        self.assertIn(f"-a 3 {recover_ui.TYPED_MASK_FILE}", shown)
+        self.assertNotIn("sesame", shown)
+
+    def test_a_resume_that_fails_runs_fresh_from_the_file_as_well(self):
+        Path(recover_ui.RUNS_DIR).mkdir(exist_ok=True)
+        recover_ui.restore_path(self.TYPED).write_bytes(restore_file_recording(os.getcwd()))
+        self.commands = commands = []
+        self.patch("Popen", ResumeRetryTests._fake_popen(self, commands),
+                   obj=recover_ui.subprocess)
+        recover_ui.run_attack("hashcat", self.TYPED, "x", confirm=False)
+        batches = self._batches()
+        self.assertEqual(len(batches), 2)
+        for batch in batches:
+            self.assertEqual([word for word in batch if "sesame" in word], [])
+
+    def test_an_older_hashcat_still_jumps_into_the_one_mask_of_that_file(self):
+        self.patch("can_resume", lambda hashcat: False)
+        recover_ui.run_attack("hashcat", self.TYPED, "x", confirm=False, skip=40)
+        (batch,) = self._batches()
+        self.assertEqual(batch[batch.index("--skip") + 1], "40")
+        self.assertIn(recover_ui.TYPED_MASK_FILE, batch)
+
+    def test_a_mask_file_counts_as_several_masks_only_when_it_holds_several(self):
+        Path("one.hcmask").write_text("# a note\n\nsesame?d\n")
+        Path("two.hcmask").write_text("sesame?d\nsesame?d?d\n")
+        self.assertFalse(recover_ui._runs_several_masks(["-a", "3", "one.hcmask"]))
+        self.assertTrue(recover_ui._runs_several_masks(["-a", "3", "two.hcmask"]))
+        self.assertTrue(recover_ui._runs_several_masks(["-a", "6", "w.txt", "two.hcmask"]))
+
+    def test_a_mask_file_that_cannot_be_read_is_not_jumped_into(self):
+        self.assertTrue(recover_ui._runs_several_masks(["-a", "3", "gone.hcmask"]))
+
+    def test_a_growing_mask_is_several_masks(self):
+        self.assertTrue(recover_ui._runs_several_masks(["--increment", "-a", "3", "?d?d"]))
+        self.assertFalse(recover_ui._runs_several_masks(["-a", "3", "?d?d"]))
+
+
+class WhatAChunkBatchTriedTests(FlowHarness):
+    """A batch of chunks runs as a file of masks, which says little about what
+    was tried. The run log keeps the batch as it was asked for as well, and
+    counts every mask of the file, where hashcat reports only the last."""
+
+    DIGITS = ["--increment", "-a", "6", "frags.txt", "?d?d?d?d"]
+    LAST_MASK_ONLY = '{"progress":[10000,10000],"devices":[]}\n'
+
+    def setUp(self):
+        super().setUp()
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        Path("frags.txt").write_text("sun\nmoon\n")
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.drive([])
+
+    def _hashcat_says(self, *lines, code=1):
+        class Popen:
+            def __init__(self, cmd, **kw):
+                self.returncode = None
+                self.stdout = iter(lines)
+
+            def wait(self, timeout=None):
+                self.returncode = code
+
+            def terminate(self):
+                pass
+
+            def kill(self):
+                pass
+        self.patch("Popen", Popen, obj=recover_ui.subprocess)
+
+    def _log(self):
+        return Path("runlog.txt").read_text(encoding="utf-8")
+
+    def _history(self):
+        self.said.clear()
+        recover_ui._show_history()
+        return self.prose()
+
+    def test_the_log_keeps_the_batch_as_it_was_asked_for(self):
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=False)
+        asked = [line for line in self._log().splitlines() if line.strip().startswith("asked ")]
+        self.assertEqual(len(asked), 1)
+        self.assertIn("--increment -a 6 frags.txt#", asked[0])
+        self.assertTrue(asked[0].endswith(" ?d?d?d?d"))
+
+    def test_the_batch_is_still_known_by_the_masks_it_ran(self):
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=False)
+        self.assertIn(f"RUN -a 3 {recover_ui.MASK_FILE}#", self._log())
+        self.assertTrue(recover_ui._batch_completed(["-a", "3", recover_ui.MASK_FILE]))
+
+    def test_the_history_says_what_a_chunk_batch_tried(self):
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=False)
+        history = self._history()
+        self.assertIn("each of your chunks, then up to 4 digits", history)
+        self.assertNotIn("every possible short ending", history)
+        self.assertIn("no match", history)
+
+    def test_a_batch_with_no_outcome_yet_is_not_shown_as_its_own_outcome(self):
+        recover_ui.log("[2026-12-31 10:00] RUN -a 3 chunk-masks.hcmask#abc ##wallet")
+        recover_ui.log("    asked --increment -a 6 frags.txt#abc ?d?d?d?d")
+        (entry,) = recover_ui._parse_runlog(self._log())
+        self.assertEqual(entry[2], "ran")
+        self.assertIn("each of your chunks, then up to 4 digits", self._history())
+
+    RAW_BYTE = ["-a", "3", b"caf\xe9?d".decode("utf-8", "surrogateescape")]
+
+    def test_a_batch_with_a_byte_that_is_not_utf8_runs_and_goes_on_record(self):
+        # --run hands on a mask as it was typed, and a byte MultiBit stored
+        # (0xe9 for an e-acute) is no UTF-8 by itself
+        self._hashcat_says('{"progress":[10,10],"devices":[]}\n')
+        self.assertIsNone(recover_ui.run_attack("hashcat", self.RAW_BYTE, "x", confirm=False))
+        self.assertTrue(recover_ui._batch_completed(self.RAW_BYTE))
+        self.assertEqual(recover_ui.cumulative_tried(recover_ui.read_run_log()), 10)
+
+    def test_a_batch_with_a_byte_that_is_not_utf8_is_searched_once(self):
+        self._hashcat_says('{"progress":[10,10],"devices":[]}\n')
+        recover_ui.run_attack("hashcat", self.RAW_BYTE, "x", confirm=False)
+        self.said.clear()
+        recover_ui.run_attack("hashcat", self.RAW_BYTE, "x", confirm=False)
+        self.assertIn("already searched this batch", self.prose())
+
+    def test_the_history_shows_a_batch_with_a_byte_that_is_not_utf8(self):
+        self._hashcat_says('{"progress":[10,10],"devices":[]}\n')
+        recover_ui.run_attack("hashcat", self.RAW_BYTE, "x", confirm=False)
+        self.assertIn("no match", self._history())
+
+    def test_a_batch_run_with_hashcats_files_in_its_own_folders_is_put_on_record(self):
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=False)
+        self.assertTrue(recover_ui.load_prefs().get("hashcat_kept_files_outside"))
+
+    def test_a_batch_run_with_hashcats_files_in_the_working_folder_is_not(self):
+        self.patch("hashcat_files_are_here", lambda: True)
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=False)
+        self.assertNotIn("hashcat_kept_files_outside", recover_ui.load_prefs())
+
+    def test_a_batch_left_unrun_puts_nothing_on_record(self):
+        self.drive(["n"])
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=True)
+        self.assertNotIn("hashcat_kept_files_outside", recover_ui.load_prefs())
+
+    def test_chunks_then_typed_text_that_reads_like_a_batch_starting_are_searched_once(self):
+        typed = ["-a", "6", "frags.txt", "x RUN y"]
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", typed, "x", confirm=False)
+        self.said.clear()
+        recover_ui.run_attack("hashcat", typed, "x", confirm=False)
+        self.assertIn("already searched this batch", self.prose())
+        self.assertEqual(self._log().count("no match"), 1)
+
+    def test_typed_text_that_reads_like_a_batch_starting_is_not_an_entry_of_its_own(self):
+        recover_ui.log("[2026-12-31 10:00] RUN -a 3 chunk-masks.hcmask#abc ##wallet")
+        recover_ui.log("    asked -a 6 frags.txt#abc [x] RUN y")
+        recover_ui.log("    no match tried=18")
+        (entry,) = recover_ui._parse_runlog(self._log())
+        self.assertEqual(entry[1:], ["-a 6 frags.txt#abc [x] RUN y", "no match tried=18"])
+
+    def test_an_entry_keeps_typed_text_that_holds_a_line_separator(self):
+        recover_ui.log("[2026-12-31 10:00] RUN -a 3 a\u2028b?d ##wallet")
+        recover_ui.log("    no match tried=10")
+        (entry,) = recover_ui._parse_runlog(self._log())
+        self.assertEqual(entry[1:], ["-a 3 a\u2028b?d ##wallet", "no match tried=10"])
+
+    def test_an_entry_from_before_this_was_kept_reads_as_it_did(self):
+        recover_ui.log("[2026-12-31 10:00] RUN -a 3 chunk-masks.hcmask#abc ##wallet")
+        recover_ui.log("    no match tried=10000")
+        self.assertIn("each of your chunks, then every possible short ending", self._history())
+
+    def test_a_batch_that_runs_as_asked_gets_no_second_line(self):
+        Path("rockyou.txt").write_text("a\n")
+        self._hashcat_says('{"progress":[1,1],"devices":[]}\n')
+        recover_ui.run_attack("hashcat", ["-a", "0", "rockyou.txt"], "x", confirm=False)
+        self.assertNotIn("asked", self._log())
+
+    def test_a_finished_file_of_masks_counts_every_mask(self):
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=False)
+        self.assertIn("no match tried=22220", self._log())
+        self.assertEqual(recover_ui.cumulative_tried(self._log()), 22220)
+
+    def test_a_batch_of_one_mask_keeps_the_count_hashcat_gave(self):
+        self._hashcat_says('{"progress":[990,990],"devices":[]}\n')
+        recover_ui.run_attack("hashcat", ["-a", "3", "?d?d?d"], "x", count=1000, confirm=False)
+        self.assertIn("no match tried=990", self._log())
+
+    def test_a_file_of_masks_with_no_size_given_keeps_the_count_hashcat_gave(self):
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", confirm=False)
+        self.assertIn("no match tried=10000", self._log())
+
+    def test_a_jump_into_a_file_of_masks_counts_from_where_it_jumped(self):
+        self._hashcat_says(self.LAST_MASK_ONLY)
+        recover_ui.run_attack("hashcat", self.DIGITS, "x", count=22220, confirm=False, skip=5)
+        self.assertIn("no match tried=10005", self._log())
 
 
 class CrackedBatchRerunTests(FlowHarness):
@@ -718,6 +996,39 @@ class CrackedBatchRerunTests(FlowHarness):
         detail = Path(recover_ui.DETAIL_LOG).read_text(encoding="utf-8")
         self.assertNotIn("FOUNDPW", detail)
 
+    def _found_when_hashcat_prints(self, *output):
+        Path("rockyou.txt").write_text("a\n")
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+
+        class Printing(self._CrackPopen):
+            def __init__(self, cmd, **kw):
+                super().__init__(cmd, **kw)
+                self.stdout = iter(output)
+
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.patch("Popen", lambda cmd, **kw: Printing(cmd), obj=recover_ui.subprocess)
+        self.drive([])
+        return recover_ui.run_attack("hashcat", ["-a", "0", "rockyou.txt"], "x", confirm=False)
+
+    def test_a_found_password_keeps_the_spaces_hashcat_printed_at_its_end(self):
+        # hashcat 6.2.6 prints a password that ends in spaces as it is, where
+        # 7.1.2 and 8.1.0 wrap it as $HEX[...]
+        self.assertEqual(self._found_when_hashcat_prints("$multibit$1*s*c:hunter2  \n"), "hunter2  ")
+
+    def test_a_found_password_keeps_its_end_when_the_line_ends_as_windows_ends_one(self):
+        self.assertEqual(self._found_when_hashcat_prints("$multibit$1*s*c:hunter2 \r\n"), "hunter2 ")
+
+    def test_a_found_password_keeps_a_space_at_its_start(self):
+        self.assertEqual(self._found_when_hashcat_prints("$multibit$1*s*c: hunter2\n"), " hunter2")
+
+    def test_the_cracked_line_is_read_after_the_prompt_hashcat_blanks_out(self):
+        blanked = "\r" + " " * 60 + "\r"
+        self.assertEqual(self._found_when_hashcat_prints(blanked + "$multibit$1*s*c:hunter2\n"), "hunter2")
+
+    def test_a_wrapped_password_is_unwrapped_to_the_bytes_it_stands_for(self):
+        self.assertEqual(self._found_when_hashcat_prints("$multibit$1*s*c:$HEX[68756e7465723220]\n"), "hunter2 ")
+
     def _detail_log_after_hashcat_prints(self, *lines):
         Path("rockyou.txt").write_text("a\n")
         Path("hash.txt").write_text("$multibit$1*aa*bb")
@@ -815,6 +1126,14 @@ class PrepBeforeOfflineTests(FlowHarness):
         self.assertIn("coldstorage.html", prose)
         self.assertIn("stays online", prose)
         self.assertIn("USB stick", prose)
+
+    def test_prep_says_the_password_will_only_ever_be_on_paper(self):
+        self.drive([])
+        recover_ui.prep_before_offline()
+        prose = self.prose()
+        self.assertIn("Keep a pen and paper by you", prose)
+        self.assertIn("The password is never saved", prose)
+        self.assertIn("the paper is the only copy", prose)
 
     def test_every_line_of_the_prep_screen_fits_an_80_column_terminal(self):
         self.drive([])
@@ -1276,6 +1595,180 @@ class WinHandoffToTailsTests(FlowHarness):
         self.assertNotIn("CARRYME123", self.screen())   # nothing shown when declined
 
 
+class PaperCopyTests(FlowHarness):
+    """Once the password is on paper the working folder is wiped, and after
+    that the paper is the only copy. So the paper is checked first."""
+
+    FOUND = "CARRYME123"
+
+    def setUp(self):
+        super().setUp()
+        self.wiped = []
+        self.patch("_do_wipe", lambda: self.wiped.append(1))
+        self.patch("current_workdir", lambda: Path.cwd())
+        self.patch("in_ram_mode", lambda: False)
+        self.patch("camera_warning", lambda what: True)
+
+    def _found_here(self, where):
+        recover_ui.save_prefs({"sweep_where": where,
+                               "winner": {"args": ["-a", "0", "w.txt"], "near": 0,
+                                          "signature": "-a 0 w.txt"}})
+
+    def _carry_on_paper(self, answers, found=FOUND):
+        self._found_here(recover_ui.SWEEP_TAILS)
+        self.drive(answers)
+        recover_ui.win(found)
+
+    def _sweep_here(self, answers):
+        self._found_here(recover_ui.SWEEP_HERE)
+        Path("w.key").write_text("x")
+        self.patch("_saved_key_path", lambda: "w.key")
+        self.patch("decrypt_best", lambda k, pw: (FORGED_KEY + " 2020-01-01", pw.encode()))
+        self.patch("sign_walkthrough", lambda: None)
+        self.patch("broadcast_step", lambda: None)
+        self.drive(answers)
+        recover_ui.win(self.FOUND)
+
+    def test_the_paper_is_named_as_the_only_copy_before_the_password_shows(self):
+        self._carry_on_paper([self.FOUND, ""])
+        prose = self.prose()
+        self.assertIn("The paper will be the ONLY copy", prose)
+        self.assertIn("the search starts over from nothing", prose)
+        self.assertLess(prose.index("The paper will be the ONLY copy"), prose.index(self.FOUND))
+
+    def test_the_same_is_said_when_the_key_is_unlocked_on_this_machine(self):
+        self._sweep_here([self.FOUND, ""])
+        prose = self.prose()
+        self.assertLess(prose.index("The paper will be the ONLY copy"), prose.index(self.FOUND))
+        self.assertIn("write it on paper", prose)
+
+    def test_typing_it_back_right_wipes_the_working_folder(self):
+        self._carry_on_paper([self.FOUND, ""])
+        self.assertEqual(self.wiped, [1])
+        self.assertIn("Your paper is right", self.prose())
+
+    def test_once_wiped_this_machine_is_no_longer_said_to_hold_the_way_back(self):
+        self._carry_on_paper([self.FOUND, ""])
+        self.assertNotIn("look after this machine too", self.prose())
+        self.assertNotIn("find the password again in seconds, so", self.prose())
+        self.assertIn("Now continue on your clean machine", self.prose())
+
+    def test_once_wiped_it_still_says_this_machine_has_seen_the_password(self):
+        self._carry_on_paper([self.FOUND, ""])
+        self.assertIn("This machine has seen the password", self.prose())
+        self.assertIn("Keep this machine offline until the sweep has confirmed", self.prose())
+        self.assertIn("keep any copy of your .key off it", self.prose())
+
+    def test_a_copy_that_is_off_by_a_character_shows_the_password_again(self):
+        self._carry_on_paper(["CARRYME124", "", self.FOUND, ""])
+        self.assertIn("That is not the password I found", self.prose())
+        shown = [line for line in self.said if self.FOUND in line]
+        self.assertEqual(len(shown), 2)
+        self.assertEqual(self.wiped, [1])
+
+    def test_what_was_typed_is_never_put_on_the_screen(self):
+        self._carry_on_paper(["CARRYME124", "n", ""])
+        self.assertNotIn("CARRYME124", self.screen())
+
+    def test_giving_up_on_a_wrong_copy_leaves_the_folder(self):
+        self._carry_on_paper(["CARRYME124", "n", ""])
+        self.assertEqual(self.wiped, [])
+
+    def test_skipping_the_check_leaves_the_folder_when_enter_is_pressed(self):
+        self._carry_on_paper(["", ""])
+        self.assertEqual(self.wiped, [])
+        self.assertIn("Your paper has NOT been checked", self.prose())
+        self.assertIn("look after this machine too", self.prose())
+
+    def test_an_unchecked_wipe_has_to_be_asked_for(self):
+        self._carry_on_paper(["", "y"])
+        self.assertEqual(self.wiped, [1])
+        self.assertIn("the search starts over from nothing", self.prose())
+
+    def test_a_checked_wipe_can_still_be_declined(self):
+        self._carry_on_paper([self.FOUND, "n"])
+        self.assertEqual(self.wiped, [])
+        self.assertIn("look after this machine too", self.prose())
+
+    def test_a_space_at_either_end_reads_back_in_the_notation_it_was_shown_in(self):
+        self.assertTrue(recover_ui._reads_back_as("hunter2\\x20", "hunter2 "))
+        self.assertTrue(recover_ui._reads_back_as("\\x20hunter2", " hunter2"))
+        self.assertFalse(recover_ui._reads_back_as("hunter2", " hunter2"))
+        self.assertFalse(recover_ui._reads_back_as("Hunter2", "hunter2"))
+
+    def test_text_the_non_latin_pass_found_opens_the_wallet_from_the_paper_as_shown(self):
+        for found in ("\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+                      "mot\u00a0de\u00a0passe",
+                      "\u043f\u0430\u0440\u043e\u043b\u044c "):
+            on_paper, _ = recover_ui._safe_secret(found)
+            with self.subTest(on_paper=on_paper):
+                self.assertTrue(recover_ui._reads_back_as(on_paper, found))
+                self.assertIn(recover_ui.multibit_truncate(found),
+                              recover_ui.password_bytes_to_try(on_paper))
+
+    def test_a_paper_that_reads_as_the_text_but_not_as_multibit_kept_it_is_refused(self):
+        found = "\u043f\u0430\u0440\u043e\u043b\u044c"
+        each_byte_as_a_letter = found.encode("utf-8").decode("latin-1")
+        self.assertNotIn(recover_ui.multibit_truncate(found),
+                         recover_ui.password_bytes_to_try(each_byte_as_a_letter))
+        self.assertFalse(recover_ui._reads_back_as(each_byte_as_a_letter, found))
+
+    def test_a_password_of_raw_bytes_reads_back_from_its_notation(self):
+        found = b"caf\xe9".decode("utf-8", "surrogateescape")
+        self._carry_on_paper(["caf\\xe9", ""], found=found)
+        self.assertEqual(self.wiped, [1])
+
+    def test_on_this_machine_the_paper_is_checked_once_the_key_is_off_the_screen(self):
+        events = []
+        self._found_here(recover_ui.SWEEP_HERE)
+        self.drive([])
+        self.patch("clear_screen", lambda: events.append("cleared"))
+        self.patch("ask_secret", lambda question="": events.append("typed back") or self.FOUND)
+        self.patch("sign_walkthrough", lambda: events.append("signing"))
+        self.patch("broadcast_step", lambda: None)
+        recover_ui._show_key_and_guide(FORGED_KEY + " 2020-01-01", self.FOUND)
+        self.assertEqual(events, ["cleared", "typed back", "signing"])
+
+    def test_on_this_machine_a_checked_paper_lets_enter_wipe_at_the_end(self):
+        self._sweep_here([self.FOUND, ""])
+        self.assertEqual(self.wiped, [1])
+
+    def test_on_this_machine_an_unchecked_paper_keeps_the_folder_on_enter(self):
+        self._sweep_here(["", ""])
+        self.assertEqual(self.wiped, [])
+        self.assertIn("Your paper has NOT been checked", self.prose())
+
+    def test_revealing_from_a_key_file_alone_asks_for_nothing_back(self):
+        self.patch("current_workdir", lambda: None)
+        self.patch("sign_walkthrough", lambda: None)
+        self.patch("broadcast_step", lambda: None)
+        self.drive([])
+        self.patch("ask_secret", lambda question="": self.fail("no password to check"))
+        recover_ui._show_key_and_guide(FORGED_KEY + " 2020-01-01")
+        self.assertEqual(self.wiped, [])
+
+    def test_quitting_with_a_found_password_in_the_folder_says_what_a_wipe_loses(self):
+        self._found_here(recover_ui.SWEEP_HERE)
+        self.drive([""])
+        self.assertFalse(recover_ui._offer_wipe(default_yes=True, reason="  Stopping for now."))
+        self.assertEqual(self.wiped, [])
+        self.assertIn("the search starts over from nothing", self.prose())
+
+    def test_quitting_before_anything_is_found_says_nothing_about_a_password(self):
+        recover_ui.save_prefs({})
+        self.drive(["y"])
+        self.assertTrue(recover_ui._offer_wipe(default_yes=False, reason="  Stopping for now."))
+        self.assertNotIn("password", self.prose().replace("password list", ""))
+
+    def test_every_line_of_these_screens_fits_an_80_column_terminal(self):
+        self._carry_on_paper(["CARRYME124", "", self.FOUND, "n"])
+        self._carry_on_paper(["", ""])
+        self._sweep_here([self.FOUND, ""])
+        recover_ui._offer_wipe(default_yes=False, reason="  Stopping for now.")
+        for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
+
 class CameraGateTests(FlowHarness):
     def test_the_gate_asks_about_clipboard_history_and_sync(self):
         self.drive(["y"] * len(recover_ui.CAMERA_CHECKS))
@@ -1370,6 +1863,24 @@ class AskSecretTests(unittest.TestCase):
         self.addCleanup(setattr, recover_ui.getpass, "getpass", old)
         self.assertEqual(recover_ui.ask_secret("  The password: "), "s3cret")
         self.assertEqual(seen, ["  The password: "])
+
+    def _typed(self, text):
+        old = recover_ui.getpass.getpass
+        recover_ui.getpass.getpass = lambda prompt="": text
+        self.addCleanup(setattr, recover_ui.getpass, "getpass", old)
+
+    def test_a_character_windows_hands_over_in_two_halves_arrives_whole(self):
+        # getpass on Windows reads the keyboard one UTF-16 unit at a time, and
+        # a character outside the first 65,536 is two of them. Left in halves
+        # the text cannot be turned into the bytes a wallet opens with.
+        self._typed("pass\ud83d\ude00word")
+        typed = recover_ui.ask_secret("  The password: ")
+        self.assertEqual(typed, "pass\U0001F600word")
+        self.assertIn("pass\U0001F600word".encode("utf-8"), recover_ui.password_bytes_to_try(typed))
+
+    def test_a_byte_carried_in_the_text_is_left_as_it_is(self):
+        self._typed("caf\udce9")
+        self.assertEqual(recover_ui.ask_secret("  The password: "), "caf\udce9")
 
     def test_it_stops_rather_than_let_the_password_echo(self):
         import warnings
@@ -1486,35 +1997,6 @@ class HashcatIdentityTests(FlowHarness):
         self.assertEqual(recover_ui.load_prefs()["hashcat"]["sha256"],
                          recover_ui.sha256_of(str(self.hc)))
 
-    def test_an_older_hashcat_is_introduced_with_what_it_cannot_do(self):
-        self.patch("can_resume", lambda hashcat: False)
-        self.drive([])
-        recover_ui._confirm_hashcat_identity(str(self.hc))
-        self.assertIn("starts again from its beginning", self.prose())
-
-    def test_a_hashcat_that_resumes_needs_no_such_note(self):
-        self.drive([])
-        recover_ui._confirm_hashcat_identity(str(self.hc))
-        self.assertNotIn("starts again from its beginning", self.prose())
-
-    def test_an_older_hashcat_is_introduced_with_the_security_fixes_it_lacks(self):
-        # hashcat's notes for 8.0 list fixes that "close security issues in
-        # v7.1.2 and earlier", one of them in reading a line of an input file
-        self.patch("can_resume", lambda hashcat: False)
-        self.drive([])
-        recover_ui._confirm_hashcat_identity(str(self.hc))
-        prose = self.prose()
-        self.assertIn("Version 8 also fixed security bugs in how hashcat reads files", prose)
-        self.assertIn("only word lists from a source you trust", prose)
-        self.assertIn("docs/trust.md", prose)
-        for line in recover_ui.NO_RESUME_NOTE + recover_ui.OLDER_HASHCAT_NOTE:
-            self.assertLessEqual(len(line), 80, line)
-
-    def test_a_current_hashcat_gets_no_warning_about_older_versions(self):
-        self.drive([])
-        recover_ui._confirm_hashcat_identity(str(self.hc))
-        self.assertNotIn("security bugs", self.prose())
-
     def test_the_security_note_is_for_first_sight_and_not_for_every_stopped_batch(self):
         said = []
         recover_ui._say_no_resume_note(out=said.append)
@@ -1524,53 +2006,150 @@ class HashcatIdentityTests(FlowHarness):
         self.drive([])
         order = []
         self.patch("pause", lambda prompt="": order.append("read"))
-        self.patch("can_resume", lambda hashcat: order.append("ran hashcat") or False)
+        self.patch("can_resume", lambda hashcat: order.append("ran hashcat") or True)
         recover_ui._confirm_hashcat_identity(str(self.hc))
-        self.assertEqual(order, ["read", "ran hashcat"])
+        self.assertEqual(order[:2], ["read", "ran hashcat"])
 
-    def test_the_note_about_an_older_hashcat_is_not_repeated_every_start(self):
+    def test_a_hashcat_i_will_not_run_is_not_remembered_as_the_one_i_ran(self):
+        # the one installed in its place is then met as new, and not as a swap
         self.patch("can_resume", lambda hashcat: False)
         self.drive([])
         recover_ui._confirm_hashcat_identity(str(self.hc))
-        self.said.clear()
-        recover_ui._confirm_hashcat_identity(str(self.hc))
-        self.assertEqual(self.said, [])
+        self.assertNotIn("hashcat", recover_ui.load_prefs())
 
-
-class OlderHashcatOnWindowsTests(FlowHarness):
-    """Before version 8, hashcat on Windows looks for its own files in the
-    folder it is started from, the library for each hash type among them. Here
-    that is the working folder: either they are missing and hashcat cannot
-    work, or they are there and are not hashcat's."""
-
-    def test_on_windows_a_hashcat_older_than_8_is_not_run(self):
-        self.patch("_hashcat_is_a_windows_program", lambda: True)
-        self.patch("can_resume", lambda hashcat: False)
+    def test_a_current_hashcat_waits_for_one_keypress_only(self):
         self.drive([])
+        waits = []
+        self.patch("pause", lambda prompt="": waits.append(prompt))
+        recover_ui._confirm_hashcat_identity(str(self.hc))
+        self.assertEqual(len(waits), 1)
+
+
+class WhereToGetHashcatTests(FlowHarness):
+    """What the tool says when it finds no hashcat at all."""
+
+    def _told_on(self, platform):
+        self.patch("platform", platform, obj=sys)
+        self.patch("resolve_tool", lambda name: None)
+        self.drive([""])
         with self.assertRaises(SystemExit):
-            recover_ui.refuse_a_hashcat_that_reads_its_files_from_here("hc")
-        self.assertIn("older than version 8", self.prose())
-        self.assertIn("https://hashcat.net/hashcat/", self.prose())
+            recover_ui.find_hashcat()
+        return self.prose()
 
-    def test_on_windows_hashcat_8_is_run_with_nothing_said(self):
-        self.patch("_hashcat_is_a_windows_program", lambda: True)
-        self.drive([])
-        recover_ui.refuse_a_hashcat_that_reads_its_files_from_here("hc")
-        self.assertEqual(self.said, [])
+    def test_on_linux_it_is_the_hashcat_net_download(self):
+        # what a Linux system packages is often older than version 8
+        prose = self._told_on("linux")
+        self.assertIn("https://hashcat.net/hashcat/", prose)
+        self.assertNotIn("apt install", prose)
 
-    def test_elsewhere_an_older_hashcat_is_run_with_nothing_said(self):
-        self.patch("_hashcat_is_a_windows_program", lambda: False)
+    def test_on_a_mac_it_is_homebrew(self):
+        self.assertIn("brew install hashcat", self._told_on("darwin"))
+
+    def test_on_windows_it_is_the_hashcat_net_download(self):
+        self.assertIn("https://hashcat.net/hashcat/", self._told_on("win32"))
+
+    def _found_in_the_unpacked_download_on(self, platform):
+        """The hashcat.net download holds the program for Linux and the one
+        for Windows side by side."""
+        self.patch("resolve_tool", lambda name: None)
+        self.patch("platform", platform, obj=sys)
+        unpacked = Path.cwd().parent / (Path.cwd().name + "-hashcat")
+        unpacked.mkdir()
+        self.addCleanup(shutil.rmtree, unpacked, ignore_errors=True)
+        for name in ("hashcat.bin", "hashcat.exe"):
+            (unpacked / name).write_text("a program")
+        self.drive([str(unpacked)])
+        return Path(recover_ui.find_hashcat()).name
+
+    def test_on_linux_the_linux_program_is_taken_from_the_unpacked_folder(self):
+        self.assertEqual(self._found_in_the_unpacked_download_on("linux"), "hashcat.bin")
+
+    def test_on_windows_the_windows_program_is_taken_from_the_unpacked_folder(self):
+        self.assertEqual(self._found_in_the_unpacked_download_on("win32"), "hashcat.exe")
+
+
+class AHashcatICannotUseTests(FlowHarness):
+    """A hashcat older than version 8 is not run, on any system. It cannot
+    pick a stopped batch back up, it lacks the security fixes of 8.0, on
+    Windows it reads its own files from the working folder, and 6.2.6 found
+    nothing with one of the tool's batches. Only version 8 is tested."""
+
+    SYSTEMS = {"a Mac": "darwin", "Linux": "linux", "Windows": "win32"}
+
+    def _refused_on(self, platform, would_not_start=None):
+        self.patch("platform", platform, obj=sys)
         self.patch("can_resume", lambda hashcat: False)
+        self.patch("why_hashcat_would_not_start", lambda hashcat: would_not_start)
+        self.said = []
         self.drive([])
-        recover_ui.refuse_a_hashcat_that_reads_its_files_from_here("hc")
-        self.assertEqual(self.said, [])
+        with self.assertRaises(SystemExit) as stopped:
+            recover_ui.refuse_a_hashcat_i_cannot_use("/usr/bin/hashcat")
+        self.assertEqual(stopped.exception.code, 1)
+        return self.prose()
+
+    def test_a_hashcat_older_than_8_is_not_run_on_any_system(self):
+        for system, platform in self.SYSTEMS.items():
+            with self.subTest(system):
+                prose = self._refused_on(platform)
+                self.assertIn("older than version 8", prose)
+                self.assertIn("/usr/bin/hashcat", prose)
+
+    def test_hashcat_8_is_run_with_nothing_said(self):
+        for system, platform in self.SYSTEMS.items():
+            with self.subTest(system):
+                self.patch("platform", platform, obj=sys)
+                self.drive([])
+                recover_ui.refuse_a_hashcat_i_cannot_use("hc")
+                self.assertEqual(self.said, [])
+
+    def test_on_linux_it_points_at_the_hashcat_net_download(self):
+        prose = self._refused_on("linux")
+        self.assertIn("https://hashcat.net/hashcat/", prose)
+        self.assertNotIn("apt install", prose)
+
+    def test_on_linux_it_says_to_remove_the_old_one_or_it_is_found_again(self):
+        self.assertIn("remove the old one", self._refused_on("linux"))
+
+    def test_on_a_mac_it_points_at_homebrew(self):
+        self.assertIn("brew upgrade hashcat", self._refused_on("darwin"))
+
+    def test_on_windows_it_points_at_the_hashcat_net_download(self):
+        self.assertIn("https://hashcat.net/hashcat/", self._refused_on("win32"))
+
+    def test_a_hashcat_that_would_not_start_is_not_called_old(self):
+        prose = self._refused_on("linux", would_not_start="GLIBC_2.99 not found")
+        self.assertIn("would not start", prose)
+        self.assertIn("GLIBC_2.99 not found", prose)
+        self.assertNotIn("older than version 8", prose)
+
+    def test_a_long_reason_is_broken_between_words(self):
+        reason = ("/home/me/hashcat-8.1.0/hashcat.bin: error while loading shared libraries: "
+                  "libOpenCL.so.1: cannot open shared object file: No such file or directory")
+        shown = self._refused_on("linux", would_not_start=reason).split()
+        for word in reason.split():
+            self.assertIn(word, shown)
+
+    def test_only_the_start_of_what_it_printed_is_shown(self):
+        printed = "\n".join(f"line {n} of what it printed, at some length" for n in range(40))
+        prose = self._refused_on("linux", would_not_start=printed)
+        self.assertIn("line 2", prose)
+        self.assertNotIn("line 9", prose)
+
+    def test_no_line_of_either_refusal_is_wider_than_a_terminal(self):
+        for system, platform in self.SYSTEMS.items():
+            for would_not_start in (None, "it printed this"):
+                with self.subTest(system, would_not_start=would_not_start):
+                    self._refused_on(platform, would_not_start)
+                    for line in self.said:
+                        self.assertLessEqual(len(recover_ui._OWN_COLOUR.sub("", line)), 80, line)
 
     def _order_of_checks(self):
         order = []
         self.patch("find_hashcat", lambda: "hc")
         self.patch("_confirm_hashcat_identity", lambda hc: order.append("fingerprint read"))
-        self.patch("refuse_a_hashcat_that_reads_its_files_from_here",
+        self.patch("refuse_a_hashcat_i_cannot_use",
                    lambda hc: order.append("version asked"))
+        self.patch("settle_where_hashcat_keeps_its_files", lambda hc: None)
         Path("hash.txt").write_text("$multibit$1*a*b")
         self.drive([])
         return order
@@ -1591,6 +2170,192 @@ class OlderHashcatOnWindowsTests(FlowHarness):
         self.assertEqual(order, ["fingerprint read", "version asked", "batch run"])
 
 
+class HashcatFilesInTheWorkingFolderTests(FlowHarness):
+    """hashcat keeps a cache and session folders of its own, which name the
+    word lists it read, in folders a wipe of the working folder does not
+    reach. From version 8 it can keep them in the working folder."""
+
+    FLAG = "--hashcat-files-here"
+
+    def setUp(self):
+        super().setUp()
+        self.kept = []
+        self.waits = []
+        self.patch("keep_hashcat_files_here", lambda: self.kept.append("kept"))
+        self.patch("can_keep_its_files_here", lambda hashcat: True)
+        self.patch("in_ram_mode", lambda: False)
+        self.started_with()
+        self.drive([])
+        self.patch("pause", lambda prompt="": self.waits.append(prompt))
+
+    def started_with(self, *flags):
+        self.patch("argv", ["recover.py", *flags], obj=sys)
+
+    def settle(self):
+        recover_ui.settle_where_hashcat_keeps_its_files("hc")
+
+    def test_on_disk_hashcat_keeps_its_files_where_it_always_has(self):
+        self.settle()
+        self.assertEqual(self.kept, [])
+        self.assertEqual(self.said, [])
+
+    def test_with_the_working_files_in_memory_hashcats_files_go_there_too(self):
+        self.patch("in_ram_mode", lambda: True)
+        self.settle()
+        self.assertEqual(self.kept, ["kept"])
+        self.assertIn("hashcat's own cache and session files are kept in my working folder",
+                      self.prose())
+
+    def test_on_disk_the_flag_asks_for_it(self):
+        self.started_with(self.FLAG)
+        self.settle()
+        self.assertEqual(self.kept, ["kept"])
+
+    def test_a_working_folder_asked_once_goes_on_doing_it(self):
+        self.started_with(self.FLAG)
+        self.settle()
+        self.started_with()
+        self.settle()
+        self.assertEqual(self.kept, ["kept", "kept"])
+
+    def test_memory_mode_alone_is_not_remembered_as_asking(self):
+        # a search on disk is never switched over by something it did not ask for
+        self.patch("in_ram_mode", lambda: True)
+        self.settle()
+        self.assertNotIn("hashcat_files_here", recover_ui.load_prefs())
+
+    def test_turned_on_in_a_folder_that_has_run_batches_it_says_what_stays_outside(self):
+        recover_ui.log("[2026-12-31 10:00] RUN -a 0 w.txt ##wallet")
+        self.started_with(self.FLAG)
+        self.settle()
+        self.assertTrue(recover_ui.load_prefs().get("hashcat_kept_files_outside"))
+        self.assertIn("What it kept on earlier runs is still in its own folders", self.prose())
+        self.assertIn("docs/everyday-use.md", self.prose())
+
+    def test_a_folder_that_has_only_timed_hashcat_counts_as_having_run_it(self):
+        recover_ui.save_prefs({"rates": {"mask": 5_000_000}})
+        self.started_with(self.FLAG)
+        self.settle()
+        self.assertTrue(recover_ui.load_prefs().get("hashcat_kept_files_outside"))
+
+    def test_what_stays_outside_is_said_at_each_start_after_that(self):
+        recover_ui.log("[2026-12-31 10:00] RUN -a 0 w.txt ##wallet")
+        self.started_with(self.FLAG)
+        self.settle()
+        self.said.clear()
+        self.started_with()
+        self.settle()
+        self.assertIn("What it kept on earlier runs is still in its own folders", self.prose())
+
+    def test_timing_hashcat_with_its_files_in_its_own_folders_is_put_on_record(self):
+        # the probe has hashcat read the real lists, and hashcat records each one
+        Path("frags.txt").write_text("sun\n")
+        self.patch("probe_speed", lambda hashcat, args: 5_000_000)
+        recover_ui._calibrate("hc", "frags.txt", None, {})
+        on_record = recover_ui.load_prefs()
+        self.assertTrue(on_record.get("hashcat_kept_files_outside"))
+        self.assertTrue(on_record.get("rates"))
+
+    def test_turned_on_in_a_fresh_folder_nothing_is_outside_to_mention(self):
+        self.started_with(self.FLAG)
+        self.settle()
+        self.assertNotIn("hashcat_kept_files_outside", recover_ui.load_prefs())
+        self.assertNotIn("its own folders", self.prose())
+
+    def test_the_flag_is_one_of_the_tools_own_and_is_not_handed_to_hashcat(self):
+        self.assertEqual(
+            recover_ui._hashcat_args_from_argv(["--run", self.FLAG, "-a", "3", "?d?d"]),
+            ["-a", "3", "?d?d"])
+
+    def test_asked_of_a_hashcat_that_cannot_it_says_so_and_waits(self):
+        self.patch("can_keep_its_files_here", lambda hashcat: False)
+        self.started_with(self.FLAG)
+        self.settle()
+        self.assertEqual(self.kept, [])
+        self.assertIn("older than version 8", self.prose())
+        self.assertIn("Wiping my working folder does not reach them", self.prose())
+        self.assertIn("docs/everyday-use.md", self.prose())
+        self.assertEqual(len(self.waits), 1)
+        self.assertNotIn("hashcat_files_here", recover_ui.load_prefs())
+
+    def test_in_memory_an_older_hashcat_is_said_to_keep_its_files_outside(self):
+        # "nothing is written to disk" holds for the working files only
+        self.patch("can_keep_its_files_here", lambda hashcat: False)
+        self.patch("in_ram_mode", lambda: True)
+        self.settle()
+        self.assertIn("older than version 8", self.prose())
+        self.assertEqual(len(self.waits), 1)
+
+    def test_that_is_said_once_for_a_working_folder_and_not_at_every_start(self):
+        self.patch("can_keep_its_files_here", lambda hashcat: False)
+        self.patch("in_ram_mode", lambda: True)
+        self.settle()
+        self.said.clear()
+        self.settle()
+        self.assertEqual(self.said, [])
+        self.assertEqual(len(self.waits), 1)
+
+    def test_typing_the_flag_again_gets_the_answer_again(self):
+        self.patch("can_keep_its_files_here", lambda hashcat: False)
+        self.started_with(self.FLAG)
+        self.settle()
+        self.settle()
+        self.assertEqual(len(self.waits), 2)
+
+    def test_what_it_says_fits_an_80_column_terminal(self):
+        self.patch("in_ram_mode", lambda: True)
+        self.settle()
+        self.patch("can_keep_its_files_here", lambda hashcat: False)
+        self.settle()
+        for line in self.said:
+            self.assertLessEqual(len(re.sub(r"\x1b\[[0-9;]*m", "", line)), 80, line)
+
+    def test_a_folder_that_cannot_be_emptied_stops_the_tool(self):
+        def refuse():
+            raise recover_ui.UnsafeWorkdir("tmp/hashcat-cache holds files I could not remove")
+
+        self.patch("keep_hashcat_files_here", refuse)
+        self.started_with(self.FLAG)
+        with self.assertRaises(SystemExit):
+            self.settle()
+        self.assertIn("hashcat-cache holds files I could not remove", self.prose())
+        self.assertNotIn("hashcat_files_here", recover_ui.load_prefs())
+
+    def _starts(self):
+        order = []
+        self.patch("find_hashcat", lambda: "hc")
+        self.patch("_confirm_hashcat_identity", lambda hc: order.append("fingerprint read"))
+        self.patch("refuse_a_hashcat_i_cannot_use", lambda hc: None)
+        self.patch("settle_where_hashcat_keeps_its_files", lambda hc: order.append("settled"))
+        Path("hash.txt").write_text("$multibit$1*a*b")
+        return order
+
+    def test_the_main_flow_settles_it_once_the_fingerprint_is_read_and_before_any_batch(self):
+        # settling starts hashcat to ask what it can do
+        order = self._starts()
+        self.patch("home", lambda hc: order.append("home"))
+        recover_ui.main()
+        self.assertEqual(order, ["fingerprint read", "settled", "home"])
+
+    def test_a_scripted_batch_settles_it_first_too(self):
+        order = self._starts()
+        self.patch("run_attack", lambda *a, **k: order.append("batch run"))
+        recover_ui.run_custom(["--run", "--", "-a", "3", "?d?d"])
+        self.assertEqual(order, ["fingerprint read", "settled", "batch run"])
+
+    def test_the_attack_kit_names_the_folders_so_a_run_by_hand_stays_inside_too(self):
+        self.patch("hashcat_files_flags",
+                   lambda: ["--cache-path", "hashcat-cache", "--profile-dir", "hashcat-profile"])
+        recover_ui.write_attack_kit()
+        for name in ("my-attacks.sh", "my-attacks.bat"):
+            self.assertIn("--status-timer 5 --cache-path hashcat-cache --profile-dir "
+                          "hashcat-profile ", Path(name).read_text(encoding="utf-8"))
+
+    def test_the_attack_kit_names_no_folders_otherwise(self):
+        recover_ui.write_attack_kit()
+        self.assertNotIn("--cache-path", Path("my-attacks.sh").read_text(encoding="utf-8"))
+
+
 class FirstRunBatchTests(FlowHarness):
     def setUp(self):
         super().setUp()
@@ -1609,6 +2374,27 @@ class FirstRunBatchTests(FlowHarness):
             self.assertIn(length, masks)
         self.assertEqual(count, 3 * 11110)
         self.assertIn("hunter2013, Hunter07", example)
+
+    def test_the_first_batch_is_a_chunk_on_its_own(self):
+        args, needs_chunks, title, count, example = self.batches[0]
+        self.assertEqual(args, ["-a", "0", "frags.txt"])
+        self.assertTrue(needs_chunks)
+        self.assertEqual(title, "a chunk you remember, on its own or with a common ending.")
+        self.assertEqual(count, 3)
+        self.assertEqual(example, "hunter, Hunter, HUNTER")
+
+    def test_the_first_batch_shows_three_different_lines_of_the_chunk_list(self):
+        # with one chunk typed, the other batches' examples repeat that chunk
+        Path("frags-bases.txt").write_text("hunter\n")
+        Path("frags.txt").write_text("HUNTER\nHUNTER1\nHunter\nhunter\nhunter1\nhunter123\n")
+        example = recover_ui._first_run_batches("frags.txt", "words.txt")[0][4]
+        self.assertEqual(example, "hunter, HUNTER, hunter1")
+
+    def test_the_first_batch_shows_what_lines_there_are_when_they_are_few(self):
+        Path("frags-bases.txt").write_text("hunter\n")
+        Path("frags.txt").write_text("hunter\n")
+        example = recover_ui._first_run_batches("frags.txt", "words.txt")[0][4]
+        self.assertEqual(example, "hunter")
 
     def test_one_or_two_symbols_tries_one_and_two(self):
         args, _needs_chunks, _title, count, example = self.batch("one or two symbols")
@@ -1694,6 +2480,89 @@ class UnattendedSearchTests(FlowHarness):
         self.assertEqual([node for node in shown if ("list",) in node[0]], [])
 
 
+    def _watch_the_queue(self):
+        queues = []
+
+        class Watched(recover_ui.Frontier):
+            def __init__(queue, *a, **k):
+                super().__init__(*a, **k)
+                queues.append(queue)
+
+        self.patch("Frontier", Watched)
+        return lambda: [entry["node"] for entry in queues[0].snapshot()
+                        if entry["status"] == "done"]
+
+    def test_a_shape_that_will_not_compile_is_not_drawn_as_searched(self):
+        compile_it = recover_ui._node_plan
+
+        def only_without_a_list_word(node, *a, **k):
+            if ("list",) in node[0]:
+                raise ValueError("too many ways to wrap the word")
+            return compile_it(node, *a, **k)
+
+        ran = []
+        drawn_as_searched = self._watch_the_queue()
+        self.patch("_node_plan", only_without_a_list_word)
+        self.patch("_run_built", lambda hashcat, built, *a, **k: ran.append(built))
+        recover_ui.unattended("hc", "frags.txt", "words.txt", max_shapes=8)
+        self.assertEqual(len(ran), 8)
+        self.assertEqual(len(drawn_as_searched()), 8)
+        self.assertEqual([node for node in drawn_as_searched() if ("list",) in node[0]], [])
+
+    def test_a_parked_shape_that_will_not_compile_is_not_drawn_as_searched(self):
+        long_shot = ((("chunks",), ("set", "d", 1, 4)), 0)
+        drawn_as_searched = self._watch_the_queue()
+
+        def will_not_compile(node, *a, **k):
+            raise ValueError("too many ways to wrap the word")
+
+        self.patch("_node_seconds", lambda node, *a, **k:
+                   float(10 ** 9) if node == long_shot else float("inf"))
+        self.patch("_node_plan", will_not_compile)
+        self.patch("_run_built", lambda *a, **k: self.fail("nothing here can be run"))
+        self.drive(["1", "q"])
+        recover_ui.unattended("hc", "frags.txt", "words.txt")
+        self.assertEqual(drawn_as_searched(), [])
+        self.assertIn("not counted as searched", self.prose())
+
+    def _shapes_tried(self, shapes, too_long=()):
+        tried = []
+        self.patch("_node_seconds", lambda node, *a, **k:
+                   float(10 ** 9) if node in too_long else len(node[0]) + node[1])
+        self.patch("_node_plan", lambda node, *a, **k: node)
+        self.patch("_run_built", lambda hashcat, built, *a, **k: tried.append(built))
+        self.patch("_search_paused", lambda *a, **k: ("quit", None))
+        recover_ui.unattended("hc", "frags.txt", "words.txt", max_shapes=shapes)
+        return tried
+
+    def test_it_searches_a_chunk_alone_and_with_its_short_endings(self):
+        tried = self._shapes_tried(shapes=6)
+        for quick in ((("chunks",),),
+                      (("chunks",), ("set", "d", 1, 4)),
+                      (("chunks",), ("set", "s", 1, 2))):
+            self.assertIn((quick, 0), tried)
+
+    def test_it_does_not_search_part_of_a_quick_shape_a_second_time(self):
+        tried = [segments for segments, _typos in self._shapes_tried(shapes=30)]
+        self.assertNotIn((("chunks",), ("set", "d", 1, 2)), tried)
+        self.assertNotIn((("chunks",), ("set", "d", 4, 4)), tried)
+        self.assertIn((("chunks",), ("set", "s", 3, 3)), tried)
+
+    def test_a_quick_shape_too_long_to_run_leaves_its_shorter_part_in_the_search(self):
+        # with a great many chunks, four digits after each can be past what
+        # the search will start by itself while two digits is not
+        four_digits = ((("chunks",), ("set", "d", 1, 4)), 0)
+        tried = self._shapes_tried(shapes=30, too_long=(four_digits,))
+        self.assertNotIn(four_digits, tried)
+        self.assertIn(((("chunks",), ("set", "d", 1, 2)), 0), tried)
+
+    def test_a_typo_in_the_chunk_is_queued_only_where_it_would_be_searched(self):
+        # only a chunk wrapped around a list word is widened to its typos
+        with_typos = [segments for segments, typos in self._shapes_tried(shapes=30) if typos]
+        self.assertTrue(with_typos)
+        for segments in with_typos:
+            self.assertTrue(recover_ui._wraps_a_word_in_chunks(list(segments)), segments)
+
     def test_it_stops_when_a_long_shot_started_from_the_pause_was_stopped_by_hashcat(self):
         runs = []
 
@@ -1706,6 +2575,133 @@ class UnattendedSearchTests(FlowHarness):
         self.patch("_search_paused", lambda *a, **k: ("stopped", None))
         self.assertIsNone(recover_ui.unattended("hc", "frags.txt", "words.txt", max_shapes=3))
         self.assertEqual(len(runs), 1)
+
+
+class AFindOutlivesItsNotesTests(FlowHarness):
+    """hashcat hands the password over once and the tool holds it in memory
+    only, possibly after days of search. A note that cannot be written at
+    that moment (a full disk, a file that has become a folder) must not cost
+    the password."""
+
+    BATCH = ["-a", "3", "?d?d?d?d?d?d?d?d"]
+    HASHCAT_FINDS_IT = ('{"progress":[6000000,100000000],"restore_point":5,'
+                        '"devices":[{"speed":7000000}]}\n',
+                        "$multibit$1*aa*bb:sesame\n",
+                        "Status...........: Cracked\n")
+
+    def setUp(self):
+        super().setUp()
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.drive([])
+        said, ran = self.HASHCAT_FINDS_IT, []
+        self.hashcat_has_run = ran
+
+        class Popen:
+            def __init__(self, cmd, **kw):
+                self.returncode = None
+                self.stdout = iter(said)
+
+            def wait(self, timeout=None):
+                ran.append(True)
+                self.returncode = 0
+
+            def terminate(self):
+                pass
+
+            def kill(self):
+                pass
+        self.patch("Popen", Popen, obj=recover_ui.subprocess)
+
+    @staticmethod
+    def _disk_full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    def _found(self):
+        return recover_ui.run_attack("hashcat", self.BATCH, "x", confirm=False)
+
+    def test_it_comes_back_when_the_prefs_cannot_be_saved(self):
+        save = recover_ui.save_prefs
+        self.patch("save_prefs",
+                   lambda prefs: self._disk_full() if self.hashcat_has_run else save(prefs))
+        self.assertEqual(self._found(), "sesame")
+        self.assertIn("No space left on device", self.prose())
+        self.assertIn("search again", self.prose())
+
+    def test_it_comes_back_when_the_find_cannot_go_in_the_run_log(self):
+        keep = recover_ui.log
+        self.patch("log", lambda line: self._disk_full() if "CRACKED" in line else keep(line))
+        self.assertEqual(self._found(), "sesame")
+        self.assertIn("No space left on device", self.prose())
+
+    def test_it_comes_back_when_the_detail_log_cannot_be_written_or_closed(self):
+        # a full disk shows when the lines held back are written out
+        opened = builtins.open
+
+        def open_with_a_full_disk(path, *a, **k):
+            f = opened(path, *a, **k)
+            if path == recover_ui.DETAIL_LOG:
+                self.addCleanup(f.close)
+                f.write = f.close = self._disk_full
+            return f
+        self.patch("open", open_with_a_full_disk, obj=builtins)
+        self.assertEqual(self._found(), "sesame")
+
+    def test_a_find_whose_notes_were_kept_says_nothing_of_them(self):
+        self.assertEqual(self._found(), "sesame")
+        self.assertNotIn("search again", self.prose())
+        self.assertTrue(recover_ui._batch_cracked(self.BATCH))
+
+
+class SettingsOfTheWrongKindTests(FlowHarness):
+    """The prefs file is read back from the working folder, which may have
+    arrived from somewhere else."""
+
+    def test_a_saved_path_that_is_no_text_reads_as_none_saved(self):
+        for held in (7, [1], {"a": 1}, True):
+            with self.subTest(held=held):
+                recover_ui.save_prefs({"key_path": held, "wordlist": held})
+                self.assertIsNone(recover_ui._saved_key_path())
+                self.assertIsNone(recover_ui._current_wordlist())
+
+    def test_a_record_of_hashcat_that_is_no_record_gets_the_warning_of_a_changed_one(self):
+        Path("hashcat").write_text("#!/bin/sh\n")
+        recover_ui.save_prefs({"hashcat": "x"})
+        self.drive(["n"])
+        with self.assertRaises(SystemExit):
+            recover_ui._confirm_hashcat_identity("hashcat")
+        self.assertIn("hashcat is not the program I ran last time", self.prose())
+
+
+class TypedNumberTests(FlowHarness):
+    """A superscript two passes str.isdigit() and int() refuses it, so each
+    prompt that takes a number has to take one for something else."""
+
+    def test_the_home_menu_asks_again(self):
+        self.patch("unattended", lambda *a, **k: self.fail("nothing was chosen"))
+        self.drive(["\u00b2", "0"])
+        recover_ui.home("hc")
+        self.assertIn("Type a number from 0 to 6", self.prose())
+
+    def test_the_list_of_parts_asks_again(self):
+        self.drive(["\u00b2", ""])
+        self.assertIsNone(recover_ui._ask_part("frags.txt", None))
+        self.assertIn("Type one of the numbers above.", self.prose())
+
+    def test_the_parked_shapes_ask_again(self):
+        long_shot = ((("chunks",), ("set", "d", 1, 4)), 0)
+        parked = recover_ui.Frontier([long_shot], lambda node: [], lambda node: float(10 ** 9))
+        self.patch("_draw_coverage", lambda *a, **k: None)
+        self.drive(["\u00b2", "q"])
+        self.assertEqual(recover_ui._search_paused("hc", parked, "frags.txt", None),
+                         ("quit", None))
+
+    def test_among_the_chunks_it_is_a_chunk_like_any_other_text(self):
+        Path(recover_ui.FRAG_BASES_FILE).write_text("sun\n", encoding="utf-8")
+        self.drive(["-\u00b2", ""])
+        recover_ui._edit_chunks(None)
+        self.assertEqual(recover_ui._load_bases(), ["sun", "-\u00b2"])
 
 
 class StoppedBatchWordingTests(FlowHarness):

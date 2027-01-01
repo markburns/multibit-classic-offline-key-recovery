@@ -6,11 +6,26 @@ The helper shows it on screen and **does not save it to any file**. Write it dow
 on paper, then move your coins. Treat the password as compromised from here on;
 it's been typed into tools.
 
+**The paper ends up as the only copy.** Have a pen and paper ready before the
+search starts. Once you have written the password down, the helper asks you to
+type it back from the paper, hidden as you type, and tells you whether your
+copy is right. If it is not, it can show the password again so you can find
+the slip. Then it wipes its working folder, which holds everything on that
+computer that could find the password again: your chunks, the hash and the
+record of which search found it. From then on, losing the paper or having one
+character of it wrong means running the search again from nothing.
+
+You can skip the check by pressing Enter, and you can say no to the wipe. With
+the paper unchecked the wipe is not the default: the helper says so in red and
+leaves the folder unless you answer yes. Keeping the folder keeps a way back
+to the password, for you and for anyone else who gets hold of it.
+
 Copy it exactly as shown. A space at the start or the end of a password would
-not show on screen, so the helper writes each one as `\x20`, and it writes a
-byte that cannot be typed the same way, as `\x` and two more characters. Write
-those four characters down as they are. Typed back that way, the helper reads
-each as the one byte it stands for.
+not show on screen, so the helper writes each one as `\x20`. A character that
+shows as nothing, and a byte that cannot be typed, are written the same way:
+`\x` and two more characters for each byte. Write those four characters down
+as they are. Typed back that way, the helper reads each as the one byte it
+stands for.
 
 ## Moving your coins (the sweep)
 

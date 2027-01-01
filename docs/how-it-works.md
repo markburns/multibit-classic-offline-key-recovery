@@ -18,7 +18,8 @@ It walks through four steps and explains each one as it goes:
 4. **Tries to recover it** as batches of password guesses, from most to least
    likely. When you've given it chunks to work with, it starts with the batches
    that use them, and keeps the plain whole-list sweeps as the fallback after:
-   - each chunk you remember + a few digits (like a year on the end)
+   - each chunk you remember on its own, and with each of the common endings
+   - each chunk + up to four digits (like a year on the end)
    - each chunk + one or two symbols
    - each chunk + a stray trailing space, tab or line break (MultiBit kept those
      bytes, so a password pasted from a spreadsheet can carry an invisible one)
@@ -199,6 +200,10 @@ Before you go offline
      and make a Tails USB if you'll use one.
    • Write down a receive ADDRESS you control. A hardware wallet is
      the safest place for the coins to land.
+   • Keep a pen and paper by you. The password is never saved. When
+     it is found you write it down and I check your copy. Then I wipe
+     everything here that could find it again, and the paper is the only
+     copy.
 
   ============================================================
   The password list is already here, and the guessing itself needs no
@@ -241,12 +246,12 @@ How to read each batch:
   a few seconds of graphics-card setup per batch is normal; the guessing is fast
 
   ============================================================
-▸ Batch 1: a chunk you remember, then up to 4 digits (a year or PIN).
-    e.g. hunter2013, hunter07, hunter1984
-  ≈ 200.0K guesses  ·  speed shows a few seconds in
-    $ hashcat -m 22500 hash.txt -a 3 chunk-masks.hcmask --potfile-disable --logfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbre2a3d24487fbe999 --restore-file-path .recover-runs/mbre2a3d24487fbe999.restore
+▸ Batch 1: a chunk you remember, on its own or with a common ending.
+    e.g. hunter, HUNTER, hunter1
+  ≈ 18 guesses  ·  speed shows a few seconds in
+    $ hashcat -m 22500 hash.txt -a 0 frags.txt --potfile-disable --logfile-disable --backend-ignore-opencl --status --status-json --status-timer 1 --session mbr898f052e56f291bb --restore-file-path .recover-runs/mbr898f052e56f291bb.restore
   Run it? [Y/n]
-  working  68.1%   |   136.1K / 200.0K guesses
+  working 100.0%   |   18 / 18 guesses
   🙌 🎉 🎉 FOUND IT! 🎉 🥳 🙌
 
 ================================================================
@@ -254,6 +259,13 @@ FOUND IT
 ================================================================
   The password is found. 🎉
   It stays on this computer - in memory, not saved, not sent anywhere.
+
+  ⚠  Get a pen and paper now. The paper will be the ONLY copy.
+  I show the password and you write it down. Then you type it back, so I
+  can check the copy. Before we finish I wipe my working folder, and with
+  it everything on this computer that could find the password again.
+  Lose the paper, or get one character of it wrong, and
+  the search starts over from nothing.
 
   ============================================================
   This terminal is being recorded by asciinema.
@@ -270,8 +282,8 @@ FOUND IT
   Clipboard history and sync off (Win+V, Universal Clipboard, apps)? [y/N] y
   Alone, with no one able to read over your shoulder? [y/N] y
 
-  Your password - the one the search found.
-  ON SCREEN ONLY, not saved.
+  Your password - write it on paper, exactly, character for character.
+  ON SCREEN ONLY, not saved. Keep the paper apart from your .key file:
 
     hunter2
 
@@ -294,6 +306,12 @@ FOUND IT
      Now copy any ordinary word, so the key is off the clipboard.
      Copied something else? Press Enter.
   Key in the wallet? Press Enter to wipe it off this screen.
+
+  ============================================================
+  Now check your paper. Type the password back from it, exactly
+  as you wrote it. It stays hidden as you type. Enter alone skips the check.
+  The password from your paper:
+  ✓ That is the password. Your paper is right.
 
   ============================================================
   SIGN - the key stays on this machine. One step at a time.
@@ -355,14 +373,19 @@ FOUND IT
 
   ============================================================
   The coins are on their way, so nothing here is needed now.
-  This overwrites and deletes the working files - your chunks, the hash,
-  the logs, and any word list downloaded into this folder. Your .key file,
-  and a word list you keep elsewhere, are not touched.
+  ⚠  Now I wipe my working folder. Your paper becomes the ONLY copy.
+  The folder can still find the password again in seconds, for you and for
+  anyone who gets it. Wiping removes that: your chunks, the hash, the logs,
+  and any word list downloaded into this folder. Your .key file, and a
+  word list you keep elsewhere, are not touched.
   Wipe the working files now? [Y/n]
-  Wiped 10 working file(s).
+  Wiped 9 working file(s).
   On an SSD or USB stick, overwriting can't fully guarantee the old
   bytes are gone (wear-levelling). For that, use amnesic Tails or
   full-disk encryption.
+  Anything hashcat kept is in its own folders, outside that one: its
+  sessions, and a record of each word list it read. docs/everyday-use.md,
+  under "Wiping it all", says where they are and how to clear them.
 ```
 <!-- end of demo.cast -->
 

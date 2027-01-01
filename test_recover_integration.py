@@ -51,6 +51,21 @@ def forge_wallet(password):
     Path("hash.txt").write_text(core.extract_hash("wallet.key") + "\n")
 
 
+def files_in_hashcats_own_folders():
+    """Every file in the folders hashcat keeps for itself when nothing tells
+    it where: one set for each user, or beside the program when it runs from
+    Homebrew, or the whole folder it was unpacked into when it runs from the
+    hashcat.net download."""
+    home, program = Path.home(), Path(HASHCAT).resolve().parent
+    folders = [Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache") / "hashcat",
+               Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share") / "hashcat",
+               home / ".hashcat",
+               program.parent / "share" / "hashcat" / "sessions"]
+    if (program / "modules").is_dir():
+        folders.append(program)
+    return {str(found) for folder in folders if folder.is_dir() for found in folder.rglob("*")}
+
+
 def sessionless(args):
     """The command for a batch that is not testing resume. Without a session of
     its own hashcat keeps hashcat.restore in its profile folder, outside the
@@ -67,9 +82,10 @@ def run_cmd(cmd, interrupt_when=None):
     progress, cracked, fired = [], None, False
     for raw in proc.stdout:
         for piece in raw.replace("\r", "\n").split("\n"):
+            found = ui._plain_hashcat_found(piece)
             piece = piece.strip()
-            if piece.startswith("$multibit$") and ":" in piece:
-                cracked = piece.split(":", 1)[1]
+            if found is not None:
+                cracked = found
             elif piece.startswith("{") and '"progress"' in piece:
                 try:
                     obj = json.loads(piece)
@@ -138,6 +154,39 @@ class HashcatIntegrationTests(unittest.TestCase):
         rc, _prog, pw = run_cmd(sessionless(args))
         self.assertNotEqual(rc, 254)
         self.assertEqual(pw, "catZZ")
+
+    def test_text_typed_into_a_shape_cracks_from_a_file_in_each_attack_mode(self):
+        # the mask of modes 3, 6 and 7 is read from a file when the word that
+        # stands for it names one, and its custom sets from that file's columns
+        Path("words.txt").write_text("alpha\nbravo\n")
+        for password, segments in (
+                ("sesame42", [("lit", "sesame"), ("set", "d", 2, 2)]),
+                ("bravosesame4", [("word",), ("lit", "sesame"), ("set", "d", 1, 1)]),
+                ("4sesamebravo", [("set", "d", 1, 1), ("lit", "sesame"), ("word",)]),
+                ("sesameQz", [("lit", "sesame"), ("set", "L", 2, 2)]),
+                ("bravo-Qz", [("word",), ("lit", "-"), ("set", "L", 2, 2)])):
+            forge_wallet(password)
+            (plan,), _reason = core.compile_shape(segments, "words.txt", 2)
+            given = core.typed_text_in_a_file(plan["args"])
+            self.assertIn(core.TYPED_MASK_FILE, given, plan["args"])
+            rc, _prog, pw = run_cmd(sessionless(given))
+            self.assertEqual(pw, password, plan["args"])
+
+    def test_typed_text_that_a_mask_file_reads_specially_cracks_as_typed(self):
+        # in a mask file a comma ends a column, a backslash escapes what
+        # follows, and a line that starts with '#' is a comment; the last case
+        # is a line that ends in a space
+        digit = ("set", "d", 1, 1)
+        for password, segments in (
+                ("#a,b\\c?d\u00e97", [("lit", "#a,b\\c?d\u00e9"), digit]),
+                ("7x ", [digit, ("lit", "x ")])):
+            forge_wallet(password)
+            (plan,), _reason = core.compile_shape(segments, "unused", 1)
+            given = core.typed_text_in_a_file(plan["args"])
+            self.assertIn(core.TYPED_MASK_FILE, given, password)
+            rc, _prog, pw = run_cmd(sessionless(given))
+            self.assertIsNotNone(pw, password)
+            self.assertEqual(core.decode_plain(pw), password.encode("utf-8"), password)
 
     RULES_PER_WORD = 250
 
@@ -227,6 +276,55 @@ class HashcatIntegrationTests(unittest.TestCase):
         self.assertIsNone(out)
         self.assertEqual(os.listdir(core.RUNS_DIR), [])
 
+    def _hashcat_keeps_its_files_here(self):
+        if not core.can_keep_its_files_here(HASHCAT):
+            self.skipTest("this hashcat cannot be told where to keep its files (new in hashcat 8)")
+        self.addCleanup(setattr, core, "_HASHCAT_FILES_HERE", False)
+        self.addCleanup(setattr, core, "_BACKEND_FLAGS", core._BACKEND_FLAGS)
+        core._BACKEND_FLAGS = None
+        core.keep_hashcat_files_here()
+
+    def test_told_to_keep_its_files_here_hashcat_adds_none_to_its_own_folders(self):
+        # the list is new on every run, so hashcat has no entry for it anywhere
+        # and one written outside the working folder would show up as a new file.
+        # Asking hashcat for its options has already left its table of module
+        # options in its own cache by the time the folders are listed.
+        self._hashcat_keeps_its_files_here()
+        forge_wallet("sesame")
+        Path("words.txt").write_text(f"nope\n{os.urandom(12).hex()}\nsesame\n")
+        outside = files_in_hashcats_own_folders()
+        self._silence_ui()
+        args = ["-a", "0", "words.txt"]
+
+        core.backend_flags(HASHCAT)
+        core.probe_speed(HASHCAT, args)
+        found = ui.run_attack(HASHCAT, args, "x", count=None, confirm=False)
+
+        self.assertEqual(found, "sesame")
+        self.assertEqual(files_in_hashcats_own_folders() - outside, set())
+        kept = {str(path.relative_to(core.HASHCAT_CACHE))
+                for path in Path(core.HASHCAT_CACHE).rglob("*") if path.is_file()}
+        self.assertTrue([name for name in kept if "kernel" in name], kept)
+        self.assertTrue([name for name in kept if "wordlist" in name or "dictstat" in name], kept)
+        self.assertTrue(Path(core.HASHCAT_PROFILE, "sessions").is_dir())
+
+    def test_a_stopped_batch_is_picked_up_with_hashcats_files_kept_here(self):
+        # the two folders are named without a path, and a resumed hashcat
+        # changes into the folder its restore file names before it runs
+        self._needs_a_hashcat_that_resumes()
+        self._hashcat_keeps_its_files_here()
+        args, words = self._stopped_partway(password="zebra05000")
+        resumed = core.build_cmd(HASHCAT, args) + core.resume_flags(args, True)
+        self.assertIn("--restore-position", resumed)
+        self.assertIn(core.HASHCAT_CACHE, resumed)
+
+        words[5] = "zebra05"
+        Path("words.txt").write_text("\n".join(words) + "\n")
+        rc, _statuses, found = run_cmd(resumed)
+
+        self.assertIsNone(found, "the resumed run went back over the start of the list")
+        self.assertEqual(rc, 1, "the resumed run should reach the end of the list")
+
     def test_build_shape_chunk_symbols_common_word_cracks(self):
         # regression: "chunk + symbols + a common word" used to be rejected as
         # two un-weavable words and never run. It compiles now - prove the
@@ -254,33 +352,32 @@ class HashcatIntegrationTests(unittest.TestCase):
             self.addCleanup(setattr, ui, name, old)
         return said
 
-    def test_resume_whose_files_have_moved_runs_the_batch_fresh(self):
-        # regression: hashcat's restore file pins the dir it was created in and
-        # jumps back there on resume. When state moved into ./tmp, resume looked
-        # for the word list in the OLD dir, hit 254, and the batch was lost.
-        # run_attack must notice the dead resume and run the batch from scratch.
+    def test_progress_saved_in_another_folder_is_not_picked_up(self):
+        # hashcat changes into the folder its restore file records and takes
+        # the wallet's hash, the lists and the folders for its own files from
+        # there. The file records another folder when this one was moved or
+        # copied, and when the file was planted. Here the other folder is
+        # whole, and its wallet's password lies in the part of the list still
+        # to search: a batch that went there would come back with it.
         self._needs_a_hashcat_that_resumes()
-        args, _words = self._stopped_partway()
-        base = os.getcwd()
+        args, words = self._stopped_partway()
+        stopped_in = os.getcwd()
         restore = core.restore_path(args)
 
-        # migrate state into ./tmp, exactly as the tool now does; base loses the
-        # word list, so resume (which jumps back to base) can't find it.
-        os.makedirs(os.path.join("tmp", core.RUNS_DIR), exist_ok=True)
-        shutil.copy("hash.txt", "tmp/hash.txt")
-        shutil.copy("r.rule", "tmp/r.rule")
-        shutil.move("words.txt", "tmp/words.txt")
-        shutil.copy(str(restore), os.path.join("tmp", str(restore)))
+        os.makedirs(os.path.join("tmp", core.RUNS_DIR))
+        for name in ("hash.txt", "r.rule", "words.txt", str(restore)):
+            shutil.copy(name, os.path.join("tmp", name))
+        forge_wallet(words[-1] + "000")
         os.chdir("tmp")
-        self.addCleanup(os.chdir, base)
+        self.addCleanup(os.chdir, stopped_in)
 
         said = self._silence_ui()
         out = ui.run_attack(HASHCAT, args, "x", count=None, confirm=False)
         blob = "\n".join(said)
-        self.assertIn("couldn't pick up", blob, "should notice the dead resume")
-        self.assertIn("no match", blob, "the fresh run should exhaust cleanly")
-        self.assertIsNone(out)
-        self.assertFalse(core.restore_path(args).exists(), "stale restore should be dropped")
+        self.assertIsNone(out, "the batch searched the folder its restore file named")
+        self.assertIn("belongs to another folder", blob)
+        self.assertIn("no match", blob, "run here from the start, the batch ends without a find")
+        self.assertFalse(core.restore_path(args).exists(), "the other folder's progress is dropped")
 
     def test_a_win_in_a_mask_file_can_be_shown_again_on_this_hashcat(self):
         # regression: showing the password again jumped back in with --skip,
@@ -300,6 +397,43 @@ class HashcatIntegrationTests(unittest.TestCase):
                               count=None, confirm=False)
         self.assertEqual(found, "742")
         self.assertEqual(self._shown_again_from(1), "742")
+
+    def test_a_win_in_a_shape_with_typed_text_can_be_shown_again_on_this_hashcat(self):
+        # the typed text is in a file of one mask, which hashcat before
+        # version 8 still accepts --skip beside
+        forge_wallet("bravosesame4")
+        Path("words.txt").write_text("alpha\nbravo\n")
+        self._silence_ui()
+        args = ["-a", "6", "words.txt", "sesame?d"]
+        found = ui.run_attack(HASHCAT, args, "x", count=None, confirm=False)
+        self.assertEqual(found, "bravosesame4")
+        self.assertEqual(self._shown_again_from(1), "bravosesame4")
+
+    def test_the_stray_space_batch_keeps_the_space_on_the_password_it_finds(self):
+        # hashcat 6.2.6 prints a password that ends in a space as it is, where
+        # 7.1.2 and 8.1.0 wrap it as $HEX[...]
+        forge_wallet("sesame ")
+        Path("frags.txt").write_text("sesame\n")
+        Path("words.txt").write_text("alpha\n")
+        self._silence_ui()
+        args = next(batch[0] for batch in ui._first_run_batches("frags.txt", "words.txt")
+                    if "stray space" in batch[2])
+        found = ui.run_attack(HASHCAT, args, "x", count=None, confirm=False)
+        self.assertEqual(found, "sesame ", self._what_hashcat_printed())
+
+    def test_a_byte_that_is_no_utf8_in_a_typed_mask_reaches_hashcat_as_that_byte(self):
+        # what MultiBit kept of an e-acute is the one byte 0xe9, and --run
+        # hands on a mask as it was typed
+        forge_wallet(b"caf\xe97".decode("utf-8", "surrogateescape"))
+        self._silence_ui()
+        typed = ["-a", "3", b"caf\xe9?d".decode("utf-8", "surrogateescape")]
+        found = ui.run_attack(HASHCAT, typed, "x", count=None, confirm=False)
+        self.assertIsNotNone(found, self._what_hashcat_printed())
+        self.assertEqual(found.encode("utf-8", "surrogateescape"), b"caf\xe97")
+
+    def _what_hashcat_printed(self):
+        printed = Path(ui.DETAIL_LOG).read_text(encoding="utf-8", errors="replace")
+        return "hashcat printed:\n" + printed[-4000:]
 
     def _shown_again_from(self, position):
         # a batch this small is stored as won at position 0, and a replay from
@@ -345,3 +479,32 @@ class HashcatIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HASHCAT, "needs hashcat on PATH")
+class WhichHashcatIsRunTests(unittest.TestCase):
+    """The tool runs hashcat 8 or later and refuses an older one. It tells
+    them apart, and tells both from a program that will not start, by what the
+    real program lists as its options."""
+
+    def setUp(self):
+        self.said = []
+        for name, stand_in in (("say", lambda msg="": self.said.append(str(msg))),
+                               ("rule", lambda: None)):
+            self.addCleanup(setattr, ui, name, getattr(ui, name))
+            setattr(ui, name, stand_in)
+
+    def test_a_hashcat_that_can_resume_is_run_with_nothing_said(self):
+        if not core.can_resume(HASHCAT):
+            self.skipTest("this hashcat is older than version 8")
+        ui.refuse_a_hashcat_i_cannot_use(HASHCAT)
+        self.assertEqual(self.said, [])
+
+    def test_an_older_hashcat_is_refused_as_old_and_not_as_broken(self):
+        if core.can_resume(HASHCAT):
+            self.skipTest("this hashcat is version 8 or later")
+        with self.assertRaises(SystemExit):
+            ui.refuse_a_hashcat_i_cannot_use(HASHCAT)
+        screen = " ".join(self.said)
+        self.assertIn("older than version 8", screen)
+        self.assertNotIn("would not start", screen)

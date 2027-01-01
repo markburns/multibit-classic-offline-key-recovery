@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -211,6 +212,48 @@ class CompileShapeTests(unittest.TestCase):
     def test_a_lone_word_is_a_straight_wordlist_run(self):
         plan = self._only([("word",)])
         self.assertEqual(plan["args"], ["-a", "0", WF])
+
+    def test_a_word_then_an_ending_that_grows_from_one_is_one_batch(self):
+        plan = self._only([("word",), ("set", "d", 1, 4)])
+        self.assertEqual(plan["args"], ["--increment", "-a", "6", WF, "?d?d?d?d"])
+        self.assertEqual(plan["count"], 300 * (10 + 100 + 1000 + 10000))
+
+    def test_a_growing_ending_of_letters_carries_its_set(self):
+        plan = self._only([("word",), ("set", "L", 1, 2)])
+        self.assertEqual(plan["args"], ["-1", "?l?u", "--increment", "-a", "6", WF, "?1?1"])
+        self.assertEqual(plan["count"], 300 * (52 + 52 * 52))
+
+    def test_a_growing_ending_is_the_batch_the_first_run_searched(self):
+        plan = self._only([("word",), ("set", "s", 1, 2)], n_words=36)
+        self.assertEqual(plan["args"], ["--increment", "-a", "6", WF, "?s?s"])
+        self.assertEqual(plan["count"], 36 * recover.growing_mask_keyspace("?s?s"))
+
+    def test_an_ending_that_starts_longer_than_one_is_a_batch_for_each_length(self):
+        plans, _reason = recover.compile_shape([("word",), ("set", "d", 2, 4)], WF, 300)
+        self.assertEqual([plan["args"] for plan in plans],
+                         [["-a", "6", WF, "?d?d"], ["-a", "6", WF, "?d?d?d"],
+                          ["-a", "6", WF, "?d?d?d?d"]])
+
+    def test_an_ending_of_one_length_is_not_made_to_grow(self):
+        plan = self._only([("word",), ("set", "d", 1, 1)])
+        self.assertEqual(plan["args"], ["-a", "6", WF, "?d"])
+
+    def test_a_list_too_big_for_a_mask_file_gets_a_batch_for_each_length(self):
+        plans, _reason = recover.compile_shape([("word",), ("set", "d", 1, 2)], WF,
+                                               recover.SMALL_BASE + 1)
+        self.assertEqual([plan["args"] for plan in plans],
+                         [["-a", "6", WF, "?d"], ["-a", "6", WF, "?d?d"]])
+
+    def test_only_a_lone_ending_after_the_word_grows(self):
+        for segments in ([("set", "d", 1, 2), ("word",)],
+                         [("word",), ("set", "d", 1, 2), ("lit", "!")],
+                         [("word",), ("set", "d", 1, 2), ("set", "s", 1, 1)],
+                         [("lit", "x"), ("set", "d", 1, 2)]):
+            plans, reason = recover.compile_shape(segments, WF, 300)
+            self.assertIsNone(reason, segments)
+            self.assertEqual(len(plans), 2, segments)
+            for plan in plans:
+                self.assertNotIn("--increment", plan.get("args", []), segments)
 
     def test_two_adjacent_words_becomes_a_prepend_combo(self):
         plan = self._only([("word",), ("word",)])
@@ -471,6 +514,78 @@ class SeenBatchTests(unittest.TestCase):
         self.assertEqual(recover._batch_crack_position(exact), 3000000)   # pos= wins
         self.assertEqual(recover._batch_crack_position(legacy), 3000000)  # 12M / 4 rules
 
+    def _in_a_folder_with_chunks(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        Path("frags.txt").write_text("alpha\n")
+
+    def _logged(self, args, *lines_under_it):
+        recover.log(f"[t] RUN {recover._batch_signature(args)}")
+        for line in lines_under_it:
+            recover.log(line)
+
+    def test_typed_text_that_reads_like_a_batch_starting_leaves_the_batch_finished(self):
+        self._in_a_folder_with_chunks()
+        ran_as = ["-a", "3", "chunk-masks.hcmask"]
+        self._logged(ran_as, "    asked -a 6 frags.txt#abc x RUN y", "    no match tried=18")
+        self.assertTrue(recover._batch_completed(ran_as))
+
+    def test_typed_text_that_reads_like_a_batch_starting_leaves_the_find_on_record(self):
+        self._in_a_folder_with_chunks()
+        ran_as = ["-a", "3", "chunk-masks.hcmask"]
+        self._logged(ran_as, "    asked -a 6 frags.txt#abc x RUN y",
+                     "    CRACKED (x) tried=18 pos=7")
+        self.assertTrue(recover._batch_cracked(ran_as))
+        self.assertEqual(recover._batch_crack_position(ran_as), 7)
+
+    def test_text_typed_under_one_batch_does_not_put_another_on_record(self):
+        self._in_a_folder_with_chunks()
+        never_ran = ["-a", "0", "frags.txt"]
+        self._logged(["-a", "3", "chunk-masks.hcmask"],
+                     f"    asked -a 6 frags.txt#abc x RUN {recover._batch_signature(never_ran)}",
+                     "    no match tried=18")
+        self.assertFalse(recover._args_seen(never_ran))
+        self.assertFalse(recover._batch_completed(never_ran))
+
+    def test_a_batch_whose_typed_text_holds_a_line_separator_still_reads_as_finished(self):
+        self._in_a_folder_with_chunks()
+        for separator in ("\u2028", "\x0c", "\x85"):
+            typed = ["-a", "3", f"a{separator}b?d"]
+            with self.subTest(separator=separator):
+                self._logged(typed, "    no match tried=10")
+                self.assertTrue(recover._args_seen(typed))
+                self.assertTrue(recover._batch_completed(typed))
+
+    def test_a_word_too_long_to_be_a_file_name_is_a_word_of_the_batch(self):
+        # Python 3.9 raises for a name over 255 bytes where later ones say no
+        self._in_a_folder_with_chunks()
+        long_mask = ["-a", "3", "?d" * 150]
+        self.assertTrue(recover._batch_signature(long_mask).startswith("-a 3 ?d?d"))
+        self._logged(long_mask, "    no match tried=10")
+        self.assertTrue(recover._batch_completed(long_mask))
+
+    def test_a_batch_is_one_line_of_the_log_whatever_its_words_hold(self):
+        self._in_a_folder_with_chunks()
+        broken = ["-a", "3", "a\nb\rc?d"]
+        self._logged(broken, "    no match tried=10")
+        self.assertEqual(len(Path("runlog.txt").read_text(encoding="utf-8").split("\n")), 3)
+        self.assertTrue(recover._batch_completed(broken))
+
+    def test_a_find_whose_position_was_cut_short_goes_by_what_is_left_of_the_line(self):
+        self._in_a_folder_with_chunks()
+        args = ["-a", "0", "frags.txt"]
+        for cut_short, position in (("    CRACKED (x) tried=12 pos=", 12),
+                                    ("    CRACKED (x) tried=", None),
+                                    ("    CRACKED (x) pos= tried=x", None)):
+            with self.subTest(cut_short=cut_short):
+                Path("runlog.txt").unlink(missing_ok=True)
+                self._logged(args, cut_short)
+                self.assertTrue(recover._batch_cracked(args))
+                self.assertEqual(recover._batch_crack_position(args), position)
+
     def test_a_mask_batch_has_no_amplifier_conversion(self):
         self.assertIsNone(recover._amplifier(["-a", "3", "?d?d?d"]))
         self.assertEqual(recover._amplifier(["-a", "0", "w.txt"]), 1)
@@ -491,7 +606,71 @@ class SeenBatchTests(unittest.TestCase):
         self.assertFalse(recover._args_seen(args))
 
 
+def restore_file_recording(folder):
+    """A file laid out as hashcat lays out a restore file: a version number in
+    four bytes, the folder the batch ran in, in the next 256, and after them
+    the position reached."""
+    return (7).to_bytes(4, "little") + os.fsencode(folder).ljust(256, b"\0") + bytes(32)
+
+
 class ResumeFlagsTests(unittest.TestCase):
+    BATCH = ["-a", "3", "?d?d?d"]
+
+    def _progress_saved_in(self, folder):
+        kept = recover.restore_path(self.BATCH)
+        kept.write_bytes(restore_file_recording(folder))
+        return kept
+
+    def _another_folder(self):
+        other = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, other)
+        return other
+
+    def test_progress_saved_in_this_folder_is_picked_up(self):
+        kept = self._progress_saved_in(os.getcwd())
+        self.assertTrue(recover.recorded_in_this_folder(kept))
+        self.assertIn("--restore-position", recover.resume_flags(self.BATCH, True))
+
+    def test_progress_saved_in_another_folder_is_not_picked_up(self):
+        # on a resume hashcat changes into the folder the file records, and
+        # reads the wallet's hash, the lists and its own cache from there
+        kept = self._progress_saved_in(self._another_folder())
+        self.assertFalse(recover.recorded_in_this_folder(kept))
+        self.assertNotIn("--restore-position", recover.resume_flags(self.BATCH, True))
+        self.assertIn("--restore-file-path", recover.resume_flags(self.BATCH, True))
+
+    def test_a_folder_inside_this_one_is_another_folder_however_it_is_named(self):
+        os.mkdir("inside")
+        for named in ("inside", os.path.join(os.getcwd(), "inside")):
+            with self.subTest(named=named):
+                self.assertFalse(recover.recorded_in_this_folder(self._progress_saved_in(named)))
+
+    def test_progress_saved_in_a_folder_that_is_gone_is_not_picked_up(self):
+        kept = self._progress_saved_in(os.path.join(os.getcwd(), "gone"))
+        self.assertFalse(recover.recorded_in_this_folder(kept))
+
+    def test_a_file_too_short_to_record_a_folder_is_not_picked_up(self):
+        whole = restore_file_recording(os.getcwd())
+        kept = recover.restore_path(self.BATCH)
+        for held in (b"", b"x", whole[:259]):
+            with self.subTest(length=len(held)):
+                kept.write_bytes(held)
+                self.assertFalse(recover.recorded_in_this_folder(kept))
+
+    def test_no_file_and_a_folder_under_the_name_are_not_picked_up(self):
+        kept = recover.restore_path(self.BATCH)
+        self.assertFalse(recover.recorded_in_this_folder(kept))
+        kept.mkdir()
+        self.assertFalse(recover.recorded_in_this_folder(kept))
+
+    @unittest.skipIf(os.name == "nt", "needs a symlink to a folder")
+    def test_this_folder_by_another_of_its_names_is_this_folder(self):
+        # hashcat changes folder for any name that is not letter for letter
+        # its own, and for this one it arrives where it started
+        link = os.path.join(self._another_folder(), "link")
+        os.symlink(os.getcwd(), link)
+        self.assertTrue(recover.recorded_in_this_folder(self._progress_saved_in(link)))
+
     def setUp(self):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
@@ -516,7 +695,7 @@ class ResumeFlagsTests(unittest.TestCase):
         a = ["-a", "3", "?d?d?d"]
         self.assertNotIn("--restore-position", recover.resume_flags(a, True))
         self.assertIn("--session", recover.resume_flags(a, True))
-        recover.restore_path(a).write_text("x")       # as if a run was interrupted
+        self._progress_saved_in(os.getcwd())          # as if a run was interrupted
         self.assertIn("--restore-position", recover.resume_flags(a, True))
 
     def test_a_hashcat_that_cannot_resume_is_told_to_keep_no_restore_file(self):
@@ -527,12 +706,14 @@ class ResumeFlagsTests(unittest.TestCase):
 
     def test_the_stored_command_is_never_run(self):
         a = ["-a", "3", "?d?d?d"]
-        recover.restore_path(a).write_text("x")
+        self._progress_saved_in(os.getcwd())
         for resumable in (True, False):
             self.assertNotIn("--restore", recover.resume_flags(a, resumable))
 
 
-class CanResumeTests(unittest.TestCase):
+class HashcatAsked:
+    """Stands in for hashcat when the tool starts it to ask a question."""
+
     OLD_HELP = (
         "     --session                  | Str  | Define specific session name\n"
         "     --restore                  |      | Restore session from --session\n"
@@ -542,11 +723,11 @@ class CanResumeTests(unittest.TestCase):
         "     --restore-position         |      | Take only the position from the restore file\n")
 
     def setUp(self):
-        recover._CAN_RESUME = None
-        self.addCleanup(setattr, recover, "_CAN_RESUME", None)
+        recover._HELP_LISTING = None
+        self.addCleanup(setattr, recover, "_HELP_LISTING", None)
         self.asked = []
 
-    def hashcat_help_is(self, text):
+    def hashcat_answers(self, text):
         class Done:
             stdout = text
 
@@ -554,12 +735,14 @@ class CanResumeTests(unittest.TestCase):
         recover.subprocess.run = lambda cmd, **kw: self.asked.append(list(cmd)) or Done()
         self.addCleanup(setattr, recover.subprocess, "run", old)
 
+
+class CanResumeTests(HashcatAsked, unittest.TestCase):
     def test_a_hashcat_that_offers_restore_position_can_resume(self):
-        self.hashcat_help_is(self.NEW_HELP)
+        self.hashcat_answers(self.NEW_HELP)
         self.assertTrue(recover.can_resume("hashcat"))
 
     def test_an_older_hashcat_cannot(self):
-        self.hashcat_help_is(self.OLD_HELP)
+        self.hashcat_answers(self.OLD_HELP)
         self.assertFalse(recover.can_resume("hashcat"))
 
     def test_a_hashcat_that_will_not_start_cannot(self):
@@ -572,10 +755,171 @@ class CanResumeTests(unittest.TestCase):
         self.assertFalse(recover.can_resume("hashcat"))
 
     def test_hashcat_is_asked_once(self):
-        self.hashcat_help_is(self.NEW_HELP)
+        self.hashcat_answers(self.NEW_HELP)
         recover.can_resume("hashcat")
         recover.can_resume("hashcat")
         self.assertEqual(self.asked, [["hashcat", "--help"]])
+
+
+class WouldNotStartTests(HashcatAsked, unittest.TestCase):
+    """A hashcat that will not start lists no options, so it fails every test
+    of what it can do, as an old one does. It has to be told apart from one."""
+
+    def test_a_hashcat_that_listed_its_options_started(self):
+        self.hashcat_answers("  -m, --hash-type | Num | Hash-type\n" + self.NEW_HELP)
+        self.assertIsNone(recover.why_hashcat_would_not_start("hashcat"))
+
+    def test_an_older_hashcat_started_too(self):
+        self.hashcat_answers("  -m, --hash-type | Num | Hash-type\n" + self.OLD_HELP)
+        self.assertIsNone(recover.why_hashcat_would_not_start("hashcat"))
+
+    def test_what_it_printed_in_place_of_its_options_is_the_reason(self):
+        self.hashcat_answers("hashcat.bin: version `GLIBC_2.99' not found\n")
+        self.assertIn("GLIBC_2.99", recover.why_hashcat_would_not_start("hashcat"))
+
+    def test_a_program_that_cannot_be_run_at_all_gives_the_systems_reason(self):
+        def refuse(cmd, **kw):
+            raise OSError(8, "Exec format error")
+
+        old = recover.subprocess.run
+        recover.subprocess.run = refuse
+        self.addCleanup(setattr, recover.subprocess, "run", old)
+        self.assertIn("Exec format error", recover.why_hashcat_would_not_start("hashcat"))
+        self.assertFalse(recover.can_resume("hashcat"))
+
+    def test_a_program_that_printed_nothing_still_has_a_reason(self):
+        self.hashcat_answers("")
+        self.assertTrue(recover.why_hashcat_would_not_start("hashcat"))
+
+    def test_asking_why_does_not_start_hashcat_a_second_time(self):
+        self.hashcat_answers(self.NEW_HELP)
+        recover.can_resume("hashcat")
+        recover.why_hashcat_would_not_start("hashcat")
+        self.assertEqual(self.asked, [["hashcat", "--help"]])
+
+
+class HashcatFilesHereTests(HashcatAsked, unittest.TestCase):
+    """hashcat keeps a cache and session folders of its own, which name the
+    word lists it read. From version 8 it can be told where to keep them, and
+    the tool gives it two folders inside the working folder."""
+
+    HELP_8 = HashcatAsked.NEW_HELP + (
+        "     --cache-path               | Dir  | Specify the directory hashcat caches in\n"
+        "     --profile-dir              | Dir  | Installed layout with potfiles and sessions here\n")
+    NAMED = ["--cache-path", "hashcat-cache", "--profile-dir", "hashcat-profile"]
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(os.chdir, os.getcwd())
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+        os.chdir(self.folder)
+        self.addCleanup(setattr, recover, "_HASHCAT_FILES_HERE", False)
+        recover._BACKEND_FLAGS = []
+        self.addCleanup(setattr, recover, "_BACKEND_FLAGS", None)
+
+    def _names_both_folders(self, cmd):
+        return any(cmd[at:at + 4] == self.NAMED for at in range(len(cmd)))
+
+    def test_a_hashcat_that_lists_both_options_can_keep_its_files_here(self):
+        self.hashcat_answers(self.HELP_8)
+        self.assertTrue(recover.can_keep_its_files_here("hashcat"))
+
+    def test_an_older_hashcat_cannot(self):
+        self.hashcat_answers(self.NEW_HELP)
+        self.assertFalse(recover.can_keep_its_files_here("hashcat"))
+
+    def test_one_of_the_two_options_is_not_enough(self):
+        self.hashcat_answers(self.NEW_HELP + "     --cache-path               | Dir  |\n")
+        self.assertFalse(recover.can_keep_its_files_here("hashcat"))
+
+    def test_both_questions_are_answered_from_one_start_of_hashcat(self):
+        self.hashcat_answers(self.HELP_8)
+        recover.can_resume("hashcat")
+        recover.can_keep_its_files_here("hashcat")
+        self.assertEqual(self.asked, [["hashcat", "--help"]])
+
+    def test_no_command_names_the_folders_until_the_tool_is_told_to(self):
+        self.assertFalse(recover.hashcat_files_are_here())
+        self.assertFalse(self._names_both_folders(recover.build_cmd("hashcat", ["-a", "3", "?d"])))
+        self.assertFalse(Path("hashcat-cache").exists())
+
+    def test_every_batch_then_names_the_two_folders(self):
+        recover.keep_hashcat_files_here()
+        self.assertTrue(recover.hashcat_files_are_here())
+        self.assertTrue(self._names_both_folders(recover.build_cmd("hashcat", ["-a", "3", "?d"])))
+
+    def test_the_speed_probe_names_them_too(self):
+        # it reads the real word lists, and hashcat records each list it reads
+        recover.keep_hashcat_files_here()
+        self.hashcat_answers("Speed.#01........:   718.6 kH/s (0.08ms)")
+        recover.probe_speed("hashcat", ["-a", "0", "words.txt"])
+        self.assertTrue(self._names_both_folders(self.asked[0]))
+
+    def test_the_question_about_the_graphics_card_names_them_too(self):
+        recover._BACKEND_FLAGS = None
+        recover.keep_hashcat_files_here()
+        self.hashcat_answers("Backend Device ID #01\n")
+        recover.backend_flags("hashcat")
+        self.assertEqual(self.asked[0][:2], ["hashcat", "-I"])
+        self.assertTrue(self._names_both_folders(self.asked[0]))
+
+    def test_the_folders_are_named_without_the_path_to_them(self):
+        # hashcat starts in the working folder, and the command is shown on screen
+        recover.keep_hashcat_files_here()
+        cmd = recover.build_cmd("hashcat", ["-a", "3", "?d"])
+        self.assertFalse([word for word in cmd if self.folder in word])
+
+    def test_hashcat_needs_them_to_exist_so_they_are_made_empty(self):
+        recover.keep_hashcat_files_here()
+        for name in ("hashcat-cache", "hashcat-profile"):
+            self.assertTrue(Path(name).is_dir())
+            self.assertEqual(list(Path(name).iterdir()), [])
+
+    @unittest.skipIf(os.name == "nt", "Windows keeps no such permission bits")
+    def test_the_folders_are_for_this_user_only(self):
+        self.addCleanup(os.umask, os.umask(0o022))
+        recover.keep_hashcat_files_here()
+        for name in ("hashcat-cache", "hashcat-profile"):
+            self.assertEqual(stat.S_IMODE(Path(name).stat().st_mode), 0o700)
+
+    def test_what_was_in_them_before_is_removed(self):
+        # hashcat loads the compiled kernels it finds in its cache, and a
+        # working folder can arrive holding files this tool never wrote
+        planted = Path("hashcat-cache/kernels/m22500_a0-pure.0123.kernel")
+        planted.parent.mkdir(parents=True)
+        planted.write_bytes(b"not built by this hashcat")
+        Path("hashcat-profile/sessions/old.induct").mkdir(parents=True)
+        Path("hashcat-profile/sessions/old.induct/words").write_text("x")
+        recover.keep_hashcat_files_here()
+        for name in ("hashcat-cache", "hashcat-profile"):
+            self.assertEqual(list(Path(name).iterdir()), [])
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_a_link_under_one_of_the_names_is_removed_and_not_followed(self):
+        elsewhere = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
+        (elsewhere / "keep.txt").write_text("keep me")
+        Path("hashcat-cache").symlink_to(elsewhere, target_is_directory=True)
+        recover.keep_hashcat_files_here()
+        self.assertFalse(Path("hashcat-cache").is_symlink())
+        self.assertTrue(Path("hashcat-cache").is_dir())
+        self.assertEqual((elsewhere / "keep.txt").read_text(), "keep me")
+
+    def test_a_file_under_one_of_the_names_makes_way_for_the_folder(self):
+        Path("hashcat-profile").write_text("in the way")
+        recover.keep_hashcat_files_here()
+        self.assertTrue(Path("hashcat-profile").is_dir())
+
+    def test_a_folder_that_cannot_be_emptied_is_refused(self):
+        Path("hashcat-cache/kernels").mkdir(parents=True)
+        old = recover._shred_tree
+        recover._shred_tree = lambda root: 0
+        self.addCleanup(setattr, recover, "_shred_tree", old)
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover.keep_hashcat_files_here()
+        self.assertFalse(recover.hashcat_files_are_here())
+        self.assertFalse(self._names_both_folders(recover.build_cmd("hashcat", ["-a", "3", "?d"])))
 
 
 class Sha256Tests(unittest.TestCase):
@@ -628,6 +972,39 @@ class AffixStatsTests(unittest.TestCase):
         self.assertEqual(got[0][0], "1")
 
 
+class PrefsFileTests(unittest.TestCase):
+    """The prefs file sits in the working folder, which can arrive from
+    somewhere else, so what it holds is not taken on trust."""
+
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(d)
+
+    def test_a_file_that_holds_something_other_than_settings_reads_as_none_set(self):
+        for held in ("[1, 2]", "7", "null", '"x"', "true"):
+            with self.subTest(held=held):
+                Path(recover.PREFS_FILE).write_text(held)
+                self.assertEqual(recover.load_prefs(), {})
+
+    def test_only_a_rate_is_read_as_a_measured_rate(self):
+        held = {"rates": {"rules": 5e6, "mask": "fast", "hybrid": True, "wordlist": -1,
+                          "combinator": float("inf")}}
+        self.assertEqual(recover.measured_rates(held), {"rules": 5e6})
+
+    def test_rates_of_the_wrong_kind_read_as_none_measured(self):
+        for held in ("x", 7, [1], None, True):
+            with self.subTest(held=held):
+                self.assertEqual(recover.measured_rates({"rates": held}), {})
+                self.assertEqual(recover.remember_rate({"rates": held}, ["-a", "3", "?d"], 9.0),
+                                 {"rates": {"mask": 9.0}})
+
+    def test_settings_are_read_as_they_were_saved(self):
+        recover.save_prefs({"nonlatin": True})
+        self.assertEqual(recover.load_prefs(), {"nonlatin": True})
+
+
 class CumulativeTriedTests(unittest.TestCase):
     def test_sums_every_tried_count_in_the_log(self):
         log = ("[t] RUN -a 0 rockyou.txt\n    no match tried=14000000\n"
@@ -637,6 +1014,30 @@ class CumulativeTriedTests(unittest.TestCase):
     def test_ignores_old_lines_without_a_count(self):
         log = "[t] RUN -a 0 rockyou.txt\n    no match\n"
         self.assertEqual(recover.cumulative_tried(log), 0)
+
+    def test_counts_the_guesses_up_to_a_find(self):
+        log = "[t] RUN -a 0 rockyou.txt\n    CRACKED (kept in memory) tried=1200 pos=40\n"
+        self.assertEqual(recover.cumulative_tried(log), 1200)
+
+    def test_a_count_that_was_cut_short_counts_as_nothing(self):
+        for cut_short in ("    no match tried=", "    no match tried= ", "    CRACKED (x) tried="):
+            with self.subTest(cut_short=cut_short):
+                log = f"[t] RUN -a 0 w.txt\n    no match tried=5\n[t] RUN -a 0 v.txt\n{cut_short}\n"
+                self.assertEqual(recover.cumulative_tried(log), 5)
+
+    def test_a_count_too_long_to_be_one_counts_as_nothing(self):
+        log = "[t] RUN -a 0 w.txt\n    no match tried=" + "9" * 400 + "\n"
+        self.assertEqual(recover.cumulative_tried(log), 0)
+
+    def test_text_after_a_line_separator_in_a_batch_is_not_an_outcome(self):
+        log = "[t] RUN -a 3 a\u2028no match tried=999 ##wallet\n    no match tried=10\n"
+        self.assertEqual(recover.cumulative_tried(log), 10)
+
+    def test_a_batch_that_reads_like_a_count_is_not_one(self):
+        log = ("[t] RUN -a 3 tried=5?d ##wallet\n"
+               "    asked -a 6 frags.txt#abc tried=7?d\n"
+               "    no match tried=10\n")
+        self.assertEqual(recover.cumulative_tried(log), 10)
 
 
 class DashLeadingMaskTests(unittest.TestCase):
@@ -709,6 +1110,137 @@ class DashLeadingMaskTests(unittest.TestCase):
         self.assertEqual(args, ["-a", "3", recover.MASK_FILE])
         self.assertEqual(Path(recover.MASK_FILE).read_text().splitlines(),
                          ["-,alpha?1?d", "-,bravo?1?d"])
+
+
+class TypedTextInAFileTests(unittest.TestCase):
+    """Text typed into a shape reaches hashcat in a file. A command line can be
+    read from the process list by every account on the machine."""
+
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+
+    def _file(self):
+        return Path(recover.TYPED_MASK_FILE).read_text(encoding="utf-8").splitlines()
+
+    def test_a_set_flag_with_no_value_after_it_is_left_for_hashcat_to_refuse(self):
+        # typed after --run, where the words are whatever the person gave
+        for args in (["-1"], ["-1", "?l", "-2"]):
+            self.assertEqual(recover.typed_text_in_a_file(args), args)
+
+    def test_a_mask_holding_typed_text_is_read_from_a_file(self):
+        given = recover.typed_text_in_a_file(["-a", "3", "sesame?d?d"])
+        self.assertEqual(given, ["-a", "3", recover.TYPED_MASK_FILE])
+        self.assertEqual(self._file(), ["sesame?d?d"])
+
+    def test_the_file_takes_the_place_of_the_mask_after_a_word_list(self):
+        given = recover.typed_text_in_a_file(["-a", "6", "rockyou.txt", "sesame?d"])
+        self.assertEqual(given, ["-a", "6", "rockyou.txt", recover.TYPED_MASK_FILE])
+        self.assertEqual(self._file(), ["sesame?d"])
+
+    def test_the_file_takes_the_place_of_the_mask_before_a_word_list(self):
+        given = recover.typed_text_in_a_file(["-a", "7", "?dsesame", "rockyou.txt"])
+        self.assertEqual(given, ["-a", "7", recover.TYPED_MASK_FILE, "rockyou.txt"])
+        self.assertEqual(self._file(), ["?dsesame"])
+
+    def test_no_typed_text_is_left_among_the_words_hashcat_is_given(self):
+        for args in (["-a", "3", "sesame?d?d"],
+                     ["-a", "6", "rockyou.txt", "sesame?d"],
+                     ["-a", "7", "?dsesame", "rockyou.txt"],
+                     ["-1", "?l?u", "-a", "3", "sesame?1?1"],
+                     ["-1", "-", "-a", "3", "?1sesame"]):
+            given = recover.typed_text_in_a_file(args)
+            self.assertFalse([word for word in given if "sesame" in word], args)
+
+    def test_a_mask_of_sets_alone_stays_where_it_is(self):
+        for args in (["-a", "3", "?d?d?d?d"],
+                     ["-a", "6", "rockyou.txt", "?s?s"],
+                     ["-a", "7", "?a?a", "rockyou.txt"],
+                     ["-1", "?l?u", "-a", "3", "?1?1?d"]):
+            self.assertEqual(recover.typed_text_in_a_file(args), args)
+        self.assertFalse(Path(recover.TYPED_MASK_FILE).exists())
+
+    def test_a_typed_question_mark_counts_as_typed_text(self):
+        given = recover.typed_text_in_a_file(["-a", "3", "???d"])
+        self.assertEqual(given, ["-a", "3", recover.TYPED_MASK_FILE])
+        self.assertEqual(self._file(), ["???d"])
+
+    def test_custom_sets_move_into_the_file_as_columns(self):
+        given = recover.typed_text_in_a_file(["-1", "?l?u", "-a", "3", "ab?1?1"])
+        self.assertEqual(given, ["-a", "3", recover.TYPED_MASK_FILE])
+        self.assertEqual(self._file(), ["?l?u,ab?1?1"])
+
+    def test_a_set_that_holds_a_typed_character_goes_into_the_file_too(self):
+        given = recover.typed_text_in_a_file(["-1", "-", "-a", "6", "rockyou.txt", "?1?d"])
+        self.assertEqual(given, ["-a", "6", "rockyou.txt", recover.TYPED_MASK_FILE])
+        self.assertEqual(self._file(), ["-,?1?d"])
+
+    def test_a_comma_and_a_backslash_are_written_as_a_mask_file_reads_them(self):
+        recover.typed_text_in_a_file(["-1", "!,", "-a", "3", "a,b\\c?1"])
+        self.assertEqual(self._file(), ["!\\,,a\\,b\\\\c?1"])
+
+    def test_a_mask_that_starts_with_a_hash_is_not_written_as_a_comment(self):
+        recover.typed_text_in_a_file(["-a", "3", "#tag?d"])
+        self.assertEqual(self._file(), ["\\#tag?d"])
+
+    def test_text_beyond_ascii_is_written_as_utf8(self):
+        recover.typed_text_in_a_file(["-a", "3", "caf\u00e9?d"])
+        self.assertEqual(Path(recover.TYPED_MASK_FILE).read_bytes(), b"caf\xc3\xa9?d\n")
+
+    def test_a_mask_that_is_already_a_file_is_left_alone(self):
+        Path(recover.MASK_FILE).write_text("cat?d\n")
+        args = ["-a", "3", recover.MASK_FILE]
+        self.assertEqual(recover.typed_text_in_a_file(args), args)
+        self.assertFalse(Path(recover.TYPED_MASK_FILE).exists())
+
+    def test_anything_but_the_layout_this_tool_builds_is_left_alone(self):
+        for args in (["-a", "0", "rockyou.txt"],
+                     ["-a", "1", "left.txt", "right.txt"],
+                     ["-a", "0", "rockyou.txt", "-r", "rules/mutations.rule"],
+                     ["--increment", "-a", "3", "sesame?d?d"],
+                     ["-a", "3", "sesame?d?d", "--increment"],
+                     ["-a", "3", "-w", "3"],
+                     ["-w", "3", "-a", "3", "sesame?d"],
+                     ["-a", "3", "sesame?d", "extra"],
+                     ["-a", "6", "rockyou.txt"],
+                     ["--custom-charset1=ab", "-a", "3", "sesame?1"],
+                     ["-1ab", "-a", "3", "sesame?1"],
+                     ["-5", "ab", "-a", "3", "sesame?5"],
+                     ["-1", "20", "--hex-charset", "-a", "3", "sesame?1"],
+                     ["-a", "3"],
+                     []):
+            self.assertEqual(recover.typed_text_in_a_file(args), args, args)
+        self.assertFalse(Path(recover.TYPED_MASK_FILE).exists())
+
+    def test_a_line_break_cannot_be_carried_by_a_line_of_a_file(self):
+        for args in (["-a", "3", "ses\name?d"], ["-a", "3", "ses\rame?d"],
+                     ["-1", "a\nb", "-a", "3", "sesame?1"]):
+            self.assertEqual(recover.typed_text_in_a_file(args), args)
+
+    def test_the_arguments_passed_in_are_not_changed(self):
+        args = ["-1", "?l?u", "-a", "3", "ab?1?1"]
+        recover.typed_text_in_a_file(args)
+        self.assertEqual(args, ["-1", "?l?u", "-a", "3", "ab?1?1"])
+
+    def test_every_shape_with_typed_text_compiles_to_a_batch_with_none_on_its_command_line(self):
+        shapes = [
+            [("lit", "sesame"), ("set", "d", 1, 2)],
+            [("set", "d", 2, 2), ("lit", "sesame")],
+            [("word",), ("lit", "sesame"), ("set", "d", 1, 1)],
+            [("lit", "sesame"), ("word",)],
+            [("lit", "-sesame"), ("set", "L", 2, 2)],
+            [("lit", "sesame")],
+        ]
+        for segments in shapes:
+            plans, reason = recover.compile_shape(segments, "rockyou.txt", 1000)
+            self.assertIsNone(reason, segments)
+            for plan in plans:
+                given = recover.typed_text_in_a_file(plan["args"])
+                self.assertFalse([word for word in given if "sesame" in word], plan["args"])
+                self.assertIn(recover.TYPED_MASK_FILE, given, plan["args"])
 
 
 class CompileAttemptTests(unittest.TestCase):
@@ -846,17 +1378,17 @@ class ExplainRunTests(unittest.TestCase):
         english, example = recover.explain_run(
             "-1 20090d0a --hex-charset --increment -a 6 frags.txt#abc ?1?1 ##wallet")
         self.assertEqual(
-            english, "every word in frags.txt, then up to 2 spaces, tabs or line breaks")
+            english, "each of your chunks, then up to 2 spaces, tabs or line breaks")
         self.assertEqual(example, "")
 
     def test_a_growing_mask_of_one_kind_says_up_to(self):
         english, example = recover.explain_run("--increment -a 6 frags.txt ?d?d?d?d")
-        self.assertEqual(english, "every word in frags.txt, then up to 4 digits")
-        self.assertEqual(example, "<word>0000")
+        self.assertEqual(english, "each of your chunks, then up to 4 digits")
+        self.assertEqual(example, "<chunk>0000")
 
     def test_the_same_mask_not_growing_names_its_one_length(self):
         english, _eg = recover.explain_run("-a 6 frags.txt ?d?d?d?d")
-        self.assertEqual(english, "every word in frags.txt, then 4 digits")
+        self.assertEqual(english, "each of your chunks, then 4 digits")
 
     def test_a_growing_mask_of_several_kinds_says_its_shorter_starts_are_tried(self):
         english, _eg = recover.explain_run("-i -a 3 ?d?d?s")
@@ -875,7 +1407,40 @@ class ExplainRunTests(unittest.TestCase):
 
     def test_the_stray_space_set_is_only_known_when_given_as_hex(self):
         english, _eg = recover.explain_run("-1 20090d0a -a 6 frags.txt ?1?1")
-        self.assertEqual(english, "every word in frags.txt, then 2 characters")
+        self.assertEqual(english, "each of your chunks, then 2 characters")
+
+    def test_typed_text_in_a_mask_reads_as_one_piece(self):
+        english, example = recover.explain_run("-a 3 zorblat?d?d")
+        self.assertEqual(english, "the text 'zorblat', then 2 digits")
+        self.assertEqual(example, "zorblat00")
+
+    def test_one_typed_character_is_called_a_character(self):
+        english, example = recover.explain_run("-a 7 ?d- rockyou.txt")
+        self.assertEqual(english, "1 digit, then the character '-', then every word in rockyou.txt")
+        self.assertEqual(example, "0-<word>")
+
+    def test_a_typed_question_mark_reads_as_itself(self):
+        english, example = recover.explain_run("-a 3 why???d")
+        self.assertEqual(english, "the text 'why?', then 1 digit")
+        self.assertEqual(example, "why?0")
+
+    def test_growing_typed_text_says_its_shorter_starts_are_tried(self):
+        english, _eg = recover.explain_run("--increment -a 3 abc")
+        self.assertEqual(english, "the text 'abc', or any shorter start of that")
+
+    def test_chunks_before_and_after_a_mask_are_called_chunks(self):
+        english, example = recover.explain_run("-a 7 ?d?d frags.txt#abc")
+        self.assertEqual(english, "2 digits, then each of your chunks")
+        self.assertEqual(example, "00<chunk>")
+
+    def test_chunks_on_their_own_are_called_chunks(self):
+        english, _eg = recover.explain_run("-a 0 frags.txt#abc")
+        self.assertEqual(english, "each of your chunks")
+
+    def test_a_list_of_another_name_is_still_named(self):
+        english, example = recover.explain_run("-a 6 /lists/rockyou.txt#abc ?d")
+        self.assertEqual(english, "every word in rockyou.txt, then 1 digit")
+        self.assertEqual(example, "<word>0")
 
 
 class AffixRulesTests(unittest.TestCase):
@@ -1142,6 +1707,22 @@ class FrontierTests(unittest.TestCase):
         self.assertEqual(f.next(), "a")
         self.assertIsNone(f.next())
 
+    def test_it_says_which_shapes_it_is_set_to_run(self):
+        est = {"quick": 1, "long": 500, "never": float("inf")}
+        f = recover.Frontier(["quick", "long", "never"], neighbours=lambda n: [],
+                             est_seconds=lambda n: est[n], ceiling=100)
+        self.assertTrue(f.set_to_run("quick"))
+        self.assertFalse(f.set_to_run("long"), "parked: over the ceiling")
+        self.assertFalse(f.set_to_run("never"), "dropped: it cannot be run")
+        self.assertFalse(f.set_to_run("unheard of"))
+
+    def test_a_parked_shape_started_anyway_is_set_to_run(self):
+        f = recover.Frontier(["long"], neighbours=lambda n: [],
+                             est_seconds=lambda n: 500, ceiling=100)
+        (key, _node, _seconds), = f.parked()
+        f.unpark(key)
+        self.assertTrue(f.set_to_run("long"))
+
     def test_requeue_reruns_an_interrupted_shape_without_spawning_neighbours(self):
         f = recover.Frontier(
             [""], neighbours=lambda n: ["child"] if n == "" else [],
@@ -1289,6 +1870,39 @@ class ChunkPoolTests(unittest.TestCase):
         pool = recover.chunk_pool(["ab"], 3, cap=100_000)
         self.assertGreaterEqual(len(pool), 100_000)
         self.assertLess(len(pool), 101_000)
+
+
+class ShapeWithinTests(unittest.TestCase):
+    """A shape that only repeats part of one already searched is not queued."""
+
+    CHUNK = ("chunks",)
+    DIGITS = ((CHUNK, ("set", "d", 1, 4)), 0)
+
+    def test_a_shorter_run_of_the_same_kind_is_within(self):
+        for lo, hi in ((1, 2), (4, 4), (1, 4), (3, 3)):
+            self.assertTrue(recover.shape_within(((self.CHUNK, ("set", "d", lo, hi)), 0),
+                                                 self.DIGITS), (lo, hi))
+
+    def test_a_longer_run_is_not(self):
+        self.assertFalse(recover.shape_within(((self.CHUNK, ("set", "d", 1, 5)), 0), self.DIGITS))
+        self.assertFalse(recover.shape_within(((self.CHUNK, ("set", "d", 5, 5)), 0), self.DIGITS))
+
+    def test_another_kind_of_character_is_not(self):
+        self.assertFalse(recover.shape_within(((self.CHUNK, ("set", "s", 1, 2)), 0), self.DIGITS))
+        self.assertFalse(recover.shape_within(((self.CHUNK, ("set", "a", 1, 2)), 0), self.DIGITS))
+
+    def test_other_parts_or_another_order_are_not(self):
+        for segments in ((self.CHUNK,),
+                         (("set", "d", 1, 2), self.CHUNK),
+                         (("list",), ("set", "d", 1, 2)),
+                         (self.CHUNK, ("set", "d", 1, 2), ("set", "d", 1, 2))):
+            self.assertFalse(recover.shape_within((segments, 0), self.DIGITS), segments)
+
+    def test_a_chunk_with_more_typos_allowed_is_not(self):
+        self.assertFalse(recover.shape_within(((self.CHUNK, ("set", "d", 1, 2)), 1), self.DIGITS))
+
+    def test_a_shape_is_within_itself(self):
+        self.assertTrue(recover.shape_within(self.DIGITS, self.DIGITS))
 
 
 class ShapeNeighboursTests(unittest.TestCase):
@@ -2046,6 +2660,17 @@ class SecureDeleteTests(unittest.TestCase):
         self.assertFalse(link.is_symlink())
         self.assertEqual(target.read_text(), "the person's own list")
 
+    def test_a_file_with_one_long_name_is_overwritten_before_it_goes(self):
+        """Windows gives a long name a short DOS name beside it. That is no
+        second name to leave a file whole for."""
+        p = Path("recover-prefs-with-a-long-name.json")
+        p.write_text("my remembered chunk")
+        overwritten = []
+        self.addCleanup(setattr, recover, "_overwrite_with_random", recover._overwrite_with_random)
+        recover._overwrite_with_random = lambda path, size: overwritten.append(size)
+        self.assertTrue(recover.secure_delete(p))
+        self.assertEqual(overwritten, [len("my remembered chunk")])
+
     def test_a_large_file_is_overwritten_in_bounded_pieces(self):
         p = Path("big.bin")
         p.write_bytes(b"x" * (3 * recover.SHRED_BLOCK + 17))
@@ -2226,6 +2851,275 @@ class PrivateWorkdirTests(unittest.TestCase):
         (planted / "x.restore").symlink_to(self.d / "victim.txt")
         with self.assertRaises(recover.UnsafeWorkdir):
             recover.enter_workdir()
+
+
+class WhatCountsAsALinkTests(unittest.TestCase):
+    """A link is told by what lstat reports of it, since os.path.islink is
+    False for a Windows junction. Windows marks an entry that stands for
+    another path with one bit of its reparse tag."""
+
+    JUNCTION, ONEDRIVE_FOLDER = 0xA0000003, 0x9000001A
+
+    def _lstat_reports(self, mode=stat.S_IFDIR | 0o700, **windows_fields):
+        self.addCleanup(setattr, recover.os, "lstat", os.lstat)
+        recover.os.lstat = lambda path: types.SimpleNamespace(st_mode=mode, **windows_fields)
+
+    def _a_marked_folder(self, tag):
+        self._lstat_reports(
+            st_file_attributes=stat.FILE_ATTRIBUTE_DIRECTORY | stat.FILE_ATTRIBUTE_REPARSE_POINT,
+            st_reparse_tag=tag)
+
+    def test_a_junction_is_a_link(self):
+        self._a_marked_folder(self.JUNCTION)
+        self.assertTrue(recover._is_a_link("x"))
+
+    def test_a_folder_a_sync_service_has_marked_is_not(self):
+        self._a_marked_folder(self.ONEDRIVE_FOLDER)
+        self.assertFalse(recover._is_a_link("x"))
+
+    def test_a_plain_folder_is_not_on_windows(self):
+        self._lstat_reports(st_file_attributes=stat.FILE_ATTRIBUTE_DIRECTORY, st_reparse_tag=0)
+        self.assertFalse(recover._is_a_link("x"))
+
+    def test_a_plain_folder_is_not_elsewhere(self):
+        self._lstat_reports()
+        self.assertFalse(recover._is_a_link("x"))
+
+    def test_a_symlink_is(self):
+        self._lstat_reports(mode=stat.S_IFLNK | 0o777)
+        self.assertTrue(recover._is_a_link("x"))
+
+    def test_a_name_with_nothing_under_it_is_not(self):
+        self.assertFalse(recover._is_a_link(os.path.join(tempfile.gettempdir(), "no-such-entry")))
+
+
+class AFolderThatIsALinkTests(unittest.TestCase):
+    """Whatever counts as a link is never gone into. A real folder stands in
+    for the junction here, so that this runs on every system."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        for name in ("_is_a_link", "_HASHCAT_FILES_HERE"):
+            self.addCleanup(setattr, recover, name, getattr(recover, name))
+        self.work = self.d / "work"
+        self.work.mkdir()
+        (self.work / "hash.txt").write_text("x")
+
+    def _stands_for_another_folder(self, folder):
+        folder.mkdir()
+        (folder / "keep.txt").write_text("keep me")
+        recover._is_a_link = lambda path: Path(path).name == folder.name
+        return folder / "keep.txt"
+
+    def test_the_shredder_does_not_go_into_one(self):
+        theirs = self._stands_for_another_folder(self.work / "lists")
+        self.assertEqual(recover._shred_tree(self.work), 1)
+        self.assertEqual(theirs.read_text(), "keep me")
+        self.assertFalse((self.work / "hash.txt").exists())
+
+    def test_the_shredder_does_not_empty_one_it_is_handed(self):
+        theirs = self._stands_for_another_folder(self.d / "handed")
+        recover._shred_tree(self.d / "handed")
+        self.assertEqual(theirs.read_text(), "keep me")
+
+    def test_a_working_folder_that_holds_one_is_refused(self):
+        self._stands_for_another_folder(self.work / "lists")
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover._refuse_links_inside(self.work)
+
+    def test_a_working_folder_that_is_one_is_refused(self):
+        self._stands_for_another_folder(self.d / "tmp")
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover._own_private_dir(self.d / "tmp")
+
+    def test_one_under_the_name_of_hashcats_cache_is_not_emptied(self):
+        os.chdir(self.work)
+        theirs = self._stands_for_another_folder(self.work / recover.HASHCAT_CACHE)
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover.keep_hashcat_files_here()
+        self.assertEqual(theirs.read_text(), "keep me")
+
+    def test_one_a_wipe_left_counts_once_whatever_it_leads_to(self):
+        theirs = self._stands_for_another_folder(self.work / "lists")
+        theirs.with_name("another.txt").write_text("keep me too")
+        self.assertEqual(recover.left_behind(self.work), 2)
+        self.assertEqual(recover.left_behind(self.work / "lists"), 1)
+
+
+class AFileWithASecondNameTests(unittest.TestCase):
+    """A file can be reached under a second name somewhere else (a hard
+    link). Both names are the one file, so overwriting it under this name
+    destroys it under the other: a word list linked into the working folder
+    to save a copy, or the wallet file itself."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        self.addCleanup(setattr, recover, "_HASHCAT_FILES_HERE", recover._HASHCAT_FILES_HERE)
+        self.work = self.d / "work"
+        self.work.mkdir()
+        self.elsewhere = self.d / "kept-elsewhere.txt"
+        self.elsewhere.write_text("the only copy")
+
+    def _also_named(self, name):
+        here = self.work / name
+        here.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.link(self.elsewhere, here)
+        except (OSError, NotImplementedError) as e:
+            self.skipTest(f"this folder takes no hard links: {e}")
+        return here
+
+    def test_removing_it_here_leaves_it_whole_under_its_other_name(self):
+        here = self._also_named("rockyou.txt")
+        self.assertTrue(recover.secure_delete(here))
+        self.assertFalse(here.exists())
+        self.assertEqual(self.elsewhere.read_text(), "the only copy")
+
+    def test_a_wipe_leaves_it_whole_under_its_other_name(self):
+        self._also_named("wallet.key")
+        (self.work / "hash.txt").write_text("x")
+        self.assertEqual(recover._shred_tree(self.work), 2)
+        self.assertFalse(self.work.exists())
+        self.assertEqual(self.elsewhere.read_text(), "the only copy")
+
+    def test_emptying_hashcats_folders_leaves_it_whole_under_its_other_name(self):
+        os.chdir(self.work)
+        self._also_named(os.path.join(recover.HASHCAT_CACHE, "kernels", "planted.kernel"))
+        recover.keep_hashcat_files_here()
+        self.assertEqual(os.listdir(recover.HASHCAT_CACHE), [])
+        self.assertEqual(self.elsewhere.read_text(), "the only copy")
+
+    def test_a_working_folder_that_holds_one_is_still_used(self):
+        """A count of two names is too little to refuse a folder over:
+        ntfs-3g, which Linux opens a Windows disk with, counts a file's short
+        DOS name as one, so a file Windows wrote under a long name has two."""
+        self._also_named("wallet.key")
+        recover._refuse_links_inside(self.work)
+
+    def test_a_wipe_can_be_told_how_many_files_it_will_only_remove(self):
+        self._also_named("rockyou.txt")
+        self._also_named(os.path.join("lists", "deeper", "more.txt"))
+        (self.work / "hash.txt").write_text("x")
+        self.assertEqual(recover.files_a_wipe_only_removes(self.work), 2)
+
+    def test_no_file_is_only_removed_where_each_has_one_name(self):
+        (self.work / "hash.txt").write_text("x")
+        self.assertEqual(recover.files_a_wipe_only_removes(self.work), 0)
+
+    def test_a_folder_a_wipe_refuses_is_not_searched_for_them(self):
+        self.addCleanup(setattr, recover, "LAUNCH_DIR", recover.LAUNCH_DIR)
+        recover.LAUNCH_DIR = self.work
+        self._also_named("rockyou.txt")
+        self.assertEqual(recover.files_a_wipe_only_removes(self.work), 0)
+
+
+class WhatAWipeLeftTests(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+
+    def test_nothing_is_left_of_a_folder_that_is_gone(self):
+        self.assertEqual(recover.left_behind(self.d / "gone"), 0)
+
+    def test_an_empty_folder_holds_nothing(self):
+        self.assertEqual(recover.left_behind(self.d), 0)
+
+    def test_every_file_still_there_is_counted_however_deep(self):
+        (self.d / "runs" / "deeper").mkdir(parents=True)
+        (self.d / "runlog.txt").write_text("x")
+        (self.d / "runs" / "deeper" / "a.restore").write_text("x")
+        self.assertEqual(recover.left_behind(self.d), 2)
+
+    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                     "needs a folder this user cannot list")
+    def test_a_folder_that_cannot_be_listed_counts_for_what_it_holds(self):
+        closed = self.d / "closed"
+        closed.mkdir()
+        (closed / "kept.txt").write_text("x")
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, 0o700)
+        self.assertEqual(recover.left_behind(self.d), 1)
+
+    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                     "needs a folder this user cannot list")
+    def test_a_wipe_leaves_a_folder_it_cannot_list_and_that_is_counted(self):
+        work = self.d / "tmp"
+        closed = work / "closed"
+        closed.mkdir(parents=True)
+        (closed / "kept.txt").write_text("x")
+        (work / "hash.txt").write_text("x")
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, 0o700)
+        self.assertEqual(recover._shred_tree(work), 1)
+        self.assertEqual(recover.left_behind(work), 1)
+
+
+@unittest.skipUnless(os.name == "nt", "a directory junction is a Windows thing")
+class JunctionTests(unittest.TestCase):
+    """On Windows a folder can be a junction: a link to another folder that
+    takes no privilege to make. os.path.islink takes one for a plain folder,
+    and os.walk goes into it."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        for name in ("LAUNCH_DIR", "_IN_WORKDIR", "_RAM_MODE", "_WORKDIR_PATH",
+                     "_HASHCAT_FILES_HERE"):
+            self.addCleanup(setattr, recover, name, getattr(recover, name))
+        recover.LAUNCH_DIR = self.d
+        self.theirs = self.d / "theirs"
+        self.theirs.mkdir()
+        (self.theirs / "keep.txt").write_text("keep me")
+
+    def _junction_to_theirs(self, at):
+        import _winapi
+        _winapi.CreateJunction(str(self.theirs), str(at))
+
+    def _theirs_is_as_it_was(self):
+        self.assertEqual([entry.name for entry in self.theirs.iterdir()], ["keep.txt"])
+        self.assertEqual((self.theirs / "keep.txt").read_text(), "keep me")
+
+    def test_a_junction_reads_as_a_link_and_the_folder_it_leads_to_does_not(self):
+        self._junction_to_theirs(self.d / "link")
+        self.assertTrue(recover._is_a_link(self.d / "link"))
+        self.assertFalse(recover._is_a_link(self.theirs))
+
+    def test_a_wipe_removes_a_junction_and_leaves_the_folder_it_leads_to(self):
+        work = self.d / "tmp"
+        work.mkdir()
+        (work / "hash.txt").write_text("x")
+        self._junction_to_theirs(work / "lists")
+        recover.wipe_workdir(work)
+        self._theirs_is_as_it_was()
+        self.assertFalse(work.exists())
+
+    def test_a_working_folder_holding_a_junction_is_refused(self):
+        planted = self.d / "tmp"
+        planted.mkdir()
+        self._junction_to_theirs(planted / "hashcat-cache")
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover.enter_workdir()
+        self._theirs_is_as_it_was()
+
+    def test_a_junction_where_the_working_folder_should_be_is_refused(self):
+        self._junction_to_theirs(self.d / "tmp")
+        with self.assertRaises(recover.UnsafeWorkdir):
+            recover.enter_workdir()
+        self._theirs_is_as_it_was()
+
+    def test_a_junction_under_the_name_of_hashcats_cache_is_removed_and_not_emptied(self):
+        work = self.d / "work"
+        work.mkdir()
+        os.chdir(work)
+        self._junction_to_theirs(work / recover.HASHCAT_CACHE)
+        recover.keep_hashcat_files_here()
+        self._theirs_is_as_it_was()
+        self.assertEqual(os.listdir(recover.HASHCAT_CACHE), [])
 
 
 class FolderOpenToOthersTests(unittest.TestCase):
@@ -2435,11 +3329,61 @@ class DecryptStrippedRoundTripTests(unittest.TestCase):
         self.assertTrue(recover.confirmed_wif(wif))
         self.assertEqual(used, b"caf\xe9 ")
 
+    def test_a_character_written_out_as_its_bytes_opens_what_multibit_kept_of_it(self):
+        # The search shows a zero-width non-joiner as \xe2\x80\x8c, the bytes
+        # of the character, and MultiBit kept one byte of that character.
+        remembered = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+        stored = recover.multibit_truncate(remembered)
+        key = self._make_key(stored, self.WIF.encode())
+        on_paper = "\u0645\u06cc\\xe2\\x80\\x8c\u062e\u0648\u0627\u0647\u0645"
+        wif, used = recover.decrypt_best(key, on_paper)
+        self.assertTrue(recover.confirmed_wif(wif))
+        self.assertEqual(used, stored)
+
+    def test_a_space_written_out_after_non_latin_text_opens_what_multibit_kept(self):
+        stored = recover.multibit_truncate("\u043f\u0430\u0440\u043e\u043b\u044c") + b" "
+        key = self._make_key(stored, self.WIF.encode())
+        wif, used = recover.decrypt_best(key, "\u043f\u0430\u0440\u043e\u043b\u044c\\x20")
+        self.assertTrue(recover.confirmed_wif(wif))
+        self.assertEqual(used, stored)
+
     def test_bytes_from_shown_leaves_ordinary_text_alone(self):
         self.assertEqual(recover.bytes_from_shown("hunter2"), b"hunter2")
         self.assertEqual(recover.bytes_from_shown("back\\slash"), b"back\\slash")
         self.assertEqual(recover.bytes_from_shown("not\\xZZhex"), b"not\\xZZhex")
         self.assertEqual(recover.bytes_from_shown("caf\u00e9"), "caf\u00e9".encode("utf-8"))
+
+    def test_what_a_typed_password_may_stand_for_starts_with_it_as_typed(self):
+        self.assertEqual(recover.password_bytes_to_try("hunter2")[0], b"hunter2")
+
+    def test_a_typed_password_may_stand_for_itself_with_a_stray_ending(self):
+        self.assertIn(b"hunter2 ", recover.password_bytes_to_try("hunter2"))
+        self.assertIn(b"hunter2\r\n", recover.password_bytes_to_try("hunter2"))
+
+    def test_a_typed_password_may_stand_for_the_bytes_it_writes_out(self):
+        self.assertIn(b" hunter2", recover.password_bytes_to_try("\\x20hunter2"))
+        self.assertIn(b"caf\xe9", recover.password_bytes_to_try("caf\\xe9"))
+
+    def test_a_typed_password_may_stand_for_what_multibit_kept_of_it(self):
+        self.assertIn(recover.multibit_truncate("caf\u00e9"),
+                      recover.password_bytes_to_try("caf\u00e9"))
+
+    def test_a_typed_password_does_not_stand_for_another_one(self):
+        self.assertNotIn(b"hunter3", recover.password_bytes_to_try("hunter2"))
+        self.assertNotIn(b"Hunter2", recover.password_bytes_to_try("hunter2"))
+
+    def test_no_byte_string_is_listed_twice(self):
+        tried = recover.password_bytes_to_try("caf\\xe9")
+        self.assertEqual(len(tried), len(set(tried)))
+
+    def test_raw_bytes_carried_through_text_are_tried_as_they_are(self):
+        found = b"caf\xe9".decode("utf-8", "surrogateescape")
+        self.assertEqual(recover.password_bytes_to_try(found)[0], b"caf\xe9")
+
+    def test_a_found_password_in_raw_bytes_that_opens_nothing_yields_no_key(self):
+        key = self._make_key(b"the-real-one", self.WIF.encode())
+        found = b"caf\xe9".decode("utf-8", "surrogateescape")
+        self.assertEqual(recover.decrypt_best(key, found), (None, None))
 
     def test_a_wrong_password_yields_no_key_not_garbage(self):
         key = self._make_key(b"the-real-one", self.WIF.encode())

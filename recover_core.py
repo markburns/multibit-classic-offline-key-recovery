@@ -105,6 +105,49 @@ def ram_workdir(base):
     return base / f"multibit-recover{suffix}"
 
 
+# The bit Windows sets in the reparse tag of an entry that stands for another
+# path ("name surrogate"): a symlink, a directory junction, a mounted volume.
+_STANDS_FOR_ANOTHER_PATH = 0x20000000
+
+
+def _is_a_link(path):
+    """True for a symlink, and for a Windows directory junction or anything
+    else there that stands for another path. A junction takes no privilege to
+    make, os.path.islink and Path.is_symlink take it for a plain folder, and
+    os.walk goes into it. A folder a sync service has marked carries a tag of
+    another kind and is no link: its files are in it."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    if not hasattr(info, "st_reparse_tag"):
+        return False
+    marked = info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    return bool(marked and info.st_reparse_tag & _STANDS_FOR_ANOTHER_PATH)
+
+
+def _named_twice(info):
+    return stat.S_ISREG(info.st_mode) and info.st_nlink > 1
+
+
+def _has_a_second_name(path):
+    """True for a file that can also be reached under another name (a hard
+    link). The two names are one file, so overwriting it here destroys it
+    under the other name too. No link test sees one: each name is an ordinary
+    file.
+
+    A working folder that holds one is not refused over it. ntfs-3g, which
+    Linux opens a Windows disk with, counts a file's short DOS name as a
+    second name unless it is told not to, so there a file Windows wrote
+    under a long name has two."""
+    try:
+        return _named_twice(os.lstat(path))
+    except OSError:
+        return False
+
+
 def _own_private_dir(d):
     """Create `d` (and parents) owned only by us, mode 0700, or raise
     UnsafeWorkdir if something already there isn't safely ours. A plain
@@ -119,7 +162,7 @@ def _own_private_dir(d):
         info = d.lstat()
     except OSError as e:
         raise UnsafeWorkdir(str(d)) from e
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+    if _is_a_link(d) or not stat.S_ISDIR(info.st_mode):
         raise UnsafeWorkdir(f"{d} is not a directory we can trust")
     if hasattr(os, "getuid") and info.st_uid != os.getuid():
         raise UnsafeWorkdir(f"{d} is owned by another user")
@@ -132,14 +175,15 @@ def _own_private_dir(d):
 
 
 def _refuse_links_inside(d):
-    """Raise UnsafeWorkdir if anything under `d` is a symlink. The tool never
-    creates one, and it writes to fixed names in here (hash.txt, the logs, the
-    downloaded list), so a link waiting under one of those names in a folder
-    that came with the wallet would send that write to a file somewhere else."""
+    """Raise UnsafeWorkdir if anything under `d` is a link (_is_a_link). The
+    tool never creates one, and it writes to fixed names in here (hash.txt, the
+    logs, the downloaded list), so a link waiting under one of those names in a
+    folder that came with the wallet would send that write to a file somewhere
+    else. A folder that is a link is refused before os.walk goes into it."""
     for root, dirs, files in os.walk(d):
         for name in dirs + files:
             path = os.path.join(root, name)
-            if os.path.islink(path):
+            if _is_a_link(path):
                 raise UnsafeWorkdir(
                     f"{path} is a link to somewhere else, which I never create")
 
@@ -299,20 +343,20 @@ def secure_delete(path):
     """Overwrite a file with random bytes, then remove it. Best effort: the
     overwrite is skipped on any error, and on an SSD or USB stick it is not a
     guarantee (wear-levelling can leave the old bytes in a spare block). A
-    symlink is only unlinked: overwriting through it would destroy a file that
-    lives outside the working folder. Returns True if the file is gone
-    afterwards."""
+    link is only removed, and so is a file that has a second name somewhere
+    else: overwriting either would destroy a file that lives outside the
+    working folder. Returns True if the file is gone afterwards."""
     path = Path(path)
     try:
         info = path.lstat()
-        if stat.S_ISREG(info.st_mode):
+        if stat.S_ISREG(info.st_mode) and not _named_twice(info):
             _overwrite_with_random(path, info.st_size)
     except OSError:
         pass
     try:
         path.unlink()
     except OSError:
-        return not (path.exists() or path.is_symlink())
+        return not (path.exists() or _is_a_link(path))
     return True
 
 
@@ -346,22 +390,115 @@ def wipe_workdir(workdir):
         return 0
     if unsafe_wipe_target(workdir):
         return -1
-    removed = 0
-    for root, dirs, files in os.walk(workdir, topdown=False):
-        for name in files:
-            if secure_delete(Path(root) / name):
-                removed += 1
-        for name in dirs:
-            sub = Path(root) / name
-            try:
-                sub.unlink() if sub.is_symlink() else sub.rmdir()
-            except OSError:
-                pass
-    try:
-        workdir.rmdir()
-    except OSError:
-        pass
+    return _shred_tree(workdir)
+
+
+def _folders_under(top):
+    """Each folder under `top`, itself first, with the paths in it that are
+    not folders to go into: its files, and its links, which are never gone
+    into whatever they lead to. A folder that cannot be listed comes with
+    None, and a `top` that is a link gives nothing.
+
+    os.walk is not used: it goes into a Windows junction as if it were a
+    folder of the tree."""
+    to_visit = [] if _is_a_link(top) else [Path(top)]
+    while to_visit:
+        folder = to_visit.pop()
+        try:
+            paths = [folder / name for name in os.listdir(folder)]
+        except FileNotFoundError:
+            continue
+        except OSError:
+            yield folder, None
+            continue
+        files = []
+        for path in paths:
+            if not _is_a_link(path) and path.is_dir():
+                to_visit.append(path)
+            else:
+                files.append(path)
+        yield folder, files
+
+
+def _shred_tree(top):
+    """Shred every file under the folder `top` and remove its folders, `top`
+    included. A link is removed and never followed, whether it is inside
+    `top` or is `top`. Returns how many files and links went."""
+    if _is_a_link(top):
+        return int(secure_delete(top))
+    removed, emptied = 0, []
+    for folder, files in _folders_under(top):
+        emptied.append(folder)
+        removed += sum(1 for path in files or () if secure_delete(path))
+    for folder in reversed(emptied):
+        try:
+            folder.rmdir()
+        except OSError:
+            pass
     return removed
+
+
+def files_a_wipe_only_removes(workdir):
+    """How many files a wipe of `workdir` will remove without overwriting,
+    each for having a second name (_has_a_second_name). A folder the wipe
+    refuses is not searched."""
+    if unsafe_wipe_target(workdir):
+        return 0
+    return sum(1 for _, files in _folders_under(workdir)
+               for path in files or () if _has_a_second_name(path))
+
+
+def left_behind(folder):
+    """How many things a wipe of `folder` did not remove: each file still
+    under it, each link (which is not gone into), and each folder that cannot
+    be listed, which counts once for whatever it holds."""
+    if _is_a_link(folder):
+        return 1
+    return sum(1 if files is None else len(files) for _, files in _folders_under(folder))
+
+
+# hashcat keeps files of its own: the kernels it compiled, an entry for each
+# word list it read (the list's name, its size and a hash of its contents) and
+# a folder for each session. They sit in hashcat's own folders, where a wipe of
+# the working folder does not reach. From version 8 hashcat can be told where
+# to keep them, and these are the two folders in the working folder it is given.
+HASHCAT_CACHE = "hashcat-cache"
+HASHCAT_PROFILE = "hashcat-profile"
+_HASHCAT_FILES_HERE = False
+
+
+def keep_hashcat_files_here():
+    """Give hashcat two empty folders in the working folder for its own files,
+    and have every hashcat command from here on name them.
+
+    Whatever is under those names already is removed first. hashcat loads the
+    compiled kernels it finds in its cache, and a working folder can arrive
+    holding files this tool never wrote, so nothing found there is handed to
+    it. The price is that hashcat compiles its kernels again each time the
+    tool starts. Raises UnsafeWorkdir if a name cannot be cleared."""
+    global _HASHCAT_FILES_HERE
+    for folder in (Path(HASHCAT_CACHE), Path(HASHCAT_PROFILE)):
+        if _is_a_link(folder) or not folder.is_dir():
+            secure_delete(folder)
+        else:
+            _shred_tree(folder)
+        try:
+            folder.mkdir(mode=0o700)
+        except OSError as e:
+            raise UnsafeWorkdir(f"{folder.absolute()} holds files I could not remove") from e
+    _HASHCAT_FILES_HERE = True
+
+
+def hashcat_files_are_here():
+    return _HASHCAT_FILES_HERE
+
+
+def hashcat_files_flags():
+    """The folders are named without the path to them: hashcat is started in
+    the working folder, and the command is shown on screen."""
+    if not _HASHCAT_FILES_HERE:
+        return []
+    return ["--cache-path", HASHCAT_CACHE, "--profile-dir", HASHCAT_PROFILE]
 
 
 PROBE_HOSTS = ("1.1.1.1", "8.8.8.8", "9.9.9.9")   # Cloudflare, Google, Quad9
@@ -465,7 +602,7 @@ __all__ = [
     "HERE", "MODE", "RULES", "WORK_DIR", "LAUNCH_DIR", "enter_workdir", "resolve_input",
     "ram_workdir_base", "ram_workdir", "in_ram_mode", "current_workdir", "secure_delete", "SHRED_BLOCK",
     "UnsafeWorkdir",
-    "unsafe_wipe_target", "wipe_workdir",
+    "unsafe_wipe_target", "wipe_workdir", "files_a_wipe_only_removes", "left_behind",
     "network_reachable", "PROBE_HOSTS", "ROUTE_PROBES", "forbid_core_dumps",
     "folder_open_to_others", "FOLDER_IGNORES_PERMISSIONS", "FOLDER_OUTSIDE_HOME",
     "sync_service_for", "SYNC_FOLDER_NAMES",
@@ -479,21 +616,27 @@ __all__ = [
     "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file", "_require_https", "unsafe_hashcat_args",
     "SEARCH_LONG_OPTIONS", "SEARCH_SHORT_FLAGS", "SEARCH_SHORT_VALUED",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate",
-    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best", "bytes_from_shown",
+    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best", "bytes_from_shown", "password_bytes_to_try",
+    "bytes_a_found_password_may_open_with",
     "WS_CHARSET_HEX", "ws_trailings",
-    "log", "load_prefs", "save_prefs", "_human",
+    "log", "AS_TYPED", "read_run_log", "run_log_lines", "batch_started_on", "load_prefs", "save_prefs",
+    "measured_rates", "_human",
     "_eta", "_progress_line", "mask_keyspace", "count_lines", "rule_count",
     "_prepend_rule", "_sample_chunks", "write_prepend_rules", "_mask_escape",
-    "_fast_wordmask", "record_speed", "last_speed", "human_duration",
+    "_fast_wordmask", "typed_text_in_a_file", "TYPED_MASK_FILE",
+    "record_speed", "last_speed", "human_duration",
     "_file_fingerprint", "_signature", "_batch_signature", "_args_seen", "_batch_completed",
     "_batch_cracked", "_batch_crack_position", "_amplifier",
-    "restore_path", "resume_flags", "can_resume", "_escape_literal",
-    "describe_shape", "_length_choices", "_mask_of", "_enumerate_side",
+    "restore_path", "resume_flags", "recorded_in_this_folder", "can_resume", "_escape_literal",
+    "why_hashcat_would_not_start",
+    "can_keep_its_files_here", "keep_hashcat_files_here", "hashcat_files_are_here",
+    "hashcat_files_flags",
+    "describe_shape", "_length_choices", "_mask_of", "_enumerate_side", "shape_within",
     "compile_shape", "decrypt_to_wif", "build_cmd", "clean_path",
     "_append_rule", "affix_stats", "cumulative_tried", "explain_run",
     "NO_PART", "list_part", "mask_part", "write_append_rules", "compile_attempt",
     "WORKSHOP_RULE_FILE", "WORKSHOP_RULE_CAP", "AFFIX_RULE_FILE",
-    "write_affix_rules", "_side_count",
+    "write_affix_rules", "ways_to_wrap", "_side_count",
     "RUNS_DIR", "DELTA_FILE", "plan_incremental", "mark_completed",
     "completed_hashes",
     "DEFAULT_RATES", "PARK_CEILING_DEFAULT", "attack_class", "class_rate",
@@ -595,7 +738,7 @@ def backend_flags(hashcat):
         return _BACKEND_FLAGS
     _BACKEND_FLAGS = []
     try:
-        info = subprocess.run([hashcat, "-I"], stdin=subprocess.DEVNULL,
+        info = subprocess.run([hashcat, "-I", *hashcat_files_flags()], stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors="replace", timeout=60).stdout
     except Exception:
@@ -605,11 +748,41 @@ def backend_flags(hashcat):
     return _BACKEND_FLAGS
 
 
-_CAN_RESUME = None
+_HELP_LISTING = None
+_COULD_NOT_RUN = None
+
+
+def _options_listed(hashcat):
+    """hashcat's own list of its options (asked once), or nothing if it could
+    not be run at all, which _COULD_NOT_RUN then holds the reason for."""
+    global _HELP_LISTING, _COULD_NOT_RUN
+    if _HELP_LISTING is None:
+        _COULD_NOT_RUN = None
+        try:
+            _HELP_LISTING = subprocess.run(
+                [hashcat, "--help"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, errors="replace", timeout=60).stdout
+        except Exception as e:
+            _HELP_LISTING, _COULD_NOT_RUN = "", str(e)
+    return _HELP_LISTING
+
+
+def why_hashcat_would_not_start(hashcat):
+    """None for a hashcat that started and listed its options. Otherwise what
+    stood in their place: the system's reason if it could not be run, or
+    whatever it printed.
+
+    A program that will not start lists nothing, so it fails every test of
+    what it can do, as a hashcat that is too old does. This tells the two
+    apart."""
+    listed = _options_listed(hashcat)
+    if "--hash-type" in listed:
+        return None
+    return _COULD_NOT_RUN or listed.strip() or "it printed nothing"
 
 
 def can_resume(hashcat):
-    """True when this hashcat can pick a stopped batch back up (asked once).
+    """True when this hashcat can pick a stopped batch back up.
 
     That takes --restore-position, new in hashcat 8: it takes the position, and
     the folder to run in, from the restore file and runs the command we give
@@ -618,17 +791,14 @@ def can_resume(hashcat):
     pick hashcat's options, the ones that write the password out included
     (hashcat fixed this as CVE-2026-68766). On those versions a stopped batch
     starts over instead."""
-    global _CAN_RESUME
-    if _CAN_RESUME is not None:
-        return _CAN_RESUME
-    try:
-        listing = subprocess.run([hashcat, "--help"], stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 text=True, errors="replace", timeout=60).stdout
-    except Exception:
-        listing = ""
-    _CAN_RESUME = "--restore-position" in listing
-    return _CAN_RESUME
+    return "--restore-position" in _options_listed(hashcat)
+
+
+def can_keep_its_files_here(hashcat):
+    """True when this hashcat can be told where to keep its cache and its
+    sessions, which takes two options new in hashcat 8."""
+    listed = _options_listed(hashcat)
+    return "--cache-path" in listed and "--profile-dir" in listed
 
 
 def extract_hash(key_path):
@@ -882,9 +1052,10 @@ def confirmed_wif(text):
 
 def decode_plain(text):
     """The raw password bytes behind one of hashcat's cracked plains. hashcat
-    wraps any plain that holds awkward bytes - a trailing space, a control byte,
-    anything non-printable - as $HEX[...], so the literal string is not the
-    password. Unwrap that to the exact bytes; a plain token is just its UTF-8."""
+    wraps a plain that holds awkward bytes - a control byte, anything
+    non-printable, and from version 7 a space at the end - as $HEX[...], so
+    the literal string is not the password. Unwrap that to the exact bytes; a
+    plain token is just its UTF-8."""
     if text.startswith("$HEX[") and text.endswith("]"):
         try:
             return bytes.fromhex(text[5:-1])
@@ -910,16 +1081,53 @@ def looks_like_wif(text):
     return False
 
 
+# A batch can hold a byte that is no UTF-8: --run hands on a mask as it was
+# typed, and what MultiBit kept of an accented letter is one such byte. Python
+# carries it through text as a lone surrogate, and it is written to the run log
+# and read back the same way, so that the batch is known again by its words.
+AS_TYPED = {"encoding": "utf-8", "errors": "surrogateescape"}
+
+
 def log(line):
-    with open("runlog.txt", "a", encoding="utf-8") as f:
+    with open("runlog.txt", "a", **AS_TYPED) as f:
         f.write(line + "\n")
 
 
-def load_prefs():
+def read_run_log():
+    """The run log as text, or empty when nothing has been run."""
     try:
-        return json.loads(Path(PREFS_FILE).read_text(encoding="utf-8"))
+        return Path("runlog.txt").read_text(**AS_TYPED)
+    except FileNotFoundError:
+        return ""
+
+
+def run_log_lines(text):
+    """A run log's lines as log() wrote them. str.splitlines() also breaks a
+    line at a form feed and at the Unicode line separators, and text typed
+    into a shape can hold those."""
+    return text.split("\n")
+
+
+_STARTS_A_BATCH = re.compile(r"\[([^\]]*)\] RUN ")
+
+
+def batch_started_on(line):
+    """(time, signature) of the batch a run-log line starts, or None. Such a
+    line begins with its time in brackets. The lines under it are indented, and
+    one of them holds the batch as it was asked for: text typed into a shape
+    can read like anything, the start of a batch included."""
+    start = _STARTS_A_BATCH.match(line)
+    return (start.group(1), line[start.end():].strip()) if start else None
+
+
+def load_prefs():
+    """The settings kept in the working folder, or none for a file that is
+    missing, is not JSON, or holds something other than settings."""
+    try:
+        held = json.loads(Path(PREFS_FILE).read_text(encoding="utf-8"))
     except Exception:
         return {}
+    return held if isinstance(held, dict) else {}
 
 
 def save_prefs(prefs):
@@ -1004,14 +1212,21 @@ def mask_keyspace(mask):
     return total
 
 
-def _mask_lengths(mask):
-    """The mask at every length hashcat's --increment would try: its first
-    position alone, its first two, and so on up to all of it."""
+def _mask_positions(mask):
+    """A mask taken apart: each position is a set such as ?d, or one character
+    that stands for itself."""
     positions, at = [], 0
     while at < len(mask):
         step = 2 if mask[at] == "?" and at + 1 < len(mask) else 1
         positions.append(mask[at:at + step])
         at += step
+    return positions
+
+
+def _mask_lengths(mask):
+    """The mask at every length hashcat's --increment would try: its first
+    position alone, its first two, and so on up to all of it."""
+    positions = _mask_positions(mask)
     return ["".join(positions[:length]) for length in range(1, len(positions) + 1)]
 
 
@@ -1136,11 +1351,10 @@ def _side_strings(segments, chunk_words):
     return ["".join(combo) for combo in itertools.product(*options)]
 
 
-def write_affix_rules(prefix_segs, suffix_segs, chunk_words, out_path, cap):
-    """Bake the parts before and after the word into a rule file: one rule per
-    (prefix, suffix) pair, prepending the prefix and appending the suffix.
-    Returns the number of rules. Raises ValueError if a part can't be baked or
-    the combination count exceeds cap."""
+def ways_to_wrap(prefix_segs, suffix_segs, chunk_words, cap):
+    """How many ways the parts before and after a word go around it, each of
+    them one rule to bake. Raises ValueError if a part can't be baked, if
+    there is nothing to wrap with, or if there are more ways than cap."""
     before = _side_count(prefix_segs, chunk_words)
     after = _side_count(suffix_segs, chunk_words)
     if before is None or after is None:
@@ -1155,6 +1369,14 @@ def write_affix_rules(prefix_segs, suffix_segs, chunk_words, out_path, cap):
             f"that would make {total:,} ways to wrap the word, too many to bake in "
             f"(limit {cap:,}). Narrow it: fewer symbols or letters, a known length "
             f"instead of a range, or exact text if you remember it.")
+    return total
+
+
+def write_affix_rules(prefix_segs, suffix_segs, chunk_words, out_path, cap):
+    """Bake the parts before and after the word into a rule file: one rule per
+    (prefix, suffix) pair, prepending the prefix and appending the suffix.
+    Returns the number of rules. Raises ValueError where ways_to_wrap does."""
+    total = ways_to_wrap(prefix_segs, suffix_segs, chunk_words, cap)
     prefixes = _side_strings(prefix_segs, chunk_words)
     suffixes = _side_strings(suffix_segs, chunk_words)
     lines = []
@@ -1192,8 +1414,15 @@ def affix_stats(path, side="suffix", top_n=12, limit=2_000_000):
 
 def cumulative_tried(log_text):
     """How many candidates every completed run has searched, totalled from the
-    `tried=<n>` markers in runlog.txt. Old lines without one count as zero."""
-    return sum(int(n) for n in re.findall(r"tried=(\d+)", log_text))
+    `tried=<n>` marker on each outcome line of runlog.txt. Old lines without
+    one count as zero. The other lines name a batch by its words, and text
+    typed into a shape may read like a marker."""
+    total = 0
+    for line in run_log_lines(log_text):
+        outcome = line.strip().lower()
+        if outcome.startswith(("no match", "cracked")):
+            total += _parse_field(outcome, "tried=") or 0
+    return total
 
 
 # ----------------------------------------------------------------------------
@@ -1376,6 +1605,68 @@ def _fast_wordmask(args):
     return kept + ["-a", "3", MASK_FILE]
 
 
+TYPED_MASK_FILE = "typed-mask.hcmask"
+
+# attack mode -> (how many operands follow it, which of them is the mask)
+_MASK_OPERAND = {"3": (1, 0), "6": (2, 1), "7": (2, 0)}
+
+
+def _holds_typed_text(mask):
+    """True if a mask, or a custom set, has a position somebody typed: a
+    character that stands for itself, a doubled question mark included."""
+    return any(len(position) == 1 or position == "??" for position in _mask_positions(mask))
+
+
+def _leading_custom_sets(args):
+    """(values, rest): the '-1 ?l?u' pairs a batch built here starts with,
+    which fill the slots in order, and the words that follow them."""
+    values = []
+    while len(values) < 4:
+        pair = args[2 * len(values):2 * len(values) + 2]
+        if len(pair) < 2 or pair[0] != f"-{len(values) + 1}":
+            break
+        values.append(pair[1])
+    return values, args[2 * len(values):]
+
+
+def _names_a_file(word):
+    try:
+        return Path(word).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def typed_text_in_a_file(args):
+    """The batch as hashcat is given it. A mask holding text somebody typed is
+    read from TYPED_MASK_FILE: a command line can be read from the process
+    list by every account on the machine for as long as the batch runs, and a
+    file in the working folder only by its owner. The custom sets go into the
+    file with it, since hashcat refuses them beside a mask file.
+
+    Only the layout this tool builds is rewritten: the custom sets in slot
+    order, then -a with mode 3, 6 or 7, then the mask and the list and nothing
+    else. Any other batch was typed after --run, on a command line of this
+    tool's own, and is returned as it came."""
+    sets, rest = _leading_custom_sets(args)
+    if len(rest) < 2 or rest[0] != "-a":
+        return args
+    mode, operands = rest[1], list(rest[2:])
+    expected, mask_at = _MASK_OPERAND.get(mode, (None, None))
+    if len(operands) != expected or any(word.startswith("-") for word in operands):
+        return args
+    mask = operands[mask_at]
+    if _names_a_file(mask) or not any(_holds_typed_text(part) for part in sets + [mask]):
+        return args
+    line = "".join(_in_mask_file(part) + "," for part in sets + [mask])[:-1]
+    if "\n" in line or "\r" in line:
+        return args
+    if line.startswith("#"):
+        line = "\\" + line     # hashcat drops a line that starts with '#' as a comment
+    Path(TYPED_MASK_FILE).write_bytes((line + "\n").encode("utf-8", "surrogateescape"))
+    operands[mask_at] = TYPED_MASK_FILE
+    return ["-a", mode] + operands
+
+
 # The real guesses-per-second this machine reached on the LAST batch we ran,
 # read from hashcat's live status. We estimate the next batch from this, not
 # from hashcat's synthetic benchmark: the benchmark runs flat out on an ideal
@@ -1425,12 +1716,18 @@ def _file_fingerprint(path):
     return h.hexdigest()[:12]
 
 
+def _on_one_line(word):
+    return word.replace("\r", "\\r").replace("\n", "\\n")
+
+
 def _signature(args):
-    """Identify a batch by its flags AND the contents of any list it reads."""
+    """Identify a batch by its flags AND the contents of any list it reads. It
+    is one line whatever the words hold, since the run log keeps a batch to a
+    line."""
     out = []
     for a in args:
-        fp = _file_fingerprint(a) if Path(a).is_file() else None
-        out.append(f"{a}#{fp}" if fp else a)
+        fp = _file_fingerprint(a) if _names_a_file(a) else None
+        out.append(_on_one_line(f"{a}#{fp}" if fp else a))
     return " ".join(out)
 
 
@@ -1454,7 +1751,7 @@ def _batch_signature(args):
 
 
 def _restore_key(args):
-    return "mbr" + hashlib.sha1(_batch_signature(args).encode()).hexdigest()[:16]
+    return "mbr" + hashlib.sha1(_batch_signature(args).encode(**AS_TYPED)).hexdigest()[:16]
 
 
 def restore_path(args):
@@ -1465,18 +1762,65 @@ def restore_path(args):
     return Path(RUNS_DIR) / f"{_restore_key(args)}.restore"
 
 
+# hashcat's restore file opens with a version number in four bytes. The folder
+# the batch ran in follows as a C string in the next 256, of which hashcat
+# reads 255 at most (restore_data_t in its types.h, read_restore in restore.c).
+_FOLDER_FIELD_ENDS = 260
+_FOLDER_AS_HASHCAT_READS_IT = slice(4, 259)
+
+
+def _folder_recorded_in(restore_file):
+    """The folder a restore file records, in the bytes hashcat would hand to
+    chdir(), or None for a file too short to hold one."""
+    try:
+        with open(restore_file, "rb") as f:
+            start = f.read(_FOLDER_FIELD_ENDS)
+    except OSError:
+        return None
+    if len(start) < _FOLDER_FIELD_ENDS:
+        return None
+    return start[_FOLDER_AS_HASHCAT_READS_IT].split(b"\0", 1)[0]
+
+
+def _path_as_the_system_reads_it(named):
+    """chdir() on Windows reads a path's bytes in the system's code page,
+    where Python would read them as UTF-8."""
+    return named.decode("mbcs") if os.name == "nt" else named
+
+
+def recorded_in_this_folder(restore_file):
+    """True if the restore file records the folder the tool is in now, under
+    any of that folder's names.
+
+    On a resume hashcat changes into the folder its restore file records and
+    takes everything its command line names from there: the wallet's hash,
+    the lists, and the folders for its own files. A file that records another
+    folder came here when its folder was moved or copied, or was planted.
+    Either way the position in it is not one a batch in this folder reached,
+    and with a folder planted to go with it the batch would search another
+    wallet and load compiled kernels this tool never emptied out."""
+    named = _folder_recorded_in(restore_file)
+    if named is None:
+        return False
+    try:
+        return os.path.samefile(_path_as_the_system_reads_it(named), os.curdir)
+    except (OSError, ValueError):
+        return False
+
+
 def resume_flags(args, resumable):
     """Flags that make a run resumable, and pick up where it left off if it was
     stopped before. --restore-position takes the keyspace position from the
     restore file, changes into the folder recorded there, and runs our command
     (not --restore, which in hashcat 8 just prints the stored command and
-    stops). A hashcat that cannot resume (see can_resume) is told
-    to keep no restore file at all, since nothing would ever read it."""
+    stops). So it is passed only for a file that records this folder. A
+    hashcat that cannot resume (see can_resume) is told to keep no restore
+    file at all, since nothing would ever read it."""
     if not resumable:
         return ["--restore-disable"]
     rp = restore_path(args)
     flags = ["--session", _restore_key(args), "--restore-file-path", str(rp)]
-    if rp.exists():
+    if recorded_in_this_folder(rp):
         flags.append("--restore-position")
     return flags
 
@@ -1484,31 +1828,21 @@ def resume_flags(args, resumable):
 def _args_seen(args):
     """True if this batch was already run against THIS wallet (recorded in
     runlog.txt). Different fragments, or a different wallet, count as not seen."""
-    p = Path("runlog.txt")
-    if not p.exists():
-        return False
     sig = _batch_signature(args)
-    marker = " RUN "
-    for line in p.read_text(encoding="utf-8").splitlines():
-        i = line.find(marker)
-        if i != -1 and line[i + len(marker):].strip() == sig:
-            return True
-    return False
+    started = map(batch_started_on, run_log_lines(read_run_log()))
+    return any(batch and batch[1] == sig for batch in started)
 
 
 def _batch_completed(args):
     """True only if a run of this exact batch against THIS wallet FINISHED - a
     'no match' or a crack. A batch that was started and then interrupted does
     not count, so an unattended search resumes it instead of skipping it."""
-    p = Path("runlog.txt")
-    if not p.exists():
-        return False
     sig = _batch_signature(args)
     current = None
-    for line in p.read_text(encoding="utf-8").splitlines():
-        i = line.find(" RUN ")
-        if i != -1:
-            current = line[i + 5:].strip()
+    for line in run_log_lines(read_run_log()):
+        started = batch_started_on(line)
+        if started:
+            current = started[1]
             continue
         if current == sig:
             low = line.strip().lower()
@@ -1524,15 +1858,12 @@ def _batch_cracked(args):
     the password (not a 'no match'). An unattended search uses this to re-run the
     winning batch and resurface the password, instead of skipping it like an
     exhausted one."""
-    p = Path("runlog.txt")
-    if not p.exists():
-        return False
     sig = _batch_signature(args)
     current = None
-    for line in p.read_text(encoding="utf-8").splitlines():
-        i = line.find(" RUN ")
-        if i != -1:
-            current = line[i + 5:].strip()
+    for line in run_log_lines(read_run_log()):
+        started = batch_started_on(line)
+        if started:
+            current = started[1]
             continue
         if current == sig:
             low = line.strip().lower()
@@ -1566,12 +1897,11 @@ def _amplifier(args):
 
 
 def _parse_field(line, key):
-    if key in line:
-        try:
-            return int(line.split(key, 1)[1].split()[0])
-        except ValueError:
-            pass
-    return None
+    """The count written after key on a run-log line, or None where there is
+    none to read: a line that was cut short, or a run of digits too long to be
+    a count of guesses."""
+    written = re.search(re.escape(key) + r"(\d{1,18})(?!\S)", line)
+    return int(written.group(1)) if written else None
 
 
 def _batch_crack_position(args):
@@ -1580,15 +1910,12 @@ def _batch_crack_position(args):
     'pos=N' straight. Older logs recorded only the candidate count ('tried=N');
     for -a 0 that converts exactly by dividing by the rule count. None when there
     is nothing usable."""
-    p = Path("runlog.txt")
-    if not p.exists():
-        return None
     sig = _batch_signature(args)
     current = pos = tried = None
-    for line in p.read_text(encoding="utf-8").splitlines():
-        i = line.find(" RUN ")
-        if i != -1:
-            current = line[i + 5:].strip()
+    for line in run_log_lines(read_run_log()):
+        started = batch_started_on(line)
+        if started:
+            current = started[1]
             continue
         if current == sig and line.strip().lower().startswith("cracked"):
             low = line.strip().lower()
@@ -1685,11 +2012,11 @@ def _run_key(args):
     for i, a in enumerate(args):
         if i == delta:
             parts.append("delta:" + Path(a).name)
-        elif Path(a).is_file():
+        elif _names_a_file(a):
             parts.append(_file_fingerprint(a) or a)
         else:
             parts.append(a)
-    return hashlib.sha256(" ".join(parts).encode()).hexdigest()[:16]
+    return hashlib.sha256(" ".join(parts).encode(**AS_TYPED)).hexdigest()[:16]
 
 
 def _done_path(run_key):
@@ -1839,13 +2166,25 @@ def parse_speed(text):
     return per_device if per_device > 0 else None
 
 
+def measured_rates(prefs):
+    """The guesses a second measured for each class of batch, as the prefs
+    hold them. Whatever is not a rate is left out: the file is read back from
+    the working folder, which may have arrived from somewhere else."""
+    kept = prefs.get("rates")
+    if not isinstance(kept, dict):
+        return {}
+    return {cls: rate for cls, rate in kept.items()
+            if isinstance(rate, (int, float)) and not isinstance(rate, bool)
+            and 0 < rate < float("inf")}
+
+
 def remember_rate(prefs, args, hs):
     """Store the fastest guesses/sec seen for this batch's class, so the next
     estimate for a like batch uses the real rate. Returns updated prefs."""
     if not hs or hs <= 0:
         return prefs
     cls = attack_class(args)
-    rates = dict(prefs.get("rates", {}))
+    rates = measured_rates(prefs)
     if rates.get(cls, 0) < hs:
         rates[cls] = hs
     out = dict(prefs)
@@ -1863,7 +2202,7 @@ def probe_speed(hashcat, args, timeout=90):
         out = subprocess.run(
             [hashcat, "-m", MODE, "hash.txt", *args, "--speed-only",
              "--potfile-disable", "--logfile-disable", "--restore-disable",
-             *backend_flags(hashcat)],
+             *hashcat_files_flags(), *backend_flags(hashcat)],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout,
         ).stdout
@@ -1968,6 +2307,19 @@ class Frontier:
         return [(k, n, s) for k, (n, _r, s) in
                 sorted(self._parked.items(), key=lambda kv: kv[1][2])]
 
+    def set_to_run(self, node):
+        """True for a shape that is in the queue or has run. False for one that
+        is parked, was dropped as unrunnable, or was never added."""
+        k = self._key(node)
+        return k in self._node and k not in self._parked
+
+    def set_aside(self, node):
+        """Take out a shape that turned out not to run. It does not count as
+        searched, nothing is reached from it, and it is not added again."""
+        k = self._key(node)
+        for kept in (self._node, self._ring, self._parent, self._secs, self._parked):
+            kept.pop(k, None)
+
     def requeue(self, node):
         """Put back a node that next() handed out but that didn't finish (the
         person interrupted it), so it runs again - hashcat resumes it from its
@@ -2054,6 +2406,22 @@ def _is_trailing_fill(seg):
     return seg[0] == "set" and seg[1] in ("d", "a")
 
 
+def shape_within(inner, outer):
+    """True if every password of shape `inner` is one of shape `outer`: the
+    same parts in the same order with the same typos allowed, and each run of
+    one kind no shorter and no longer than the other shape lets it be."""
+    (inner_parts, inner_radius), (outer_parts, outer_radius) = inner, outer
+    if inner_radius != outer_radius or len(inner_parts) != len(outer_parts):
+        return False
+    for part, allowed in zip(inner_parts, outer_parts):
+        both_runs = part[0] == "set" and allowed[0] == "set" and part[1] == allowed[1]
+        if both_runs and allowed[2] <= part[2] and part[3] <= allowed[3]:
+            continue
+        if tuple(part) != tuple(allowed):
+            return False
+    return True
+
+
 def shape_neighbours(node):
     """The shapes one step out from `node`, deduped, never the node itself."""
     segments, radius = node
@@ -2130,29 +2498,45 @@ def _sets_known_by_sight(toks):
             if flag in _CHARSET_FLAG and value == WS_CHARSET_HEX}
 
 
+def _is_a_set(position):
+    """True for a mask position such as ?d. A doubled question mark is a
+    question mark that stands for itself."""
+    return len(position) == 2 and position != "??"
+
+
+def _runs_of_a_kind(mask):
+    """A mask as its runs, left to right: (set letter, how many in a row), or
+    (None, the typed text) for characters that stand for themselves."""
+    runs = []
+    for position in _mask_positions(mask):
+        kind = position[1] if _is_a_set(position) else None
+        if runs and runs[-1][0] == kind:
+            runs[-1][1] += 1 if kind else position[-1]
+        else:
+            runs.append([kind, 1 if kind else position[-1]])
+    return runs
+
+
 def _describe_mask(mask, growing, known_sets):
     """A hashcat mask like '?d?d?s' -> ('2 digits, then 1 symbol', '00!').
     growing is --increment, which tries every shorter start of the mask too."""
-    desc, example, i = [], [], 0
-    while i < len(mask):
-        if mask[i] == "?" and i + 1 < len(mask):
-            cls = mask[i + 1]
-            n, i = 1, i + 2
-            while mask[i:i + 2] == "?" + cls:
-                n, i = n + 1, i + 2
-            plural, single, sample = known_sets.get(cls) or _class_words(cls)
-            desc.append(f"{n} {plural}" if n != 1 else f"1 {single}")
-            example.append(sample * n)
+    desc, example = [], []
+    runs = _runs_of_a_kind(mask)
+    for kind, run in runs:
+        if kind is None:
+            desc.append(f"the character '{run}'" if len(run) == 1 else f"the text '{run}'")
+            example.append(run)
         else:
-            desc.append(f"the character '{mask[i]}'")
-            example.append(mask[i])
-            i += 1
+            plural, single, sample = known_sets.get(kind) or _class_words(kind)
+            desc.append(f"{run} {plural}" if run != 1 else f"1 {single}")
+            example.append(sample * run)
     english = ", then ".join(desc)
-    one_run_longer_than_one = len(desc) == 1 and len(mask) > 2
-    if growing and one_run_longer_than_one:
-        english = "up to " + english
-    elif growing and len(desc) > 1:
-        english += ", or any shorter start of that"
+    one_kind_of_set = len(runs) == 1 and runs[0][0] is not None
+    if growing and len(_mask_positions(mask)) > 1:
+        if one_kind_of_set:
+            english = "up to " + english
+        else:
+            english += ", or any shorter start of that"
     return english, "".join(example)
 
 
@@ -2169,8 +2553,22 @@ def _rule_phrase(rule_file):
     return f", with the rules in {Path(rule_file).name}"
 
 
+CHUNK_LIST = "frags.txt"
+
+
+def _is_the_chunk_list(path):
+    return Path(path).name == CHUNK_LIST
+
+
 def _wordlist_phrase(path):
+    if _is_the_chunk_list(path):
+        return "each of your chunks"
     return f"every word in {Path(path).name}"
+
+
+def _stand_in_for(path):
+    """What an example guess shows in place of a line of this list."""
+    return "<chunk>" if _is_the_chunk_list(path) else "<word>"
 
 
 def _mask_or_file(token, growing, known_sets):
@@ -2205,10 +2603,12 @@ def explain_run(signature):
         return _mask_or_file(positional[0], growing, known_sets)
     if mode == "6" and len(positional) >= 2:
         desc, eg = _describe_mask(positional[1], growing, known_sets)
-        return f"{_wordlist_phrase(positional[0])}, then {desc}", eg and "<word>" + eg
+        return (f"{_wordlist_phrase(positional[0])}, then {desc}",
+                eg and _stand_in_for(positional[0]) + eg)
     if mode == "7" and len(positional) >= 2:
         desc, eg = _describe_mask(positional[0], growing, known_sets)
-        return f"{desc}, then {_wordlist_phrase(positional[1])}", eg and eg + "<word>"
+        return (f"{desc}, then {_wordlist_phrase(positional[1])}",
+                eg and eg + _stand_in_for(positional[1]))
     if mode == "1" and len(positional) >= 2:
         return (f"{_wordlist_phrase(positional[0])} joined to "
                 f"{_wordlist_phrase(positional[1])}", "")
@@ -2306,6 +2706,17 @@ def _enumerate_side(indexed_segments, lengths):
     return ["".join(combo) for combo in itertools.product(*pools)]
 
 
+def _lone_growing_ending(segments):
+    """(kind, longest) for a shape that is one word then a single run of one
+    kind, anything from one character up: what --increment covers in one batch.
+    None for every other shape."""
+    if len(segments) == 2 and tuple(segments[0]) == ("word",) and segments[1][0] == "set":
+        _, cls, shortest, longest = segments[1]
+        if shortest == 1 and longest > 1:
+            return cls, longest
+    return None
+
+
 def compile_shape(segments, wordfile, n_words):
     """Turn a shape into hashcat attack plans, or explain why it can't.
 
@@ -2324,6 +2735,17 @@ def compile_shape(segments, wordfile, n_words):
 
     charset = ["-1", "?l?u"] if any(s[0] == "set" and s[1] == "L"
                                     for s in segments) else []
+    # On a list short enough for _fast_wordmask the lengths run as lines of one
+    # mask file. A longer list would run as a growing hybrid, which hashcat
+    # before version 8 will not jump into, so it keeps a batch for each length.
+    growing = _lone_growing_ending(segments)
+    if growing and n_words <= SMALL_BASE:
+        cls, longest = growing
+        every_length = sum(SET_SIZE[cls] ** length for length in range(1, longest + 1))
+        return [{"args": charset + ["--increment", "-a", "6", wordfile,
+                                    SET_TOKEN[cls] * longest],
+                 "count": n_words * every_length,
+                 "desc": describe_shape(segments)}], None
     plans = []
     for lengths in _length_choices(segments):
         desc = describe_shape(segments)
@@ -2419,42 +2841,68 @@ def bytes_from_shown(pw):
                            pw.encode("utf-8", "surrogateescape"))
 
 
-def decrypt_best(key_path, pw):
-    """Reveal the key for a typed or found password, trying the encodings and
-    trailing bytes MultiBit might have stored, and keeping whichever decrypts to a
-    checksum-valid WIF. Returns (wif_text, pw_bytes_used), or (None, None) when no
-    variation produces a real key - so a wrong password never yields garbage that
-    a caller could mistake for the private key. The variations:
+def _carries_raw_bytes(text):
+    """True for a found password that is not text: its bytes were carried
+    through a string by surrogateescape, and there are no characters in it for
+    MultiBit to have cut down."""
+    return any(0xDC80 <= ord(ch) <= 0xDCFF for ch in text)
 
-      - pw as UTF-8 (the ordinary case: tried first, nothing else runs if it works)
-      - pw high-byte-stripped (multibit_truncate), only when pw has non-ASCII
+
+def _as_multibit_kept(text):
+    """[what MultiBit kept of text] (multibit_truncate), or [] where it kept
+    every byte: plain ASCII, and bytes that are not text at all."""
+    if has_non_ascii(text) and not _carries_raw_bytes(text):
+        return [multibit_truncate(text)]
+    return []
+
+
+def password_bytes_to_try(pw):
+    """Every byte string a typed or found password may stand for, the password
+    as given first:
+
+      - pw as UTF-8 (the ordinary case)
+      - pw high-byte-stripped (multibit_truncate), only when pw is text with
+        non-ASCII in it
       - pw with each \\xNN read as one byte (bytes_from_shown), only when pw
         holds that notation; a password that really contains those four
-        characters has already been tried as typed
+        characters comes first, as typed
+      - the text those bytes spell, high-byte-stripped: a character that shows
+        as nothing (a zero-width joiner, a space at the end) is on the paper
+        as the \\xNN of its UTF-8 bytes, and MultiBit hashed the character
       - any of those plus a trailing space / tab / CR / LF run (1-2 bytes), the
-        invisible paste artifact
+        invisible paste artifact"""
+    exact = pw.encode("utf-8", "surrogateescape")
+    bases = [exact] + _as_multibit_kept(pw)
+    written_out = bytes_from_shown(pw)
+    if written_out != exact:
+        spelled = written_out.decode("utf-8", "surrogateescape")
+        bases += [written_out] + _as_multibit_kept(spelled)
+    in_order = [base + tail for base in bases for tail in [b""] + ws_trailings()]
+    return list(dict.fromkeys(in_order))
+
+
+def bytes_a_found_password_may_open_with(pw):
+    """The byte strings one of which opens the wallet for a password the search
+    found: the bytes hashcat matched, and what MultiBit kept of them as text.
+    The non-Latin pass hands its find on as the text that was remembered, so
+    from the password alone there is no telling which of the two it was."""
+    return [pw.encode("utf-8", "surrogateescape")] + _as_multibit_kept(pw)
+
+
+def decrypt_best(key_path, pw):
+    """Reveal the key for a typed or found password, trying each byte string
+    it may stand for (password_bytes_to_try) and keeping whichever decrypts to
+    a checksum-valid WIF. Returns (wif_text, pw_bytes_used), or (None, None)
+    when none produces a real key - so a wrong password never yields garbage
+    that a caller could mistake for the private key.
 
     An ordinary password decrypts on the first try, so the extra attempts only run
     when the plain one fails - they never change a clean result. Success is the
     Base58Check test (confirmed_wif), not just the WIF shape."""
-    exact = pw.encode("utf-8", "surrogateescape")
-    plain = decrypt_to_wif(key_path, pw)
-    if confirmed_wif(plain):
-        return plain, exact
-    bases = [exact]
-    if has_non_ascii(pw):
-        bases.append(multibit_truncate(pw))
-    written_out = bytes_from_shown(pw)
-    if written_out != exact:
-        bases.append(written_out)
-    for base in bases:
-        for tail in [b""] + ws_trailings():
-            cand = base + tail
-            if cand == exact:
-                continue                       # already tried as `plain`
-            wif = decrypt_to_wif(key_path, pw, pw_bytes=cand)
-            if confirmed_wif(wif):
-                return wif, cand
+    for candidate in password_bytes_to_try(pw):
+        wif = decrypt_to_wif(key_path, pw, pw_bytes=candidate)
+        if confirmed_wif(wif):
+            return wif, candidate
     return None, None
 
 
@@ -2563,9 +3011,11 @@ def build_cmd(hashcat, args):
     searched). recover_ui reads the password from hashcat's output and keeps it in
     memory only. hashcat still wraps an awkward plain as $HEX[...], which
     decode_plain unwraps. --status-json gives the live progress line.
-    backend_flags() may add a machine-specific speed-up (see above).
+    backend_flags() may add a machine-specific speed-up (see above), and once
+    keep_hashcat_files_here() has run the command names the two folders for
+    hashcat's own files.
     """
     return [hashcat, "-m", MODE, "hash.txt", *args,
             "--potfile-disable", "--logfile-disable",
-            *backend_flags(hashcat),
+            *hashcat_files_flags(), *backend_flags(hashcat),
             "--status", "--status-json", "--status-timer", "1"]

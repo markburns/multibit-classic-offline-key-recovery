@@ -224,6 +224,18 @@ class CompileBuiltTests(unittest.TestCase):
         node = ((("list",), ("set", "d", 1, 1), ("list",)), 0)   # two words, a gap
         self.assertEqual(recover_ui._node_seconds(node, None, "w.txt", {}), float("inf"))
 
+    def test_a_wrap_with_more_ways_than_can_be_baked_is_forever(self):
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("hunter\nTiger\n")
+        fr = self._f("frags.txt", ["hunter", "Tiger"])
+        wl = self._f("words.txt", ["x", "y", "z"])
+        for node in (((("set", "d", 1, 2), ("list",), ("chunks",), ("set", "d", 4, 4)), 0),
+                     ((("chunks",), ("list",), ("set", "d", 1, 2)), 1)):
+            with self.subTest(node=node):
+                with self.assertRaises(ValueError):
+                    recover_ui._node_plan(node, fr, wl)
+                self.assertEqual(recover_ui._node_seconds(node, fr, wl, {}), float("inf"))
+
     def test_seed_shapes_from_chunks_and_a_wordlist(self):
         self._in_tmp()
         Path("frags-bases.txt").write_text("ab\n")
@@ -238,6 +250,59 @@ class CompileBuiltTests(unittest.TestCase):
         self._f("words.txt", ["x"])
         self.assertEqual(recover_ui._seed_shapes(None, "words.txt"),
                          [((("list",),), 0)])
+
+    def test_typos_reach_only_a_chunk_wrapped_around_a_list_word(self):
+        chunk, word, symbols = ("chunks",), ("list",), ("set", "s", 1, 2)
+        self.assertTrue(recover_ui._wraps_a_word_in_chunks([chunk, symbols, word]))
+        self.assertTrue(recover_ui._wraps_a_word_in_chunks([chunk, ("common",), symbols]))
+        for segments in ([chunk], [chunk, ("set", "d", 1, 4)], [chunk, word], [word, chunk],
+                         [word, symbols], [("lit", "x"), chunk]):
+            self.assertFalse(recover_ui._wraps_a_word_in_chunks(segments), segments)
+
+    def test_a_typo_step_that_would_search_nothing_new_is_dropped(self):
+        chunk, word, symbols = ("chunks",), ("list",), ("set", "s", 1, 2)
+        kept = ((chunk, symbols, word), 1)
+        nodes = [((chunk,), 1), ((chunk, word), 2), kept, ((chunk, word), 0)]
+        self.assertEqual(recover_ui._where_typos_widen(nodes), [kept, ((chunk, word), 0)])
+
+    QUICK = [((("chunks",),), 0),
+             ((("chunks",), ("set", "d", 1, 4)), 0),
+             ((("chunks",), ("set", "s", 1, 2)), 0)]
+
+    def _chunks_and_a_list(self):
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("ab\n")
+        self._f("frags.txt", ["ab", "Ab"])
+        self._f("words.txt", ["x"])
+
+    def test_the_search_starts_with_the_quick_chunk_shapes(self):
+        self._chunks_and_a_list()
+        self.assertEqual(recover_ui._seed_shapes("frags.txt", "words.txt")[:3], self.QUICK)
+
+    def test_chunks_alone_are_enough_to_start_from(self):
+        self._chunks_and_a_list()
+        self.addCleanup(setattr, recover_ui, "_common_words_path", recover_ui._common_words_path)
+        recover_ui._common_words_path = lambda: None
+        self.assertEqual(recover_ui._seed_shapes("frags.txt", None), self.QUICK)
+
+    def test_the_quick_shapes_are_the_batches_the_first_run_searches(self):
+        self._chunks_and_a_list()
+        first_run = [args for args, *_ in recover_ui._first_run_batches("frags.txt", "words.txt")]
+        for node in self.QUICK:
+            built = recover_ui._node_plan(node, "frags.txt", "words.txt")
+            (plan,) = built["plans"]
+            self.assertIn(plan["args"], first_run, node)
+
+    def test_a_quick_shape_is_sized_as_the_first_run_sizes_it(self):
+        self._chunks_and_a_list()
+        sizes = {tuple(args): count
+                 for args, _needs, _title, count, _eg in
+                 recover_ui._first_run_batches("frags.txt", "words.txt")}
+        for node in self.QUICK:
+            built = recover_ui._node_plan(node, "frags.txt", "words.txt")
+            self.assertEqual(built["size"], sizes[tuple(built["plans"][0]["args"])], node)
+            self.assertEqual(recover_ui._node_cost(node, "frags.txt", "words.txt")[0],
+                             built["size"], node)
 
     def test_two_big_words_with_a_gap_is_refused(self):
         self._in_tmp()
@@ -415,6 +480,18 @@ class CalibrationTests(unittest.TestCase):
         self.assertIn("wordlist", probes)                        # a list is present
         self.assertTrue(any(c in probes for c in ("rules", "combinator")))
 
+    def test_the_quick_chunk_shapes_are_not_what_the_card_is_measured_on(self):
+        # a handful of chunks measures the start-up, and hashcat refuses
+        # --increment beside --speed-only
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("ab\n")
+        Path("frags.txt").write_text("ab\n")
+        Path("words.txt").write_text("x\ny\nz\n")
+        probes = recover_ui._seed_probe_args("frags.txt", "words.txt")
+        self.assertEqual(probes["wordlist"], ["-a", "0", "words.txt"])
+        for args in probes.values():
+            self.assertNotIn("--increment", args)
+
     def test_probe_set_without_a_list_still_measures_mask(self):
         self._in_tmp()
         probes = recover_ui._seed_probe_args(None, None)
@@ -487,6 +564,15 @@ class ClearHistoryTests(unittest.TestCase):
         self.assertFalse(Path("runlog.txt").exists())
         self.assertEqual(list(Path(recover_ui.RUNS_DIR).glob("*.restore")), [])
 
+    def test_the_count_of_batches_leaves_out_text_typed_under_one(self):
+        Path("runlog.txt").write_text(
+            "[t] RUN sig\n    asked -a 6 frags.txt#abc [x] RUN y\n    no match\n")
+        out = io.StringIO()
+        self._answer("n\n")
+        with contextlib.redirect_stdout(out):
+            recover_ui._clear_history()
+        self.assertIn("1 batch(es) logged", out.getvalue())
+
     def test_declining_keeps_everything(self):
         self._answer("n\n")
         recover_ui._clear_history()
@@ -520,6 +606,11 @@ class MultibitHitTests(unittest.TestCase):
     def test_unreconstructable_falls_back_to_hashcats_text(self):
         hit = recover_ui._multibit_hit(["caf\u00e9"], "something-else", None)
         self.assertEqual(hit, "something-else")
+
+    def test_a_match_nothing_reproduces_is_handed_on_as_the_bytes_hashcat_matched(self):
+        matched = b"caf\xe9!".decode("utf-8", "surrogateescape")
+        hit = recover_ui._multibit_hit(["th\u00e9"], matched, None)
+        self.assertEqual(hit.encode("utf-8", "surrogateescape"), b"caf\xe9!")
 
 
 class NonLatinQuestionTests(unittest.TestCase):
@@ -641,12 +732,15 @@ class WipeFlowTests(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())   # _do_wipe chdirs to LAUNCH_DIR
         self._save = {n: getattr(recover_ui, n)
                       for n in ("current_workdir", "wipe_workdir", "say", "yesno",
-                                "rule", "in_ram_mode")}
+                                "rule", "in_ram_mode", "hashcat_files_are_here", "load_prefs",
+                                "files_a_wipe_only_removes")}
         for n, v in self._save.items():
             self.addCleanup(setattr, recover_ui, n, v)
         recover_ui.say = lambda msg="": self.said.append(msg)
         recover_ui.rule = lambda: None
         recover_ui.in_ram_mode = lambda: False
+        recover_ui.hashcat_files_are_here = lambda: False
+        recover_ui.load_prefs = lambda: {}
 
     def test_offer_does_not_prompt_or_wipe_when_nothing_was_written(self):
         # the --reveal flow: no working folder exists, so it must not ask and
@@ -661,6 +755,45 @@ class WipeFlowTests(unittest.TestCase):
         recover_ui.wipe_workdir = lambda *a, **k: self.fail("must not wipe")
         recover_ui._do_wipe()
         self.assertIn("nothing to wipe", "\n".join(self.said))
+
+    def _wipe_that_leaves(self, *names):
+        """A working folder whose wipe removes three files and leaves these."""
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work, ignore_errors=True)
+        for name in names:
+            (work / name).write_text("x")
+        recover_ui.current_workdir = lambda: work
+        recover_ui.wipe_workdir = lambda workdir: 3
+        recover_ui._do_wipe()
+        return work, " ".join(" ".join(self.said).split())
+
+    def test_a_wipe_that_could_not_remove_everything_says_so(self):
+        # a file another program holds open on Windows, a folder that cannot
+        # be listed: the folder is still there and still holds what it held
+        work, prose = self._wipe_that_leaves("runlog.txt", "recover-prefs.json")
+        self.assertIn("2 more would not go", prose)
+        self.assertIn(str(work), prose)
+        self.assertIn("by hand", prose)
+
+    def test_a_wipe_that_removed_everything_says_nothing_of_leftovers(self):
+        work, prose = self._wipe_that_leaves()
+        self.assertIn("Wiped 3 working file(s).", prose)
+        self.assertNotIn("would not go", prose)
+
+    def _wipe_of_five_files(self, only_removed):
+        recover_ui.current_workdir = lambda: Path("/some/launch/tmp")
+        recover_ui.files_a_wipe_only_removes = lambda workdir: only_removed
+        recover_ui.wipe_workdir = lambda workdir: 5
+        recover_ui._do_wipe()
+        return " ".join(" ".join(self.said).split())
+
+    def test_a_wipe_says_how_many_files_it_removed_without_overwriting(self):
+        prose = self._wipe_of_five_files(only_removed=2)
+        self.assertIn("2 of them had a second name", prose)
+        self.assertIn("only removed", prose)
+
+    def test_a_wipe_that_overwrote_every_file_says_nothing_of_second_names(self):
+        self.assertNotIn("second name", self._wipe_of_five_files(only_removed=0))
 
     def test_do_wipe_targets_the_working_folder_not_the_cwd(self):
         target = Path("/some/launch/tmp")
@@ -679,6 +812,40 @@ class WipeFlowTests(unittest.TestCase):
         self.assertIn("wear-levelling", " ".join(plain))
         for line in plain:
             self.assertLessEqual(len(line), 80, line)
+
+    def _wiped(self):
+        recover_ui.current_workdir = lambda: Path("/some/launch/tmp")
+        recover_ui.wipe_workdir = lambda wd: 3
+        recover_ui._do_wipe()
+        return " ".join(" ".join(self.said).split())
+
+    def test_after_a_wipe_it_says_hashcats_own_folders_were_not_reached(self):
+        said = self._wiped()
+        self.assertIn("Anything hashcat kept is in its own folders, outside that one", said)
+        self.assertIn("docs/everyday-use.md", said)
+
+    def test_with_hashcats_files_in_the_working_folder_there_is_nothing_left_to_say(self):
+        recover_ui.hashcat_files_are_here = lambda: True
+        self.assertNotIn("its own folders", self._wiped())
+
+    def test_after_a_wipe_it_says_what_earlier_runs_left_in_hashcats_own_folders(self):
+        # the folder ran batches before hashcat was told to keep its files in it
+        recover_ui.hashcat_files_are_here = lambda: True
+        recover_ui.load_prefs = lambda: {"hashcat_kept_files_outside": True}
+        said = self._wiped()
+        self.assertIn("is still in its own folders", said)
+        self.assertIn("docs/everyday-use.md", said)
+        for line in self.said:
+            self.assertLessEqual(len(re.sub(r"\x1b\[[0-9;]*m", "", line)), 80, line)
+
+    def test_what_earlier_runs_left_is_read_before_the_folder_that_says_so_is_gone(self):
+        recover_ui.hashcat_files_are_here = lambda: True
+        record = [{"hashcat_kept_files_outside": True}]
+        recover_ui.load_prefs = lambda: record[0]
+        recover_ui.current_workdir = lambda: Path("/some/launch/tmp")
+        recover_ui.wipe_workdir = lambda wd: record.__setitem__(0, {}) or 3
+        recover_ui._do_wipe()
+        self.assertIn("is still in its own folders", " ".join(" ".join(self.said).split()))
 
     def test_do_wipe_reports_a_guard_refusal(self):
         recover_ui.current_workdir = lambda: Path("/not/the/workdir")

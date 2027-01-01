@@ -84,12 +84,18 @@ def saying_nobody_is_watching():
     )]
 
 
-def signing_offline():
+def typed_back_from_paper(password):
+    """The tool hides what is typed here, so none of it shows in a recording."""
+    return Step("The password from your paper:", password)
+
+
+def signing_offline(password):
     return [
         Step("At the box that takes the keys? Press Enter."),
         Step("Wallet made? Press Enter."),
         Step("Copied something else? Press Enter."),
         Step("Key in the wallet? Press Enter to wipe it off this screen."),
+        typed_back_from_paper(password),
         Step("Address written down? Press Enter."),
         Step("Does it show your balance? Press Enter."),
         Step("Unsigned transaction saved to the stick? Press Enter."),
@@ -115,7 +121,7 @@ ON_THIS_MACHINE = Scenario(
         Step("Offline? Press Enter."),
         *batches(1),
         *saying_nobody_is_watching(),
-        *signing_offline(),
+        *signing_offline(IN_THE_LIST),
         Step("Wipe the working files now?"),
     ])
 
@@ -129,11 +135,14 @@ ON_A_CLEAN_MACHINE = Scenario(
         Step("Ready to start the search? Press Enter."),
         *batches(1),
         *saying_nobody_is_watching(),
-        Step("Press Enter to wipe it."),
+        Step("Press Enter to clear the screen."),
+        typed_back_from_paper(IN_THE_LIST),
+        Step("Wipe the working files now?"),
     ])
 
-# The third shape the search reaches takes minutes, so the first two are
-# watched through and the third is paused a few seconds in. By then one
+# The search starts from six shapes, cheapest first. Three are the quick chunk
+# shapes the first batches searched, which it skips, and two more take seconds.
+# The sixth takes minutes, so it is paused a few seconds in. By then one
 # long-shot is parked, which the pause screen offers; it is started, watched
 # for a few seconds and stopped.
 THE_SEARCH_ON_ITS_OWN = Scenario(
@@ -144,11 +153,10 @@ THE_SEARCH_ON_ITS_OWN = Scenario(
         *from_the_start("abc", "123"),
         Step("1 (here) or 2 (clean machine)?", "1"),
         Step("Offline? Press Enter."),
-        *batches(7),
+        *batches(8),
         Step("Press Enter for the home screen, where you can keep searching."),
         Step("number, or Enter to search:"),
-        watch("Ctrl-C to pause."),
-        watch("Ctrl-C to pause."),
+        *[watch("Ctrl-C to pause.") for _shape_that_takes_seconds in range(5)],
         key("Ctrl-C to pause.", CTRL_C, hold=12),
         Step("stop and go back to the menu", "1"),
         key("Ctrl-C to pause.", CTRL_C, hold=9),

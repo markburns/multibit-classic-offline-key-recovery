@@ -478,6 +478,21 @@ def _running_as_root():
     return hasattr(os, "geteuid") and os.geteuid() == 0
 
 
+def refuse_to_start_outside_my_folder():
+    """The working folder is tmp/ under the folder the tool is started from,
+    and a wipe clears it. Started from anywhere else that would be a tmp/ of
+    the person's own, with whatever they keep in it."""
+    if LAUNCH_DIR.resolve() == HERE:
+        return
+    rule()
+    say(paint("  Start me from my own folder.", BOLD, RED))
+    say("  My working files go in tmp/ inside the folder I am started from, and a")
+    say("  wipe clears that folder. Here it would be a tmp/ of yours. Go to")
+    say("    " + paint(str(HERE), CYAN))
+    say("  and run " + paint(_launch(), CYAN) + " there.")
+    sys.exit(1)
+
+
 def refuse_root_unless_confirmed():
     """hashcat inherits whatever this process can do. As root that is the whole
     machine, which a password search never needs."""
@@ -3623,6 +3638,19 @@ def _first_run_batches(frags, wordlist):
     return batches
 
 
+def keep_the_original_key_elsewhere():
+    """The tool only reads the .key, and cannot tell a copy from the one file
+    there is. So before it is given one it asks, and a bare Enter is a no."""
+    say(paint("  First: work on a COPY of your .key file, never the original.", BOLD))
+    say("  That file is the only thing that holds your coins. If the only copy is")
+    say("  lost, so are the coins, whatever password is found. I only read it, but")
+    say("  a wipe of my folder can delete a .key left inside it, and a disk can")
+    say("  fail. Keep the original on another drive or a USB stick you unplug.")
+    while not yesno("  Is the original .key safe somewhere else?", default_yes=False):
+        say(paint("  Make the copy first. Copy the file, don't move it, and put the", YELLOW))
+        say(paint("  original away. Then answer yes.", YELLOW))
+
+
 def first_run_setup(hashcat):
     """Set up a wallet the first time: read the .key, get the word list, gather
     the chunks, then run the cheap common shapes once. Returns a cracked
@@ -3631,8 +3659,7 @@ def first_run_setup(hashcat):
     banner("MultiBit .key password recovery")
     say(text("welcome"))
     rule()
-    say(paint("  First: work on a COPY of your .key file, never the original.", BOLD))
-    pause("  Working on a copy? Press Enter. ")
+    keep_the_original_key_elsewhere()
     say()
     say("  The guessing needs no internet. If you need the password list I'll fetch")
     say("  it first, then tell you to disconnect before any guessing starts.")
@@ -3737,6 +3764,7 @@ def main():
     forbid_core_dumps()
     if "--reveal" in sys.argv[1:]:
         return reveal_standalone()
+    refuse_to_start_outside_my_folder()
     refuse_root_unless_confirmed()
     try:
         enter_workdir(ram=_decide_ram())

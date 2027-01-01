@@ -55,7 +55,7 @@ def from_the_start(*remembered):
     """Every screen from the first to the question of where the key is revealed."""
     return [
         Step("Noted which hashcat this is? Press Enter."),
-        Step("Working on a copy? Press Enter."),
+        Step("Is the original .key safe somewhere else?", "y"),
         Step("Any such characters (or not sure)?"),
         Step("Ready to start?"),
         Step("Path to your .key file:", WALLET),

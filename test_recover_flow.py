@@ -159,6 +159,40 @@ class EntryRoutingTests(FlowHarness):
         recover_ui.main()
         self.assertEqual(ran, ["home"])          # setup NOT re-run
 
+    def test_started_from_another_folder_it_stops_before_it_makes_a_working_folder(self):
+        elsewhere = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
+        self.patch("LAUNCH_DIR", elsewhere)
+        entered = []
+        self.patch("enter_workdir", lambda *a, **k: entered.append("entered"))
+        self.patch("argv", ["recover.py"], obj=sys)
+        self.drive([])
+        with self.assertRaises(SystemExit) as stop:
+            recover_ui.main()
+        self.assertEqual(stop.exception.code, 1)
+        self.assertEqual(entered, [])
+        self.assertFalse((elsewhere / "tmp").exists())
+        prose = self.prose()
+        self.assertIn("Start me from my own folder", prose)
+        self.assertIn(str(recover_ui.HERE), prose)
+
+    def test_started_from_its_own_folder_through_a_link_it_carries_on(self):
+        holder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, holder, ignore_errors=True)
+        link = holder / "tool"
+        os.symlink(recover_ui.HERE, link)
+        self.patch("LAUNCH_DIR", link)
+        self.drive([])
+        recover_ui.refuse_to_start_outside_my_folder()
+
+    def test_the_reveal_writes_nothing_and_starts_from_anywhere(self):
+        self.patch("LAUNCH_DIR", Path(tempfile.gettempdir()))
+        ran = []
+        self.patch("reveal_standalone", lambda: ran.append("reveal"))
+        self.patch("argv", ["recover.py", "--reveal"], obj=sys)
+        recover_ui.main()
+        self.assertEqual(ran, ["reveal"])
+
     def test_an_unsafe_working_folder_stops_with_a_plain_message(self):
         def refuse(*a, **k):
             raise recover_ui.UnsafeWorkdir("tmp/hash.txt is a link")
@@ -2717,6 +2751,42 @@ class HashcatFilesInTheWorkingFolderTests(FlowHarness):
     def test_the_attack_kit_names_no_folders_otherwise(self):
         recover_ui.write_attack_kit()
         self.assertNotIn("--cache-path", Path("my-attacks.sh").read_text(encoding="utf-8"))
+
+
+class WorkingOnACopyTests(FlowHarness):
+    def _asked(self, *answers):
+        answers = iter(answers)
+        asked = []
+
+        def yesno(question, default_yes=True):
+            asked.append((question, default_yes))
+            return next(answers) == "y"
+        self.patch("yesno", yesno)
+        self.drive([])
+        recover_ui.keep_the_original_key_elsewhere()
+        return asked
+
+    def test_it_asks_and_a_bare_enter_is_not_a_yes(self):
+        asked = self._asked("y")
+        self.assertEqual(asked, [("  Is the original .key safe somewhere else?", False)])
+
+    def test_a_no_says_how_to_make_the_copy_and_asks_again(self):
+        asked = self._asked("n", "y")
+        self.assertEqual(len(asked), 2)
+        prose = self.prose()
+        self.assertIn("Copy the file, don't move it", prose)
+
+    def test_it_says_why_the_only_copy_must_not_be_the_one_here(self):
+        self._asked("y")
+        prose = self.prose()
+        self.assertIn("work on a COPY of your .key file, never the original", prose)
+        self.assertIn("If the only copy is lost, so are the coins", prose)
+        self.assertIn("a wipe of my folder can delete", prose)
+
+    def test_every_line_fits_an_80_column_terminal(self):
+        self._asked("n", "y")
+        for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+            self.assertLessEqual(len(line), 80, line)
 
 
 class FirstRunBatchTests(FlowHarness):

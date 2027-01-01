@@ -55,8 +55,8 @@ MODE = "22500"  # hashcat's number for "MultiBit Classic .key"
 RULES = HERE / "rules" / "mutations.rule"
 
 # Everything the tool generates (hash.txt, the word list, logs, prefs, paused
-# batches) lives in ./tmp under wherever recover.py was launched, so the repo
-# root stays clean and clearing state is one `rm -rf tmp`. Shipped assets
+# batches) lives in ./tmp under the tool's own folder, where it is started, so
+# the repo root stays clean and clearing state is one `rm -rf tmp`. Shipped assets
 # (rules/, messages/) resolve through HERE, so they survive the chdir.
 WORK_DIR = "tmp"
 LAUNCH_DIR = Path.cwd()

@@ -1,3 +1,7 @@
 This helps you recover the password to YOUR OWN MultiBit Classic
 wallet. It shows every command before running it and asks first.
 Nothing is sent anywhere.
+
+Nobody needs your .key file, your password, or any file from this
+tool's working folder in order to help you. Anyone who asks for one,
+here or by message, is after the coins.

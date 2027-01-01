@@ -96,6 +96,10 @@ This helps you recover the password to YOUR OWN MultiBit Classic
 wallet. It shows every command before running it and asks first.
 Nothing is sent anywhere.
 
+Nobody needs your .key file, your password, or any file from this
+tool's working folder in order to help you. Anyone who asks for one,
+here or by message, is after the coins.
+
   ============================================================
   First: work on a COPY of your .key file, never the original.
   That file is the only thing that holds your coins. If the only copy is
@@ -112,6 +116,17 @@ Nothing is sent anywhere.
   For example Japanese, Arabic, Cyrillic or Greek letters, emoji, or Latin
   letters with accents like é, ñ, ü. Plain a-z, A-Z, 0-9 and symbols: no.
   Any such characters (or not sure)? [y/N]
+
+  ============================================================
+  Could the computer have been set to another keyboard than the one you
+  typed on?
+  A computer reads key presses by its keyboard setting, whatever is printed
+  on the keys. A laptop bought abroad, a setting that went back to US
+  English, a Mac keyboard on a PC: each stores a different password from
+  the one you remember. Some settings also join a quote and a letter into
+  one accented letter. That is the usual setting in the Netherlands and
+  Brazil.
+  Could that have happened (or not sure)? [y/N]
 
   ============================================================
   One thing worth lining up now: where the coins will land.
@@ -291,6 +306,7 @@ FOUND IT
   Screen-share, calls, and recording all off? [y/N] y
   TV and second-display mirroring off? [y/N] y
   Clipboard history and sync off (Win+V, Universal Clipboard, apps)? [y/N] y
+  No background screen capture (Windows Recall) or terminal logging? [y/N] y
   Alone, with no one able to read over your shoulder? [y/N] y
 
   Your password - write it on paper, exactly, character for character.
@@ -372,7 +388,6 @@ FOUND IT
   Now delete the wallet you made from the key on this machine (Electrum:
   File ▸ Delete). Its file still holds the key.
   Wallet deleted? Press Enter.
-  Safe to turn wifi back on here now. Done? Press Enter.
 
   ============================================================
   Genuinely glad this worked out. 🎉
@@ -399,6 +414,11 @@ FOUND IT
   Anything hashcat kept is in its own folders, outside that one: its
   sessions, and a record of each word list it read. docs/everyday-use.md,
   under "Wiping it all", says where they are and how to clear them.
+
+  ============================================================
+  Until this window closes, the key and the password stay in this program's
+  memory.
+  Close this window before you turn wifi back on.
 ```
 <!-- end of demo.cast -->
 

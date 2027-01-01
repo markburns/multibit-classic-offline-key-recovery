@@ -46,6 +46,17 @@ class PlayerTests(unittest.TestCase):
         player.finish()
         self.assertIn("30 132", self.shown(player))
 
+    def test_the_tool_is_not_told_which_terminal_the_recording_was_started_from(self):
+        # the tool asks one more question inside tmux, an editor's terminal or
+        # an agent's shell, and a demo has to read the same wherever it is made
+        old = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
+        os.environ.update(TMUX="/tmp/tmux-0/default,1,0", STY="1.pts-0.host",
+                          TERM_PROGRAM="vscode", CLAUDECODE="1")
+        player = self.run_shell('echo "[$TMUX$STY$TERM_PROGRAM$CLAUDECODE]"')
+        player.finish()
+        self.assertIn("[]", self.shown(player))
+
     def test_a_prompt_seen_twice_is_answered_twice_in_order(self):
         player = self.run_shell('for n in 1 2; do printf "Run it? "; read a; echo "got $a"; done')
         player.play([step("Run it? ", "first"), step("Run it? ", "second")])
@@ -136,6 +147,17 @@ class RecordingFileTests(unittest.TestCase):
         path = self.cast({"version": 3}, shown)
         with mock.patch.object(record.tempfile, "gettempdir", return_value=str(record.STAGES)):
             self.assertEqual(record.names_this_machine(path), [])
+
+    def test_the_address_the_tool_is_published_at_does_not_name_this_machine(self):
+        # the tool prints it at the hand-off, and the account in it can be
+        # spelled the same as the user who is recording
+        published = "https://github.com/ada/multibit-classic-offline-key-recovery"
+        path = self.cast({"version": 3}, f'[0.1, "o", "  {published}"]\n[0.2, "o", "x"]\n')
+        with mock.patch.object(record.getpass, "getuser", return_value="ada"), \
+                mock.patch.object(record, "REPO_URL", published):
+            self.assertEqual(record.names_this_machine(path), [])
+            path.write_text(path.read_text() + '[0.3, "o", "hello ada"]\n')
+            self.assertEqual(record.names_this_machine(path), ["ada"])
 
     def test_a_recording_that_shows_the_home_folder_is_caught(self):
         path = self.cast({"version": 3}, f'[0.1, "o", "saved to {Path.home()}/x"]\n')

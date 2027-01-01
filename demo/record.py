@@ -43,6 +43,7 @@ import time
 from pathlib import Path
 
 from demo import forge_wallet, scenarios, transcript
+from recover_core import REPO_URL
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -93,6 +94,14 @@ class Pace:
         return self.scale * real
 
 
+TELLS_OF_THE_TERMINAL_WE_RUN_IN = ("TMUX", "STY", "TERM_PROGRAM", "CLAUDECODE")
+
+
+def environment_of_a_plain_terminal():
+    return {name: value for name, value in os.environ.items()
+            if name not in TELLS_OF_THE_TERMINAL_WE_RUN_IN}
+
+
 class Player:
     """The tool on a terminal of its own, with this process at the keyboard.
     Everything the tool prints is passed straight to our own stdout, which is
@@ -110,7 +119,7 @@ class Player:
                 os.chdir(cwd)
                 cols, rows = size
                 fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-                os.execvp(argv[0], argv)
+                os.execvpe(argv[0], argv, environment_of_a_plain_terminal())
             finally:
                 os._exit(127)
 
@@ -262,7 +271,7 @@ def tidy_header(cast):
 
 def names_this_machine(cast):
     """Anything in the recording that says whose machine made it."""
-    text = cast.read_text(encoding="utf-8")
+    text = cast.read_text(encoding="utf-8").replace(REPO_URL, "")
     temporary = tempfile.gettempdir()
     private = {str(Path.home()), getpass.getuser(), str(REPO),
                temporary, os.path.realpath(temporary)} - {str(STAGES), str(STAGES.resolve())}

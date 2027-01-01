@@ -45,6 +45,7 @@ class FlowHarness(unittest.TestCase):
         self.patch("_screen_is_a_terminal", lambda: True)
         self.patch("_session_recorder", lambda: None)
         self.patch("_remote_session", lambda: False)
+        self.patch("_keeper_of_what_is_shown", lambda: None)
         self.patch("_running_as_root", lambda: False)
         self.patch("forbid_core_dumps", lambda: None)       # leave this process's limits alone
         self.patch("sync_service_for", lambda folder: None)     # wherever the tests run from,
@@ -1711,15 +1712,15 @@ class SignWalkthroughTests(FlowHarness):
         self.assertIn("block explorer", s)
         self.assertIn("confirmations", s)
 
-    def test_this_machine_stays_offline_until_the_sweep_has_confirmed(self):
+    def test_the_wallet_made_from_the_key_is_deleted_once_the_sweep_has_confirmed(self):
         s = self._broadcast()
-        self.assertLess(s.index("confirmations"), s.index("safe to turn wifi back on here"))
+        self.assertLess(s.index("confirmations"),
+                        s.index("delete the wallet you made from the key"))
 
-    def test_the_wallet_made_from_the_key_is_deleted_before_reconnecting(self):
-        s = self._broadcast()
-        self.assertIn("delete the wallet you made from the key", s)
-        self.assertLess(s.index("delete the wallet you made from the key"),
-                        s.index("safe to turn wifi back on here"))
+    def test_the_broadcast_step_does_not_say_to_reconnect(self):
+        # this process still holds the key and the password, and the working
+        # folder has not been offered for wiping yet
+        self.assertNotIn("wifi", self._broadcast())
 
     def test_broadcasting_no_longer_offers_to_put_this_machine_online(self):
         self.assertNotIn("broadcast from this machine", self._broadcast())
@@ -1978,6 +1979,19 @@ class WinHandoffToTailsTests(FlowHarness):
         self.assertLess(prose.index("Downloading it again there"), prose.index("take Tails offline"))
         self.assertLess(prose.index("take Tails offline"), prose.index("sh run.sh --reveal"))
 
+    def test_the_handoff_says_where_the_tool_is_published_and_that_nowhere_else_is_it(self):
+        # "download it again" with no address sends a person to a search
+        # engine, and the copy they find is then given the .key and password
+        self._choose_tails()
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
+        recover_ui.win("CARRYME123")
+        prose = self.prose()
+        self.assertIn(recover_ui.REPO_URL, prose)
+        self.assertIn("a copy from anywhere else is not this tool", prose)
+        self.assertLess(prose.index("Downloading it again there"), prose.index(recover_ui.REPO_URL))
+        self.assertLess(prose.index(recover_ui.REPO_URL), prose.index("take Tails offline"))
+
     def test_every_line_of_the_handoff_fits_an_80_column_terminal(self):
         self._choose_tails()
         self.patch("camera_warning", lambda what: True)
@@ -2148,6 +2162,30 @@ class PaperCopyTests(FlowHarness):
         self._sweep_here([self.FOUND, ""])
         self.assertEqual(self.wiped, [1])
 
+    def test_on_this_machine_reconnecting_comes_last_after_the_wipe(self):
+        self._sweep_here([self.FOUND, ""])
+        prose = self.prose()
+        self.assertLess(prose.index("Now I wipe my working folder"),
+                        prose.index("Close this window before you turn wifi back on"))
+        self.assertIn("the key and the password stay in this program's memory", prose)
+        self.assertNotIn("still here", prose)
+
+    def test_a_folder_left_unwiped_is_named_before_reconnecting(self):
+        self._sweep_here(["", ""])
+        prose = self.prose()
+        self.assertIn("My working folder is still here", prose)
+        self.assertLess(prose.index("My working folder is still here"),
+                        prose.index("Close this window before you turn wifi back on"))
+
+    def test_revealing_from_a_key_file_alone_ends_the_same_way(self):
+        self.patch("current_workdir", lambda: None)
+        self.patch("sign_walkthrough", lambda: None)
+        self.patch("broadcast_step", lambda: None)
+        self.drive([])
+        recover_ui._show_key_and_guide(FORGED_KEY + " 2020-01-01")
+        self.assertIn("Close this window before you turn wifi back on", self.prose())
+        self.assertNotIn("still here", self.prose())
+
     def test_on_this_machine_an_unchecked_paper_keeps_the_folder_on_enter(self):
         self._sweep_here(["", ""])
         self.assertEqual(self.wiped, [])
@@ -2230,6 +2268,65 @@ class AKeyFileKeptInTheWorkingFolderTests(FlowHarness):
         self.assertFalse(self.work.exists())
 
 
+class AFileTheToolDidNotWriteInTheWorkingFolderTests(FlowHarness):
+    """A wipe overwrites everything in the working folder. A wallet file its
+    owner put there under a name no key file has goes only on a typed yes."""
+
+    def setUp(self):
+        super().setUp()
+        self.patch("_do_wipe", THE_WIPE_ITSELF)
+        self.work = Path.cwd() / "tmp"
+        self.work.mkdir()
+        os.chdir(self.work)
+        self.patch("current_workdir", lambda: self.work)
+        self.patch("in_ram_mode", lambda: False)
+        self.patch("hashcat_files_are_here", lambda: True)
+        Path("hash.txt").write_text("$multibit$1*aa*bb\n")
+        self.wallet = self.work / "multibit.wallet"
+        self.wallet.write_bytes(b"the only copy")
+        recover_ui.save_prefs({})
+
+    def _wipe_answering(self, *answers):
+        self.drive(["y", *answers])
+        return recover_ui._offer_wipe(default_yes=False, reason="  Stopping for now.")
+
+    def test_the_offer_says_such_a_file_is_there(self):
+        self._wipe_answering("")
+        self.assertIn("1 file in this folder is not one I made", self.prose())
+
+    def test_enter_keeps_it_and_wipes_the_rest(self):
+        self._wipe_answering("")
+        self.assertEqual(os.listdir(self.work), ["multibit.wallet"])
+        self.assertEqual(self.wallet.read_bytes(), b"the only copy")
+        self.assertIn("multibit.wallet", self.screen())
+        self.assertIn("Left the file where it was", self.prose())
+
+    def test_it_goes_only_on_a_yes_to_its_own_question(self):
+        self._wipe_answering("y")
+        self.assertFalse(self.work.exists())
+        self.assertIn("Deleted that file too, as you asked", self.prose())
+
+    def test_a_key_file_beside_it_gets_its_own_question_first(self):
+        key = self.work / "mywallet.key"
+        key.write_text("x")
+        self._wipe_answering("", "")
+        self.assertEqual(sorted(os.listdir(self.work)), ["multibit.wallet", "mywallet.key"])
+        prose = self.prose()
+        self.assertLess(prose.index("Delete this .key file too?"),
+                        prose.index("Delete this file too?"))
+
+    def test_the_working_files_counted_as_wiped_leave_it_out(self):
+        self._wipe_answering("y")
+        self.assertIn("Wiped 2 working file(s).", self.prose())
+
+    def test_every_line_fits_an_80_column_terminal(self):
+        (self.work / ("a-long-name-" * 4 + ".zip")).write_text("x")
+        self._wipe_answering("")
+        for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+            if str(self.work) not in line:
+                self.assertLessEqual(len(line), 80, line)
+
+
 class CameraGateTests(FlowHarness):
     def test_the_gate_asks_about_clipboard_history_and_sync(self):
         self.drive(["y"] * len(recover_ui.CAMERA_CHECKS))
@@ -2279,6 +2376,34 @@ class CameraGateTests(FlowHarness):
         self.assertIn("SSH", self.screen())
         self.assertNotIn(recover_ui.CAMERA_CHECKS[0], self.screen())
 
+    def test_a_terminal_that_keeps_what_it_shows_is_asked_about_before_anything_else(self):
+        self.patch("_keeper_of_what_is_shown", lambda: recover_ui.KEEPERS_OF_WHAT_IS_SHOWN[0])
+        self.drive([""])
+        self.assertFalse(recover_ui.camera_warning("your KEY"))
+        self.assertIn("tmux", self.screen())
+        self.assertNotIn(recover_ui.CAMERA_CHECKS[0], self.screen())
+
+    def test_such_a_terminal_can_go_ahead_once_confirmed(self):
+        self.patch("_keeper_of_what_is_shown", lambda: recover_ui.KEEPERS_OF_WHAT_IS_SHOWN[0])
+        self.drive(["y"] * (1 + len(recover_ui.CAMERA_CHECKS)))
+        self.assertTrue(recover_ui.camera_warning("your KEY"))
+
+    def test_what_is_said_of_each_such_terminal_fits_an_80_column_terminal(self):
+        for keeper in recover_ui.KEEPERS_OF_WHAT_IS_SHOWN:
+            self.said = []
+            self.patch("_keeper_of_what_is_shown", lambda: keeper)
+            self.drive([""])
+            recover_ui.camera_warning("your KEY")
+            for line in re.sub(r"\x1b\[[0-9;]*m", "", self.screen()).splitlines():
+                self.assertLessEqual(len(line), 80, line)
+
+    def test_the_gate_asks_about_capture_it_cannot_see(self):
+        self.drive(["y"] * len(recover_ui.CAMERA_CHECKS))
+        recover_ui.camera_warning("your KEY")
+        screen = self.screen()
+        self.assertIn("Recall", screen)
+        self.assertIn("logging", screen)
+
     def test_a_remote_session_can_go_ahead_once_confirmed(self):
         self.patch("_remote_session", lambda: True)
         self.drive(["y"] * (1 + len(recover_ui.CAMERA_CHECKS)))
@@ -2288,7 +2413,8 @@ class CameraGateTests(FlowHarness):
 class SessionDetectionTests(unittest.TestCase):
     def _environment(self, **values):
         old = dict(os.environ)
-        for name in ("ASCIINEMA_REC", "SCRIPT", "SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"):
+        for name in ("ASCIINEMA_REC", "SCRIPT", "SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT",
+                     "TMUX", "STY", "TERM_PROGRAM", "CLAUDECODE"):
             os.environ.pop(name, None)
         os.environ.update(values)
 
@@ -2301,6 +2427,21 @@ class SessionDetectionTests(unittest.TestCase):
         self._environment()
         self.assertIsNone(recover_ui._session_recorder())
         self.assertFalse(recover_ui._remote_session())
+
+    def test_an_ordinary_local_terminal_keeps_nothing_that_can_be_seen_from_here(self):
+        self._environment(TERM_PROGRAM="Apple_Terminal")
+        self.assertIsNone(recover_ui._keeper_of_what_is_shown())
+
+    def test_each_terminal_that_keeps_what_it_shows_is_recognised(self):
+        for variable, value, named in (("TMUX", "/tmp/tmux-501/default,1,0", "tmux"),
+                                       ("STY", "1234.pts-0.host", "screen"),
+                                       ("TERM_PROGRAM", "vscode", "editor"),
+                                       ("TERM_PROGRAM", "WarpTerminal", "Warp"),
+                                       ("CLAUDECODE", "1", "AI")):
+            self._environment(**{variable: value})
+            keeper = recover_ui._keeper_of_what_is_shown()
+            self.assertIsNotNone(keeper, variable)
+            self.assertIn(named, keeper.where)
 
     def test_asciinema_is_recognised(self):
         self._environment(ASCIINEMA_REC="1")

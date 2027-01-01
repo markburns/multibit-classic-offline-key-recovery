@@ -26,6 +26,24 @@ Only ever do this for a wallet **you own**. Keep your computer offline and work
 on a **copy** of your `.key` file. If you want to know why it is safe to run
 before you start, read [How to trust this](docs/trust.md).
 
+## Nobody needs your files to help you
+
+People who lost a wallet are a target. Someone who offers to run the recovery
+for you, or to "check" a file, is trying to take the coins.
+
+- Never send anyone your `.key` file, your password, or anything from the
+  tool's working folder `tmp/`. That includes `hash.txt`: with it, whoever
+  guesses the password also gets most of your first private key.
+- Never attach those to an issue here, or paste them into a chat, a forum or an
+  AI assistant. A question about the tool needs only what the screen said, with
+  any chunk of your password taken out.
+- This tool is published at one address:
+  <https://github.com/markburns/multibit-classic-offline-key-recovery>.
+  A copy from a search result, an advert, a message or another account is not
+  this tool, however alike it looks. The author will never contact you first.
+- Once the coins have moved, do not put the old key into a site or app that
+  offers to claim fork coins for you.
+
 ## What you need
 
 1. A Mac, Linux, or Windows computer.
@@ -52,8 +70,22 @@ The download is one `.7z` file that holds hashcat for Linux and for Windows.
 
 ```
 sudo apt install 7zip          # for the 7z command, if you don't have it
+sha256sum hashcat-8.1.0.7z     # check it before you unpack it, see below
 7z x hashcat-8.1.0.7z
 ```
+
+hashcat runs with your user's access, so check the download before unpacking
+it. For `hashcat-8.1.0.7z` the SHA-256 is
+
+```
+876b8f03c980580a5293334476ddf9ebf5781c4f730c87373c1b4d44eeea97a0
+```
+
+which is the file whose PGP signature verified against hashcat's signing key on
+2026-12-31. On Windows, `certutil -hashfile hashcat-8.1.0.7z SHA256` prints the
+same value. For any other version, or to avoid relying on this page, download
+the `.asc` file beside the release and run
+`gpg --verify hashcat-X.Y.Z.7z.asc hashcat-X.Y.Z.7z`.
 
 hashcat runs from that folder, with nothing more to install. The helper asks
 where hashcat is each time it starts and finds none, and you give it the
@@ -76,7 +108,10 @@ the helper finds it first. Version 8 fixed security bugs in how hashcat reads
 its files, and it is the first that can safely carry on a batch you stopped.
 [More on why, and how to check the download](docs/trust.md#hashcat-is-the-part-you-have-to-check-yourself).
 
-**2. Download this folder** (green "Code" button → Download ZIP, then unzip).
+**2. Download this folder** from
+<https://github.com/markburns/multibit-classic-offline-key-recovery>
+(green "Code" button → Download ZIP, then unzip). Type or check that address
+yourself. No other site or account publishes this tool.
 
 **3. Run the helper:**
 

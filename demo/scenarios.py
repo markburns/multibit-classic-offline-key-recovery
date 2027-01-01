@@ -57,6 +57,7 @@ def from_the_start(*remembered):
         Step("Noted which hashcat this is? Press Enter."),
         Step("Is the original .key safe somewhere else?", "y"),
         Step("Any such characters (or not sure)?"),
+        Step("Could that have happened (or not sure)?"),
         Step("Ready to start?"),
         Step("Path to your .key file:", WALLET),
         Step("Press Enter for the next step."),
@@ -80,6 +81,7 @@ def saying_nobody_is_watching():
         "Screen-share, calls, and recording all off?",
         "TV and second-display mirroring off?",
         "Clipboard history and sync off",
+        "No background screen capture (Windows Recall) or terminal logging?",
         "Alone, with no one able to read over your shoulder?",
     )]
 
@@ -109,7 +111,6 @@ def signing_offline(password):
         Step("Showing up? Press Enter."),
         Step("There yet? Press Enter."),
         Step("Wallet deleted? Press Enter."),
-        Step("Done? Press Enter."),
     ]
 
 

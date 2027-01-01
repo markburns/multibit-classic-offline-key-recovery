@@ -31,6 +31,12 @@ class TextLoaderTests(unittest.TestCase):
         self.assertIn("MultiBit Classic", body)
         self.assertFalse(body.endswith("\n"))     # trailing newline trimmed
 
+    def test_the_first_screen_says_nobody_needs_the_files_to_help(self):
+        body = " ".join(recover_ui.text("welcome").split())
+        self.assertIn("Nobody needs your .key file, your password", body)
+        for line in recover_ui.text("welcome").splitlines():
+            self.assertLessEqual(len(line), 76, line)
+
     def test_every_block_the_ui_names_exists_and_is_non_empty(self):
         for name in REFERENCED_BLOCKS:
             self.assertTrue(recover_ui.text(name).strip(), name)

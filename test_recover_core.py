@@ -3926,3 +3926,71 @@ class KeyboardsOfThisComputerTests(unittest.TestCase):
             self.addCleanup(setattr, recover, name, old)
             setattr(recover, name, broken)
         self.assertEqual(recover.keyboards_of_this_computer(), [])
+
+
+class FilesTheToolDidNotWriteTests(unittest.TestCase):
+    """A wipe destroys whatever the working folder holds. A file put there by
+    its owner may be a wallet under a name no key file has, so a wipe has to
+    know which files are its own."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.work = self.d / "tmp"
+        self.work.mkdir()
+
+    def _put(self, name, text="x"):
+        path = self.work / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def test_every_file_the_tool_writes_is_its_own(self):
+        for name in ("hash.txt", "runlog.txt", "frags.txt", "rockyou.txt",
+                     recover.DETAIL_LOG, recover.PREFS_FILE, recover.FRAG_RULE_FILE,
+                     recover.FRAG_BASES_FILE, recover.FRAG_ENDINGS_FILE, recover.MASK_FILE,
+                     recover.TYPED_MASK_FILE, recover.MULTIBIT_WORDLIST,
+                     recover.LAYOUT_CHUNKS, recover.LAYOUT_CHUNKS_TYPED, recover.LAYOUT_WORDS,
+                     recover.AFFIX_RULE_FILE, recover.WORKSHOP_RULE_FILE, recover.DELTA_FILE,
+                     "frags-stored.txt", "shape-baked.txt", "shape-baked-stored.txt",
+                     "rockyou.txt.tar.gz", "my-attacks.sh", "my-attacks.bat",
+                     os.path.join(recover.RUNS_DIR, "mbr0123.restore"),
+                     os.path.join("hashcat-cache", "kernels", "m22500.kernel"),
+                     os.path.join("hashcat-profile", "sessions", "mbr0123.pid")):
+            self._put(name)
+        self.assertEqual(recover.files_the_tool_did_not_write(self.work), [])
+
+    def test_a_wallet_file_under_a_name_no_key_file_has_is_not_its_own(self):
+        wallet = self._put("multibit.wallet")
+        self.assertEqual(recover.files_the_tool_did_not_write(self.work), [wallet])
+
+    def test_an_export_with_no_password_under_another_name_is_not_its_own(self):
+        export = self._put("keys.txt", "# KEEP YOUR PRIVATE KEYS SAFE !\n"
+                           "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn 2013-01-01T00:00:00Z\n")
+        self.assertEqual(recover.files_the_tool_did_not_write(self.work), [export])
+
+    def test_one_of_its_names_inside_a_folder_of_the_owners_is_not_its_own(self):
+        copy = self._put(os.path.join("my-backup", "hash.txt"))
+        self.assertEqual(recover.files_the_tool_did_not_write(self.work), [copy])
+
+    def test_a_key_file_is_left_to_the_question_about_key_files(self):
+        self._put("mywallet.key")
+        self.assertEqual(recover.files_the_tool_did_not_write(self.work), [])
+
+    def test_what_a_file_manager_leaves_behind_is_not_asked_about(self):
+        for name in (".DS_Store", "Thumbs.db", "desktop.ini"):
+            self._put(name)
+        self.assertEqual(recover.files_the_tool_did_not_write(self.work), [])
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_a_link_is_left_out_since_a_wipe_only_removes_the_link(self):
+        elsewhere = self.d / "multibit.wallet"
+        elsewhere.write_text("x")
+        (self.work / "multibit.wallet").symlink_to(elsewhere)
+        self.assertEqual(recover.files_the_tool_did_not_write(self.work), [])
+
+    def test_a_folder_a_wipe_refuses_is_not_searched(self):
+        self._put("multibit.wallet")
+        self.addCleanup(setattr, recover, "LAUNCH_DIR", recover.LAUNCH_DIR)
+        recover.LAUNCH_DIR = self.work
+        self.assertEqual(recover.files_the_tool_did_not_write(self.work), [])

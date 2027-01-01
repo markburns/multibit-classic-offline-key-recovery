@@ -1404,10 +1404,50 @@ def _remote_session():
     return any(os.environ.get(name) for name in ("SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"))
 
 
+class _Keeper:
+    """Something this terminal runs inside that keeps what is shown in it:
+    the variable that gives it away, the value that variable has there (any
+    value when None), what to call it, and what it does with a secret."""
+
+    def __init__(self, variable, value, where, *what_it_keeps):
+        self.variable, self.value, self.where = variable, value, where
+        self.what_it_keeps = what_it_keeps
+
+    def is_here(self):
+        found = os.environ.get(self.variable)
+        return bool(found) and self.value in (None, found)
+
+
+KEEPERS_OF_WHAT_IS_SHOWN = (
+    _Keeper("TMUX", None, "tmux",
+            "  Its server holds each pane's text where any program of yours can read",
+            "  it, and a logging plugin saves it to disk."),
+    _Keeper("STY", None, "GNU screen",
+            "  It holds the window's text where any program of yours can read it,",
+            "  and with logging on it saves it to disk."),
+    _Keeper("TERM_PROGRAM", "vscode", "an editor's terminal (VS Code or one built on it)",
+            "  The editor's extensions can read what a terminal shows, and an AI",
+            "  assistant there may send it to its provider."),
+    _Keeper("TERM_PROGRAM", "WarpTerminal", "the Warp terminal",
+            "  It keeps what each command printed, and its AI and sharing features",
+            "  can send that off this machine."),
+    _Keeper("CLAUDECODE", None, "a shell started by an AI coding agent",
+            "  What I print there is read by the agent and sent to its provider."),
+)
+
+
+def _keeper_of_what_is_shown():
+    """The first of KEEPERS_OF_WHAT_IS_SHOWN this session runs inside, or
+    None. Each sets a variable in the shells it starts. A terminal that logs
+    its sessions sets nothing to say so, which the general checks ask about."""
+    return next((keeper for keeper in KEEPERS_OF_WHAT_IS_SHOWN if keeper.is_here()), None)
+
+
 def _nothing_else_is_watching():
-    """Ask about the two onlookers that can be seen from here, a recorder and a
-    remote session, before the general checks. Neither is refused outright: a
-    demo with a throwaway wallet is recorded on purpose."""
+    """Ask about the onlookers that can be seen from here, a recorder, a
+    remote session and a terminal that keeps what it shows, before the general
+    checks. None is refused outright: a demo with a throwaway wallet is
+    recorded on purpose."""
     recorder = _session_recorder()
     if recorder:
         say(paint(f"  This terminal is being recorded by {recorder}.", BOLD, RED))
@@ -1423,6 +1463,15 @@ def _nothing_else_is_watching():
         say("  one, and a machine you can reach over SSH is not offline.")
         if not yesno("  Show it over this connection anyway?", default_yes=False):
             return False
+    keeper = _keeper_of_what_is_shown()
+    if keeper:
+        say(paint(f"  I'm running inside {keeper.where}.", BOLD, RED))
+        for line in keeper.what_it_keeps:
+            say(line)
+        say("  Wiping the screen afterwards won't take a secret back out of there.")
+        say("  Start me in a plain terminal window instead.")
+        if not yesno("  Show it here anyway?", default_yes=False):
+            return False
     return True
 
 
@@ -1431,6 +1480,7 @@ CAMERA_CHECKS = [
     "Screen-share, calls, and recording all off?",
     "TV and second-display mirroring off?",
     "Clipboard history and sync off (Win+V, Universal Clipboard, apps)?",
+    "No background screen capture (Windows Recall) or terminal logging?",
     "Alone, with no one able to read over your shoulder?",
 ]
 
@@ -1492,10 +1542,11 @@ def _show_key_and_guide(wif, pw=None):
     sign_walkthrough()
     broadcast_step()
     closing_note()
-    if pw:
-        _offer_wipe_now_it_is_found(
-            paper_checked,
-            paint("  The coins are on their way, so nothing here is needed now.", BOLD))
+    wiped = bool(pw) and _offer_wipe_now_it_is_found(
+        paper_checked,
+        paint("  The coins are on their way, so nothing here is needed now.", BOLD))
+    when_to_reconnect(folder_is_still_here=bool(pw) and not wiped
+                      and current_workdir() is not None)
 
 
 def _must_confirm(question, *advice):
@@ -1586,9 +1637,10 @@ def sign_walkthrough():
 
 def broadcast_step():
     """The last step, paced. The signed transaction carries no key, so the
-    online device that wrote it can send it. This machine stays offline until
-    the coins have confirmed, and the wallet made from the key is deleted
-    before it reconnects, because that wallet's file still holds the key."""
+    online device that wrote it can send it. This machine stays offline
+    throughout, and once the coins have confirmed the wallet made from the key
+    is deleted, because that wallet's file still holds the key. When to go
+    back online is said last of all, by when_to_reconnect."""
     rule()
     say(paint("  BROADCAST - the signed transaction holds no key, so this part is safe.", BOLD))
     say("  Take the stick back to the online device, load the signed file into the")
@@ -1600,7 +1652,19 @@ def broadcast_step():
     say("  Now delete the wallet you made from the key on this machine (Electrum:")
     say("  File ▸ Delete). Its file still holds the key.")
     pause("  Wallet deleted? Press Enter. ")
-    pause("  Safe to turn wifi back on here now. Done? Press Enter. ")
+
+
+def when_to_reconnect(folder_is_still_here):
+    """The last thing said once a key has been shown. Until this process ends
+    it holds the key and the password, so going back online waits for that."""
+    rule()
+    if folder_is_still_here:
+        say(paint("  ⚠  My working folder is still here, and it can find the password", BOLD, YELLOW))
+        say(paint("  again in seconds.", BOLD, YELLOW))
+        say("  Wipe it before this machine goes online, or keep the machine offline.")
+    say("  Until this window closes, the key and the password stay in this program's")
+    say("  memory.")
+    say(paint("  Close this window before you turn wifi back on.", BOLD))
 
 
 def reveal_standalone():
@@ -1788,6 +1852,9 @@ def handoff_to_tails(pw):
     say("   2. Start Tails on the other computer.")
     say("   3. Get this tool onto it. Downloading it again there is safest: a copy")
     say("      carried over from this machine is only as clean as this machine.")
+    say("      It is published at one address, and a copy from anywhere else is not")
+    say("      this tool:")
+    say("        " + paint(REPO_URL, CYAN))
     say("      Then take Tails offline, copy your .key across, and run:")
     say("        " + paint("sh run.sh --reveal", CYAN))
     say("   4. Give it the .key and the password you just wrote down. It reveals")
@@ -1828,9 +1895,10 @@ def _do_wipe():
     end rather than continue. Only ever touches the dedicated working folder: if
     there isn't one, or it isn't safe to shred, nothing is removed.
 
-    A .key file in that folder is no working file. It is asked about here, in
-    a step of its own, so that no wipe can reach one without asking, and it
-    stays with its folder unless the answer is a typed yes."""
+    A .key file in that folder is no working file, and neither is any other
+    file this tool did not write. Each kind is asked about here, in a step of
+    its own, so that no wipe can reach one without asking, and it stays with
+    its folder unless the answer is a typed yes."""
     workdir = current_workdir()
     if workdir is None:
         say(paint("  Nothing was written to disk this run - nothing to wipe.", DIM))
@@ -1838,16 +1906,22 @@ def _do_wipe():
     kept_outside_before = load_prefs().get(HASHCAT_KEPT_FILES_OUTSIDE)
     os.chdir(LAUNCH_DIR)
     key_files = key_files_under(workdir)
-    kept = [] if _delete_the_key_files_too(key_files) else key_files
+    not_mine = files_the_tool_did_not_write(workdir)
+    kept = (([] if _delete_the_key_files_too(key_files) else key_files)
+            + ([] if _delete_what_is_not_mine_too(not_mine) else not_mine))
     only_removed = files_a_wipe_only_removes(workdir, keep=kept)
     n = wipe_workdir(workdir, keep=kept)
     if n < 0:
         say(paint(f"  Left everything in place: {workdir} isn't the working folder, "
                   "so I won't shred it.", YELLOW))
         return
-    deleted = [path for path in key_files if path not in kept and not os.path.lexists(path)]
+    deleted = [path for path in key_files + not_mine
+               if path not in kept and not os.path.lexists(path)]
     say(paint(f"  Wiped {n - len(deleted)} working file(s).", GREEN))
-    _say_what_became_of_the_key_files(deleted, kept)
+    _say_what_became_of_the_key_files([path for path in deleted if path in key_files],
+                                      [path for path in kept if path in key_files])
+    _say_what_became_of_what_is_not_mine([path for path in deleted if path in not_mine],
+                                         [path for path in kept if path in not_mine])
     _say_what_was_only_removed(only_removed)
     _say_what_would_not_go(workdir, kept)
     if not in_ram_mode():
@@ -1867,7 +1941,7 @@ def _do_wipe():
 KEY_FILES_NAMED = 5
 
 
-def _say_which_key_files(key_files):
+def _say_which_files(key_files):
     for path in key_files[:KEY_FILES_NAMED]:
         say("       " + _printable(str(path)))
     if len(key_files) > KEY_FILES_NAMED:
@@ -1886,7 +1960,7 @@ def _delete_the_key_files_too(key_files):
     say(paint("  ⚠  A .key file is in the folder I am about to wipe:" if one else
               f"  ⚠  {len(key_files)} .key files are in the folder I am about to wipe:",
               BOLD, RED))
-    _say_which_key_files(key_files)
+    _say_which_files(key_files)
     say("  No .key file is a working file of mine, and I cannot tell a copy from")
     say("  the only one you have. Deleting the only copy of a wallet's key")
     say(paint("  loses its coins for good:", BOLD)
@@ -1904,7 +1978,37 @@ def _say_what_became_of_the_key_files(deleted, kept):
         return
     say(paint("  Left the .key file where it was:" if len(kept) == 1 else
               f"  Left the {len(kept)} .key files where they were:", BOLD))
-    _say_which_key_files(kept)
+    _say_which_files(kept)
+
+
+def _delete_what_is_not_mine_too(not_mine):
+    """The wipe's own step for the files in its folder that this tool never
+    wrote. True only on a typed yes. With no such file nothing is asked."""
+    if not not_mine:
+        return False
+    one = len(not_mine) == 1
+    rule()
+    say(paint("  ⚠  A file in the folder I am about to wipe is not one I made:" if one else
+              f"  ⚠  {len(not_mine)} files in the folder I am about to wipe are not ones I made:",
+              BOLD, RED))
+    _say_which_files(not_mine)
+    say("  I cannot tell what is in a file of yours. A wallet, or a backup of one,")
+    say("  is overwritten like anything else, and the coins of a wallet whose only")
+    say(paint("  copy is deleted are lost for good.", BOLD))
+    return yesno("  Delete this file too?" if one else "  Delete these files too?",
+                 default_yes=False)
+
+
+def _say_what_became_of_what_is_not_mine(deleted, kept):
+    if len(deleted) == 1:
+        say("  Deleted that file too, as you asked.")
+    elif deleted:
+        say(f"  Deleted those {len(deleted)} files too, as you asked.")
+    if not kept:
+        return
+    say(paint("  Left the file where it was:" if len(kept) == 1 else
+              f"  Left the {len(kept)} files where they were:", BOLD))
+    _say_which_files(kept)
 
 
 def _say_what_was_only_removed(only_removed):
@@ -1952,16 +2056,24 @@ def _say_where_a_wipe_stops(cut_short, *in_full):
     kept elsewhere. With a .key file in the working folder the account is
     `cut_short` before that promise and says the file gets its own question."""
     key_files = key_files_under(current_workdir())
+    not_mine = files_the_tool_did_not_write(current_workdir())
     if not key_files:
         for line in in_full:
             say(line)
-        return
-    say(cut_short)
-    say("  A word list you keep elsewhere is not touched.")
-    say(paint("  ⚠  A .key file is in this folder too. I ask about it separately."
-              if len(key_files) == 1 else
-              f"  ⚠  {len(key_files)} .key files are in this folder too. "
-              "I ask about them separately.", BOLD, YELLOW))
+    else:
+        say(cut_short)
+        say("  A word list you keep elsewhere is not touched.")
+        say(paint("  ⚠  A .key file is in this folder too. I ask about it separately."
+                  if len(key_files) == 1 else
+                  f"  ⚠  {len(key_files)} .key files are in this folder too. "
+                  "I ask about them separately.", BOLD, YELLOW))
+    if not_mine:
+        say(paint("  ⚠  1 file in this folder is not one I made. I ask about it separately."
+                  if len(not_mine) == 1 else
+                  f"  ⚠  {len(not_mine)} files in this folder are not ones I made. "
+                  "I ask about them", BOLD, YELLOW))
+        if len(not_mine) > 1:
+            say(paint("  separately.", BOLD, YELLOW))
 
 
 def _say_ram_mode_clears_anyway():

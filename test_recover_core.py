@@ -2284,21 +2284,27 @@ class WriteTruncatedWordlistTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
 
     def test_writes_raw_bytes_one_per_line(self):
-        written, skipped = recover.write_truncated_wordlist(["t", "\u20ac"], "out.txt")
-        self.assertEqual((written, skipped), (2, 0))
+        self.assertEqual(recover.write_truncated_wordlist(["t", "\u20ac"], "out.txt"), 2)
         self.assertEqual(Path("out.txt").read_bytes(), b"t\n\xac\n")
 
     def test_dedupes_identical_byte_forms(self):
         # two different strings whose truncation collides keep only the first
-        written, _ = recover.write_truncated_wordlist(["\u0141", "A"], "out.txt")  # both -> 0x41
+        written = recover.write_truncated_wordlist(["\u0141", "A"], "out.txt")  # both -> 0x41
         self.assertEqual(written, 1)
         self.assertEqual(Path("out.txt").read_bytes(), b"A\n")
 
-    def test_skips_candidates_with_newline_or_null_bytes(self):
-        # U+010A -> 0x0A (newline), U+0100 -> 0x00 (null): both unusable in a list
-        written, skipped = recover.write_truncated_wordlist(["\u010a", "\u0100", "ok"], "out.txt")
-        self.assertEqual((written, skipped), (1, 2))
-        self.assertEqual(Path("out.txt").read_bytes(), b"ok\n")
+    def test_bytes_a_line_cannot_hold_are_written_in_hex_for_hashcat_to_decode(self):
+        # U+010A -> 0x0A, U+0100 -> 0x00, U+010D -> 0x0D
+        written = recover.write_truncated_wordlist(
+            ["a\u010ab", "\u0100", "\u010dx", "ok"], "out.txt")
+        self.assertEqual(written, 4)
+        self.assertEqual(Path("out.txt").read_bytes(),
+                         b"$HEX[610a62]\n$HEX[00]\n$HEX[0d78]\nok\n")
+
+    def test_a_line_hashcat_would_decode_or_trim_is_written_in_hex_too(self):
+        recover.write_truncated_wordlist(["$HEX[41]", "\u00e9 "], "out.txt")
+        self.assertEqual(Path("out.txt").read_bytes(),
+                         b"$HEX[244845585b34315d]\n$HEX[e920]\n")
 
 
 class SafeExtractTests(unittest.TestCase):

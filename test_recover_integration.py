@@ -374,6 +374,16 @@ class HashcatIntegrationTests(unittest.TestCase):
         self.assertEqual(ui._run_built(HASHCAT, built, "x"), "hunter sunshine",
                          self._what_hashcat_printed())
 
+    def test_text_stored_as_a_carriage_return_is_found_with_two_digits_after_it(self):
+        # MultiBit kept the low byte of each character: U+010D was stored as 0x0D
+        forge_wallet("\rab07")
+        self._silence_ui()
+        core.write_truncated_wordlist(["\u010dab", "other"], core.MULTIBIT_WORDLIST)
+        found = ui.run_attack(HASHCAT, ["--increment", "-a", "6", core.MULTIBIT_WORDLIST,
+                                        "?d?d?d?d"], "x", confirm=False)
+        self.assertIsNotNone(found, self._what_hashcat_printed())
+        self.assertEqual(ui._multibit_hit(["\u010dab"], found, 4), "\u010dab07")
+
     def _silence_ui(self):
         said = []
         for name, fn in [("say", lambda m="": said.append(str(m))),

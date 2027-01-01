@@ -2566,23 +2566,20 @@ def multibit_nonlatin_fix(hashcat, wordlist):
             return None
 
     candidates = expand_fragments(bases, _load_endings(wordlist))
-    written, skipped = write_truncated_wordlist(candidates, MULTIBIT_WORDLIST)
+    written = write_truncated_wordlist(candidates, MULTIBIT_WORDLIST)
     rule()
     if not written:
         say(paint("  Couldn't build any candidates from that.", YELLOW))
         return None
     say(paint(f"  Re-encoded {written} candidate(s) the way MultiBit stored them.", BOLD))
-    if skipped:
-        say(paint(f"  ({skipped} couldn't go in a wordlist - their bytes hit a line "
-                  f"break or null.)", DIM))
     say("  These are the parts you remember, plus common endings, in MultiBit's")
     say("  mangled form. Now testing them against your wallet.")
 
     attacks = [
         (["-a", "0", MULTIBIT_WORDLIST], None,
          "your remembered text, MultiBit-encoded"),
-        (["-a", "6", MULTIBIT_WORDLIST, "?d?d?d?d"], 4,
-         "then 4 digits (a year or PIN)"),
+        (["--increment", "-a", "6", MULTIBIT_WORDLIST, "?d?d?d?d"], 4,
+         "then up to 4 digits (a year or PIN)"),
         (["--increment", "-a", "6", MULTIBIT_WORDLIST, "?s?s"], 2,
          "then one or two symbols"),
     ]

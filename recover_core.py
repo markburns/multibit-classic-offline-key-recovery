@@ -1004,25 +1004,28 @@ def has_non_ascii(text):
     return any(ord(c) > 0x7F for c in text)
 
 
+def _as_a_wordlist_line(stored):
+    """Stored bytes as hashcat reads them back from one line of a word list.
+    hashcat ends a line at a line break, cannot hold a NUL, trims a carriage
+    return or space off the end, and decodes a line written as $HEX[...], so
+    bytes any of that would change are written in that hex form."""
+    awkward = (any(byte in stored for byte in (0x00, 0x0A, 0x0D))
+               or stored.startswith(b"$HEX[") or stored != stored.strip())
+    return b"$HEX[" + stored.hex().encode() + b"]" if awkward else stored
+
+
 def write_truncated_wordlist(words, out_path=MULTIBIT_WORDLIST):
-    """Write each candidate as the raw bytes MultiBit would have hashed, one per
-    line, for hashcat to test. Deduped. Skips any whose stripped bytes contain a
-    NUL, newline or carriage return, which a line-based wordlist can't carry.
-    Returns (written, skipped)."""
+    """Write each candidate as the bytes MultiBit would have hashed, one per
+    line, for hashcat to test. Deduped. Returns how many were written."""
     seen = set()
-    written = skipped = 0
     with open(out_path, "wb") as f:
         for w in words:
             b = multibit_truncate(w)
             if not b or b in seen:
                 continue
-            if any(c in b for c in (0x00, 0x0A, 0x0D)):
-                skipped += 1
-                continue
             seen.add(b)
-            f.write(b + b"\n")
-            written += 1
-    return written, skipped
+            f.write(_as_a_wordlist_line(b) + b"\n")
+    return len(seen)
 
 
 # A password pasted from a spreadsheet or another field often carries a stray
@@ -1727,6 +1730,9 @@ def _fast_wordmask(args):
     except UnicodeDecodeError:
         return args          # a raw-byte list (the MultiBit non-Latin one): let
         #                      hashcat read it natively instead of rewriting it
+    if "$HEX[" in text:
+        return args          # hashcat decodes such a line of a word list, and
+        #                      would read it as plain text in a mask
     charsets, kept = _split_custom_charsets(args[:i])
     masks = [mask]
     if "--increment" in kept or "-i" in kept:

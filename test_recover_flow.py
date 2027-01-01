@@ -3026,6 +3026,19 @@ class StoppedBatchWordingTests(FlowHarness):
         self.drive([])
         return recover_ui.multibit_nonlatin_fix("hc", None)
 
+    def test_the_non_latin_pass_tries_one_to_four_digits_after_the_text(self):
+        ran = []
+        Path(recover_ui.FRAG_BASES_FILE).write_text("caf\u00e9\n", encoding="utf-8")
+        Path(recover_ui.FRAG_ENDINGS_FILE).write_text('[""]', encoding="utf-8")
+        self.patch("run_attack", lambda hashcat, args, title, **k: ran.append((args, title)))
+        self.drive([])
+        recover_ui.multibit_nonlatin_fix("hc", None)
+        self.assertIn((["--increment", "-a", "6", recover_ui.MULTIBIT_WORDLIST, "?d?d?d?d"],
+                       "then up to 4 digits (a year or PIN)"), ran)
+
+    def test_a_non_latin_find_with_fewer_digits_reads_as_it_was_typed(self):
+        self.assertEqual(recover_ui._multibit_hit(["caf\u00e9"], "caf\udce907", 4), "caf\u00e907")
+
     def test_a_non_latin_pass_hashcat_stopped_in_is_not_called_a_miss(self):
         stopped = recover_ui.DID_NOT_FINISH
         self.assertIsNone(self._non_latin_pass([None, stopped, stopped]))

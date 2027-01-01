@@ -90,6 +90,15 @@ Mask tokens: `?d` a digit, `?l` lowercase, `?u` uppercase, `?s` a symbol, `?a`
 anything. On Mac/Linux, keep masks in single quotes so the shell doesn't expand
 them.
 
+hashcat leaves out what it cannot run and carries on. A rule of more than 31
+steps, a rule that uses a function the graphics card has no code for, and a
+mask too long to run are each dropped with a line of notice, and the batch
+still ends as finished. Through the helper such a batch is not recorded as
+`no match`. The screen says hashcat left part of it out, `runlog.txt` marks it
+`stopped short`, and `hashcat-details.log` has the notices. Run by hand, look
+for `Skipping invalid or unsupported rule`, `Cannot convert rule` and
+`Invalid mask` in hashcat's output before you cross a batch off.
+
 A note on `-a 1` (combinator, word + word): it works, but hashcat's Apple-Silicon
 Metal backend runs it very slowly. We measured well under 1 M/s against ~300 M/s
 for masks. For "chunk + list word", use `-r frags-prepend.rule` as above instead.

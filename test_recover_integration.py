@@ -431,6 +431,31 @@ class HashcatIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(found, self._what_hashcat_printed())
         self.assertEqual(found.encode("utf-8", "surrogateescape"), b"caf\xe97")
 
+    def test_a_rule_hashcat_drops_keeps_the_batch_from_reading_as_searched(self):
+        # hashcat runs no rule of more than 31 functions. It says so in a line,
+        # goes on with the other rules, and ends the batch as exhausted, with
+        # the exit code of a batch it searched in full.
+        forge_wallet("not-in-this-wordlist-at-all")
+        Path("words.txt").write_text("alpha\nbravo\n")
+        Path("r.rule").write_text(":\n" + "$x" * 32 + "\n")
+        said = self._silence_ui()
+        found = ui.run_attack(HASHCAT, ["-a", "0", "words.txt", "-r", "r.rule"], "x",
+                              count=None, confirm=False)
+        self.assertIs(found, ui.DID_NOT_FINISH, self._what_hashcat_printed())
+        self.assertIn("hashcat left part of this batch out", "\n".join(said))
+
+    def test_a_mask_hashcat_drops_keeps_the_batch_from_reading_as_searched(self):
+        # a mask too long to run is passed over when another follows it, and
+        # the batch ends as exhausted. As the last mask of its file it ends
+        # the batch with an error instead.
+        forge_wallet("not-found-by-these-masks")
+        Path("masks.hcmask").write_text("?d\n" + "?d" * 300 + "\n?d?d\n")
+        said = self._silence_ui()
+        found = ui.run_attack(HASHCAT, ["-a", "3", "masks.hcmask"], "x",
+                              count=None, confirm=False)
+        self.assertIs(found, ui.DID_NOT_FINISH, self._what_hashcat_printed())
+        self.assertIn("hashcat left part of this batch out", "\n".join(said))
+
     def _what_hashcat_printed(self):
         printed = Path(ui.DETAIL_LOG).read_text(encoding="utf-8", errors="replace")
         return "hashcat printed:\n" + printed[-4000:]

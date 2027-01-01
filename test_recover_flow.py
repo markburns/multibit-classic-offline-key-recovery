@@ -875,6 +875,116 @@ class WhatAChunkBatchTriedTests(FlowHarness):
         self.assertIn("no match tried=10005", self._log())
 
 
+class ABatchHashcatLeftPartOfOutTests(FlowHarness):
+    """hashcat drops a rule or a mask it cannot run, says so in one line, and
+    still ends the batch as exhausted, with the exit code of a batch it
+    searched in full. Such a batch is no 'no match'."""
+
+    WRAPPED = ["-a", "0", "words.txt", "-r", "shape.rule"]
+    RAN_TO_ITS_END = '{"progress":[54,54],"devices":[]}\n'
+    RULE_TOO_LONG = ("Cannot convert rule for use on OpenCL device in file shape.rule "
+                     "on line 2: ^a^b\n")
+    RULE_MALFORMED = "Skipping invalid or unsupported rule in file my.rule on line 1: $\n"
+    MASK_TOO_LONG = "Invalid mask length.\n"
+    MASK_OUT_OF_RANGE = ("Skipping mask '?d?d' because it is larger than the maximum "
+                         "password length.\n")
+
+    def setUp(self):
+        super().setUp()
+        Path("hash.txt").write_text("$multibit$1*aa*bb")
+        Path("words.txt").write_text("sunshine\n")
+        Path("shape.rule").write_text(":\n^a^b\n")
+        self.patch("_show_progress", lambda *a, **k: None)
+        self.patch("_progress_line", lambda *a, **k: "")
+        self.drive([])
+
+    def _run(self, *lines, code=1):
+        class Popen:
+            def __init__(self, cmd, **kw):
+                self.returncode = None
+                self.stdout = iter(lines)
+
+            def wait(self, timeout=None):
+                self.returncode = code
+
+            def terminate(self):
+                pass
+
+            def kill(self):
+                pass
+        self.patch("Popen", Popen, obj=recover_ui.subprocess)
+        return recover_ui.run_attack("hashcat", self.WRAPPED, "x", count=1350, confirm=False)
+
+    def _log(self):
+        return Path("runlog.txt").read_text(encoding="utf-8")
+
+    def test_it_is_not_called_a_no_match_on_screen_or_in_the_log(self):
+        found = self._run(self.RULE_TOO_LONG, self.RAN_TO_ITS_END)
+        self.assertIs(found, recover_ui.DID_NOT_FINISH)
+        self.assertNotIn("no match", self.prose())
+        self.assertNotIn("no match", self._log())
+
+    def test_it_is_not_counted_as_searched_and_runs_again_when_asked(self):
+        self._run(self.RULE_TOO_LONG, self.RAN_TO_ITS_END)
+        self.assertFalse(recover_ui._batch_completed(self.WRAPPED))
+        self.assertIs(self._run(self.RULE_TOO_LONG, self.RAN_TO_ITS_END),
+                      recover_ui.DID_NOT_FINISH)
+        self.assertNotIn("already searched", self.prose())
+
+    def test_the_screen_says_it_was_not_searched_in_full_and_where_to_read_why(self):
+        self._run(self.RULE_TOO_LONG, self.RULE_TOO_LONG, self.RULE_MALFORMED,
+                  self.RAN_TO_ITS_END)
+        self.assertIn("hashcat left part of this batch out, so it was not searched in full. "
+                      f"{recover_ui.DETAIL_LOG} has what hashcat said.", self.prose())
+
+    def test_each_of_hashcats_notices_counts(self):
+        for notice in (self.RULE_TOO_LONG, self.RULE_MALFORMED, self.MASK_TOO_LONG,
+                       self.MASK_OUT_OF_RANGE):
+            with self.subTest(notice=notice):
+                self.assertIs(self._run(notice, self.RAN_TO_ITS_END),
+                              recover_ui.DID_NOT_FINISH)
+
+    def test_a_notice_counts_where_it_follows_hashcats_key_prompt_on_the_line(self):
+        prompted = "[s]tatus [p]ause [b]ypass [c]heckpoint [f]inish [q]uit => Invalid mask length.\n"
+        self.assertIs(self._run(prompted, self.RAN_TO_ITS_END), recover_ui.DID_NOT_FINISH)
+
+    def test_the_notices_are_kept_in_the_detail_log(self):
+        self._run(self.RULE_TOO_LONG, self.RAN_TO_ITS_END)
+        self.assertIn("on line 2: ^a^b", Path(recover_ui.DETAIL_LOG).read_text())
+
+    def test_the_history_says_part_of_it_was_left_out(self):
+        self._run(self.RULE_TOO_LONG, self.RAN_TO_ITS_END)
+        self.said.clear()
+        recover_ui._show_history()
+        self.assertIn("hashcat left part of it out", self.prose())
+        self.assertNotIn("no match", self.prose())
+
+    def test_its_guesses_are_not_added_to_the_count_of_those_tried(self):
+        self._run(self.RULE_TOO_LONG, self.RAN_TO_ITS_END)
+        self.assertEqual(recover_ui.cumulative_tried(self._log()), 0)
+
+    def test_a_status_line_that_quotes_a_mask_reading_like_a_notice_is_no_notice(self):
+        quoting = ('{"progress":[54,54],"guess":{"guess_mask":"Invalid mask"},'
+                   '"devices":[]}\n')
+        self.assertIsNone(self._run(quoting))
+        self.assertIn("no match tried=54", self._log())
+
+    def test_a_password_found_with_a_rule_left_out_is_still_found(self):
+        found = self._run(self.RULE_TOO_LONG, "$multibit$1*aa*bb:hunter2\n", code=0)
+        self.assertEqual(found, "hunter2")
+
+    def test_a_batch_searched_in_full_is_still_a_no_match(self):
+        self.assertIsNone(self._run(self.RAN_TO_ITS_END))
+        self.assertTrue(recover_ui._batch_completed(self.WRAPPED))
+        self.assertNotIn("left out", self.prose())
+
+    def test_a_batch_hashcat_gave_up_on_is_still_reported_as_stopped(self):
+        found = self._run(self.RULE_MALFORMED, "No valid rules left.\n", code=255)
+        self.assertIs(found, recover_ui.DID_NOT_FINISH)
+        self.assertIn("hashcat stopped (code 255)", self.prose())
+        self.assertNotIn("left out", self.prose())
+
+
 class CrackedBatchRerunTests(FlowHarness):
     class _CrackPopen:
         def __init__(self, cmd, **kw):

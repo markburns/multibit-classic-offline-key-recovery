@@ -828,9 +828,33 @@ def _say_how_many_batches_hashcat_stopped(stopped):
         say(paint("  were not searched.", YELLOW) + f" {DETAIL_LOG} has what hashcat said.")
 
 
+_HASHCAT_LEFT_OUT = ("Cannot convert rule for use on", "Skipping invalid or unsupported rule",
+                     "Skipping mask '", "Invalid mask")
+
+
+def _says_hashcat_left_something_out(piece):
+    """True for a line in which hashcat says it has dropped a rule or a mask
+    and is going on without it. It ends such a batch as exhausted, with the
+    exit code of a batch it searched in full, so these lines are the one sign
+    that part of the batch was never tried. The words can follow hashcat's
+    key prompt on the line. Its status lines are JSON and quote the mask, so
+    no line of JSON is read as one of these.
+
+    The lines are not counted up for the person: hashcat 8.1.0 gives its
+    notice of a mask twice, and that notice does not say which mask."""
+    return not piece.startswith("{") and any(words in piece for words in _HASHCAT_LEFT_OUT)
+
+
+def _say_hashcat_left_part_out(out):
+    out(paint("  hashcat left part of this batch out, so it was not searched in full.",
+              YELLOW))
+    out(f"  {DETAIL_LOG} has what hashcat said.")
+
+
 class _NotFinished:
-    """What a batch returns when hashcat stopped before searching all of it.
-    It is no password, so it reads as false, and it is no "no match" either."""
+    """What a batch returns when hashcat did not search all of it: it stopped
+    early, or it ran to the end with part of the batch left out. It is no
+    password, so it reads as false, and it is no "no match" either."""
 
     def __bool__(self):
         return False
@@ -842,6 +866,11 @@ DID_NOT_FINISH = _NotFinished()
 # as something else: chunks and a mask run as a file of masks, and the file's
 # name says nothing about what was tried.
 _ASKED = "asked "
+
+# Begins the run-log line of a batch hashcat ran to its end with part of it
+# left out. It opens as a stopped batch's line does, so everything that reads
+# the log for what was searched takes it for a batch that was not.
+_STOPPED_SHORT = "stopped short"
 
 
 def _guesses_tried(searched, offset, count, every_mask_ran):
@@ -910,7 +939,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                interruptible=False, skip=None, quiet=False, on_progress=None):
     """Run one batch of password guesses. Return the cracked password, None
     when every guess was tried and none matched, or DID_NOT_FINISH when hashcat
-    stopped with an error.
+    stopped with an error or left part of the batch out.
 
     hashcat is chatty, which can look alarming. So we don't show its raw
     output. We ask it for a machine-readable status (--status-json), turn that
@@ -999,14 +1028,17 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
 
     def _consume(run_cmd):
         """Run hashcat once, stream its output, and return
-        (password, returncode, searched, measured, interrupted, base_pos).
-        base_pos is hashcat's restore point - the base-keyspace position in the
-        unit --skip wants (words for -a 0), not the amplified candidate count."""
+        (password, returncode, searched, measured, interrupted, base_pos,
+        left_out). base_pos is hashcat's restore point - the base-keyspace
+        position in the unit --skip wants (words for -a 0), not the amplified
+        candidate count. left_out says whether hashcat dropped a rule or a
+        mask on the way."""
         emit_progress("  setting up on your graphics card (a few seconds)...")
         password = None
         searched = 0
         base_pos = 0
         measured = 0.0
+        left_out = False
         detail = _DetailLog()
         detail.write(f"\n===== {stamp}  hashcat {' '.join(args)} =====\n")
         try:
@@ -1045,6 +1077,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
                             measured = max(measured, hs)
                         emit_progress(_progress_line(obj, count, offset))
                         continue
+                    left_out = left_out or _says_hashcat_left_something_out(piece)
                     if _names_the_hash(piece):
                         continue
                     detail.write(piece + "\n")
@@ -1066,16 +1099,16 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
             log("    stopped by you")
             if interruptible:
                 raise                   # let an unattended loop halt, not just this batch
-            return password, proc.returncode, searched, measured, True, base_pos
+            return password, proc.returncode, searched, measured, True, base_pos, left_out
         finally:
             try:
                 proc.stdout.close()
             except Exception:
                 pass
             detail.close()
-        return password, proc.returncode, searched, measured, False, base_pos
+        return password, proc.returncode, searched, measured, False, base_pos, left_out
 
-    password, rc, searched, measured, interrupted, base_pos = _consume(cmd)
+    password, rc, searched, measured, interrupted, base_pos, left_out = _consume(cmd)
 
     if resuming and not interrupted and password is None and rc != 1 and searched == 0:
         # hashcat's restore file pins the directory it was created in and jumps
@@ -1083,7 +1116,7 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
         # once finding nothing. Drop the stale restore and run from the start.
         restore_path(args).unlink(missing_ok=True)
         show(paint("  ⤸ couldn't pick up last time's progress - running this batch fresh", DIM))
-        password, rc, searched, measured, interrupted, base_pos = _consume(
+        password, rc, searched, measured, interrupted, base_pos, left_out = _consume(
             build_cmd(hashcat, given) + resume_flags(args, resumable))
 
     if interrupted:
@@ -1101,6 +1134,10 @@ def run_attack(hashcat, args, explain, count=None, confirm=True, example=None,
 
     if measured:         # learn this machine's real rate for the batch's class
         save_prefs(remember_rate(load_prefs(), args, measured))
+    if rc == 1 and left_out:
+        _say_hashcat_left_part_out(show)
+        log(f"    {_STOPPED_SHORT}, hashcat left part of the batch out tried={tried}")
+        return DID_NOT_FINISH
     if rc == 1:
         show(paint("  no match - next", DIM))
         log(f"    no match tried={tried}")
@@ -3091,6 +3128,8 @@ def _outcome_phrase(line):
         return "no match", DIM
     if "stopped by you" in low:
         return "you stopped this one", YELLOW
+    if low.startswith(_STOPPED_SHORT):
+        return "hashcat left part of it out", YELLOW
     if low.startswith("stopped"):
         return "hashcat stopped early", YELLOW
     return line, DIM

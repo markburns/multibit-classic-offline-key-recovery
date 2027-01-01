@@ -98,7 +98,11 @@ Nothing is sent anywhere.
 
   ============================================================
   First: work on a COPY of your .key file, never the original.
-  Working on a copy? Press Enter.
+  That file is the only thing that holds your coins. If the only copy is
+  lost, so are the coins, whatever password is found. I only read it, but
+  a wipe of my folder can delete a .key left inside it, and a disk can
+  fail. Keep the original on another drive or a USB stick you unplug.
+  Is the original .key safe somewhere else? [y/N] y
 
   The guessing needs no internet. If you need the password list I'll fetch
   it first, then tell you to disconnect before any guessing starts.

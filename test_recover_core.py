@@ -1,6 +1,7 @@
 """Tests for the trust-critical core in recover.py. Run: python3 -m unittest -v"""
 
 import base64
+import itertools
 import os
 import shutil
 import socket
@@ -2209,6 +2210,26 @@ class ShapeNeighboursTests(unittest.TestCase):
         node = ((self.CHUNK, self.COMMON), 0)
         self.assertIn(((self.COMMON, self.CHUNK), 0), self._nodes(node))
 
+    SYMBOLS = ("set", "s", 1, 2)
+
+    def test_swaps_each_pair_of_parts_that_sit_side_by_side(self):
+        nodes = self._nodes(((self.CHUNK, self.SYMBOLS, self.LIST), 0))
+        self.assertIn(((self.SYMBOLS, self.CHUNK, self.LIST), 0), nodes)
+        self.assertIn(((self.CHUNK, self.LIST, self.SYMBOLS), 0), nodes)
+
+    def test_every_order_of_three_parts_is_within_three_steps(self):
+        parts = (self.CHUNK, self.SYMBOLS, self.LIST)
+        reached = {(parts, 0)}
+        for _step in range(3):
+            reached |= {nb for node in reached for nb in self._nodes(node)}
+        orders = {segs for segs, radius in reached
+                  if radius == 0 and sorted(segs) == sorted(parts)}
+        self.assertEqual(orders, set(itertools.permutations(parts)))
+
+    def test_two_equal_parts_side_by_side_are_not_swapped(self):
+        node = ((self.CHUNK, self.CHUNK), 0)
+        self.assertNotIn(node, self._nodes(node))
+
     def test_allows_one_more_typo_when_there_is_a_chunk(self):
         node = ((self.CHUNK, self.COMMON), 0)
         self.assertIn(((self.CHUNK, self.COMMON), 1), self._nodes(node))
@@ -3668,6 +3689,107 @@ class WsTrailingsTests(unittest.TestCase):
     def test_length_one_only(self):
         self.assertEqual(sorted(recover.ws_trailings(1)),
                          sorted([b" ", b"\t", b"\r", b"\n"]))
+
+
+class ExportFaultsTests(unittest.TestCase):
+    def setUp(self):
+        from test_aes_cbc import encrypt_salted
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        self.path = os.path.join(folder, "wallet.key")
+        blob = encrypt_salted((TEST_WIF + " 2014-01-01T00:00:00Z\n").encode(), b"hunter2")
+        self.text = base64.encodebytes(blob)
+
+    def _faults(self, saved):
+        Path(self.path).write_bytes(saved)
+        return recover.export_faults(self.path)
+
+    def test_an_export_as_multibit_wrote_it_has_none(self):
+        self.assertEqual(self._faults(self.text), (0, 0))
+
+    def test_one_saved_again_by_an_editor_has_none(self):
+        flat = self.text.decode("ascii")
+        for saved in (b"\xef\xbb\xbf" + self.text, flat.encode("utf-16"),
+                      flat.replace("\n", "\r\n").encode()):
+            self.assertEqual(self._faults(saved), (0, 0), saved[:6])
+
+    def test_every_length_multibit_could_write_has_none(self):
+        from test_aes_cbc import encrypt_salted
+        for length in range(1, 50):
+            blob = encrypt_salted(b"x" * length, b"hunter2")
+            self.assertEqual(self._faults(base64.b64encode(blob)), (0, 0), length)
+
+    def test_one_cut_short_ends_partway_through_a_block(self):
+        flat = b"".join(self.text.split())
+        stray, left_over = self._faults(flat[:-9])
+        self.assertEqual(stray, 0)
+        self.assertGreater(left_over, 0)
+
+    def test_characters_base64_never_holds_are_counted(self):
+        flat = b"".join(self.text.split())
+        stray, _left_over = self._faults(flat[:70] + b"*?" + flat[72:])
+        self.assertEqual(stray, 2)
+
+    def test_padding_anywhere_but_the_end_is_stray(self):
+        flat = b"".join(self.text.split())
+        stray, _left_over = self._faults(flat[:70] + b"=" + flat[71:])
+        self.assertEqual(stray, 1)
+
+
+class WhatSurvivesOfADamagedExportTests(unittest.TestCase):
+    FIRST = TEST_WIF
+    SECOND = "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn"
+    PASSWORD = "hunter2"
+
+    def setUp(self):
+        from test_aes_cbc import encrypt_salted
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        self.path = os.path.join(folder, "wallet.key")
+        export = (f"# KEEP YOUR PRIVATE KEYS SAFE !\n{self.FIRST} 2014-01-01T00:00:00Z\n"
+                  f"{self.SECOND} 2014-01-02T00:00:00Z\n")
+        self.blob = encrypt_salted(export.encode(), self.PASSWORD.encode())
+
+    def _saved(self, blob_or_text):
+        text = (base64.b64encode(blob_or_text).decode()
+                if isinstance(blob_or_text, bytes) else blob_or_text)
+        Path(self.path).write_text(text)
+        return self.path
+
+    def test_a_ruined_ending_keeps_the_key_before_it(self):
+        path = self._saved(self.blob[:-48] + bytes(48))
+        self.assertEqual(recover.decrypt_best(path, self.PASSWORD), (None, None))
+        text, used = recover.decrypt_what_survives(path, self.PASSWORD)
+        self.assertEqual(recover.wif_keys(text)[0], [self.FIRST])
+        self.assertEqual(used, self.PASSWORD.encode())
+
+    def test_a_file_cut_short_keeps_the_key_before_the_cut(self):
+        whole = base64.b64encode(self.blob).decode()
+        path = self._saved(whole[:-80])
+        self.assertEqual(recover.decrypt_best(path, self.PASSWORD), (None, None))
+        text, _used = recover.decrypt_what_survives(path, self.PASSWORD)
+        self.assertEqual(recover.wif_keys(text)[0], [self.FIRST])
+
+    def test_a_ruined_last_block_that_held_no_key_loses_none(self):
+        text, _used = recover.decrypt_what_survives(
+            self._saved(self.blob[:-16] + bytes(16)), self.PASSWORD)
+        self.assertEqual(recover.wif_keys(text)[0], [self.FIRST, self.SECOND])
+
+    def test_a_wrong_password_saves_nothing(self):
+        path = self._saved(self.blob[:-48] + bytes(48))
+        self.assertEqual(recover.decrypt_what_survives(path, "hunter3"), (None, None))
+
+    def test_a_trailing_space_in_the_password_is_still_tried(self):
+        from test_aes_cbc import encrypt_salted
+        blob = encrypt_salted((self.FIRST + "\n" + self.SECOND + "\n").encode(), b"hunter2 ")
+        path = self._saved(blob[:-16] + bytes(16))
+        text, used = recover.decrypt_what_survives(path, self.PASSWORD)
+        self.assertEqual(recover.wif_keys(text)[0], [self.FIRST])
+        self.assertEqual(used, b"hunter2 ")
+
+    def test_an_intact_export_gives_every_key(self):
+        text, _used = recover.decrypt_what_survives(self._saved(self.blob), self.PASSWORD)
+        self.assertEqual(recover.wif_keys(text)[0], [self.FIRST, self.SECOND])
 
 
 class DecryptStrippedRoundTripTests(unittest.TestCase):

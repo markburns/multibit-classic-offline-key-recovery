@@ -9,6 +9,7 @@ import base64
 import builtins
 import contextlib
 import io
+import itertools
 import os
 import re
 import shutil
@@ -225,6 +226,18 @@ class CompileBuiltTests(unittest.TestCase):
         self.assertEqual(set(os.listdir(".")), before)       # nothing written
         self.assertEqual(size, recover_ui._node_plan(node, fr, wl)["size"])
         self.assertEqual(cls, "rules")
+
+    def test_every_order_of_chunk_symbols_and_word_is_sized_as_it_compiles(self):
+        self._in_tmp()
+        Path("frags-bases.txt").write_text("ab\n")
+        fr = self._f("frags.txt", ["ab"])
+        wl = self._f("words.txt", ["x", "y", "z"])
+        chunks = len(recover_core.expand_fragments(["ab"], [""]))
+        for parts in itertools.permutations((("chunks",), ("set", "s", 1, 1), ("list",))):
+            with self.subTest(parts=parts):
+                size, _cls = recover_ui._node_cost((parts, 0), fr, wl)
+                self.assertEqual(size, chunks * 33 * 3)
+                self.assertEqual(size, recover_ui._node_plan((parts, 0), fr, wl)["size"])
 
     def test_a_shape_hashcat_cannot_run_is_forever(self):
         self._in_tmp()

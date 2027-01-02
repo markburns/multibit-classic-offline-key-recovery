@@ -7,7 +7,15 @@ It walks through four steps and explains each one as it goes:
 1. **Reads your `.key` file** and turns it into a short "hash" that hashcat can
    test guesses against. (A salt and the first 32 bytes of the encrypted file.
    There is no password in it, but keep it private: once the password is known,
-   those bytes give away most of your first private key.)
+   those bytes give away most of your first private key.) It also says whether
+   the file looks whole: the right length, and no characters a `.key` export
+   never holds. That is as far as a check can go without the password. A file
+   that fails it is still searched, and once the password is found the tool
+   shows every key that still decrypts and passes its checksum. Gary Rowe of
+   the MultiBit project described reading a damaged file that way
+   [in 2017](https://github.com/Multibit-Legacy/multibit/issues/620#issuecomment-310387482).
+   Nobody has reported such a file, and this mends no fault in MultiBit: it
+   keeps the tool from throwing away good keys over a bad ending.
 2. **Gets the `rockyou` list**: 14 million real passwords that leaked in 2009,
    the standard starting point. It can download and verify it, or use a copy you
    already have.
@@ -159,6 +167,10 @@ Path to your .key file: demo-wallet.key
   hashcat needs to test guesses against. There's no password in it.
   Keep it as private as the .key file all the same. Once the password
   is known, those 32 bytes give away most of your first private key.
+
+  The file is a whole number of blocks and holds no stray characters,
+  which is all I can check without the password. A changed character
+  inside the encrypted part would look the same as a right one.
   Press Enter for the next step.
 
 ================================================================

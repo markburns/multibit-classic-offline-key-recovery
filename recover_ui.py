@@ -531,6 +531,26 @@ def _say_the_export_has_no_password():
     say("  move them, starting from the step that puts the key into a wallet.")
 
 
+def _say_what_the_file_looks_like(key_path):
+    stray, left_over = export_faults(key_path)
+    say()
+    if not stray and not left_over:
+        say("  The file is a whole number of blocks and holds no stray characters,")
+        say("  which is all I can check without the password. A changed character")
+        say("  inside the encrypted part would look the same as a right one.")
+        return
+    say(paint("  This file looks damaged.", YELLOW))
+    if stray:
+        say(f"  It holds {stray} character{'' if stray == 1 else 's'} "
+            "that a .key export never has.")
+    if left_over:
+        say("  It ends partway through a block, as a file that was cut short does.")
+    say("  The search still works: it reads only the start of the file, and that")
+    say("  part is here. Once the password is found I'll show every key that")
+    say("  still decrypts. A key from the damaged part may be missing, so use")
+    say("  another copy of this file if you have one.")
+
+
 def do_hash_step():
     banner("Step 1 of 4:  read your wallet .key file")
     say(text("step1-key"))
@@ -562,6 +582,7 @@ def do_hash_step():
         say("  hashcat needs to test guesses against. There's no password in it.")
         say("  Keep it as private as the .key file all the same. Once the password")
         say("  is known, those 32 bytes give away most of your first private key.")
+        _say_what_the_file_looks_like(key_path)
         _remember_key_path(key_path)
         return key_path
 
@@ -1223,7 +1244,15 @@ def _safe_secret(value):
     return "".join(out), had_escapes
 
 
-def _print_wif(text_out):
+def _say_the_ending_was_lost():
+    say()
+    say(paint("  The end of this .key file is damaged or cut off, so not all of it", YELLOW))
+    say(paint("  decrypted. The keys above are the ones that came through whole.", YELLOW))
+    say("  A key from the damaged part may be missing. If the sweep finds fewer")
+    say("  coins than you expect, look for an older copy of the file.")
+
+
+def _print_wif(text_out, ending_lost=False):
     say()
     say("  Your private key(s) - WIF format, starting L/K/5.")
     say(paint("  ON SCREEN ONLY, not saved. It goes into a wallet on this offline machine:", RED))
@@ -1231,7 +1260,9 @@ def _print_wif(text_out):
     keys, others = wif_keys(text_out)
     for key in keys:
         say("    " + paint(key, BOLD, GREEN))
-    if others:
+    if ending_lost:
+        _say_the_ending_was_lost()
+    elif others:
         say()
         left_out = ("1 other line in the file is not a valid key, so it is not shown."
                     if others == 1 else
@@ -1524,7 +1555,17 @@ class _SecretOnScreen:
         return False
 
 
-def _show_key_and_guide(wif, pw=None):
+def _unlocked(key_path, pw):
+    """(the export's text, the password bytes that opened it, whether its
+    ending was lost), or (None, None, False) when the password opens nothing."""
+    wif, used = decrypt_best(key_path, pw)
+    if wif:
+        return wif, used, False
+    wif, used = decrypt_what_survives(key_path, pw)
+    return wif, used, bool(wif)
+
+
+def _show_key_and_guide(wif, pw=None, ending_lost=False):
     """Show the WIF for as long as it takes to put it into an offline wallet,
     wipe it, then walk the signing and the broadcast one step at a time. Those
     later steps need only the address and files that hold no secret, so the key
@@ -1536,7 +1577,7 @@ def _show_key_and_guide(wif, pw=None):
     with _SecretOnScreen():
         if pw:
             _print_password(pw)
-        _print_wif(wif)
+        _print_wif(wif, ending_lost)
         import_walkthrough()
     paper_checked = bool(pw) and _check_the_paper(pw)
     sign_walkthrough()
@@ -1690,15 +1731,18 @@ def reveal_standalone():
     if not pw:
         say("  No password given - nothing to do.")
         return
-    wif, _used = decrypt_best(key_path, pw)
+    wif, _used, ending_lost = _unlocked(key_path, pw)
     if not wif:
         say("  Couldn't decrypt. Check the password character for character, and")
         say("  that this is the right .key file.")
         say("  Check the keyboard layout too: the password is hidden as you type,")
         say("  and this machine may not type what your keys show. Tails starts with a")
         say("  US layout unless you pick another on its welcome screen.")
+        if any(export_faults(key_path)):
+            say("  This .key file is damaged too, so even the right password may find")
+            say("  no whole key in it. Try another copy of the file if you have one.")
         return
-    _show_key_and_guide(wif)
+    _show_key_and_guide(wif, ending_lost=ending_lost)
 
 
 ELECTRUM_SIGNATURE_GUIDE = "https://electrum.readthedocs.io/en/latest/gpg-check.html"
@@ -1819,14 +1863,19 @@ def reveal_here(pw):
     if not camera_warning("your PASSWORD and PRIVATE KEY (they control the coins)"):
         say("  Okay - not showing it. Come back from the menu when the screen's private.")
         return
-    wif, used = decrypt_best(key_path, pw)
+    wif, used, ending_lost = _unlocked(key_path, pw)
+    if not wif and any(export_faults(key_path)):
+        say("  The password is right, but this .key file is damaged and no key in it")
+        say("  decrypts whole. Look for another copy of the file: the same password")
+        say("  opens it.")
+        return
     if not wif:
         say("  Couldn't unlock the key (wrong password, or wrong .key file).")
         return
     if used != pw.encode("utf-8", "surrogateescape"):
         say(paint("  (your password had an invisible trailing character, or one "
                   "MultiBit stored specially; the key below already accounts for it)", DIM))
-    _show_key_and_guide(wif, pw)
+    _show_key_and_guide(wif, pw, ending_lost)
 
 
 def handoff_to_tails(pw):

@@ -714,7 +714,7 @@ __all__ = [
     "SMALL_BASE", "MALWARE_PHRASE", "THANKS_CONTACT", "REPO_URL", "CHARSET_SIZES", "SET_TOKEN", "SET_SIZE",
     "SET_NAME", "SAMPLE_TAIL", "SET_CHARS", "AFFIX_CAP", "LINE_CAP", "_SYMBOLS",
     "read_pinned_checksum", "resolve_tool", "_inside_workdir", "platform_label", "_wants_ignore_opencl",
-    "backend_flags", "extract_hash", "sha256_of", "_safe_extract", "download_file", "_require_https", "unsafe_hashcat_args",
+    "backend_flags", "extract_hash", "export_faults", "sha256_of", "_safe_extract", "download_file", "_require_https", "unsafe_hashcat_args",
     "SEARCH_LONG_OPTIONS", "SEARCH_SHORT_FLAGS", "SEARCH_SHORT_VALUED",
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate", "as_it_was_typed",
     "LAYOUT_CHUNKS", "LAYOUT_CHUNKS_TYPED", "LAYOUT_WORDS", "write_retyped_list",
@@ -951,6 +951,22 @@ def extract_hash(key_path):
     salt = data[8:16].hex()               # 8-byte salt
     ciphertext = data[16:48].hex()        # first 32 bytes of ciphertext
     return f"$multibit$1*{salt}*{ciphertext}"
+
+
+_BASE64_CHARACTERS = frozenset((string.ascii_letters + string.digits + "+/").encode("ascii"))
+
+
+def export_faults(key_path):
+    """What can be seen to be wrong with an encrypted export without its
+    password: (characters base64 never holds, bytes left over after the last
+    whole 16-byte block). (0, 0) for a file that looks whole. That is all
+    there is to see: encrypted bytes look random whatever they are, so a
+    changed character that is still base64 shows nothing, and neither does a
+    file cut off exactly where a block ends."""
+    body = b"".join(read_key_export(key_path).split()).rstrip(b"=")
+    kept = [byte for byte in body if byte in _BASE64_CHARACTERS]
+    decoded_length = len(kept) * 3 // 4
+    return len(body) - len(kept), (decoded_length - 16) % 16
 
 
 def sha256_of(path):

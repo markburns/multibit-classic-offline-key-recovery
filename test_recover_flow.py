@@ -414,6 +414,20 @@ class RevealTests(FlowHarness):
         recover_ui.reveal_standalone()
         self.assertNotIn("damaged or cut off", self.prose())
 
+    def test_a_bad_decrypt_of_a_damaged_file_says_the_file_is_damaged(self):
+        Path("w.key").write_text("x")
+        self.patch("clean_path", lambda s: "w.key")
+        self.patch("camera_warning", lambda what: True)
+        self.patch("decrypt_best", lambda p, pw: (None, None))
+        self.patch("export_faults", lambda k: (2, 0))
+        self.drive(["w.key", "wrongpw"])
+        recover_ui.reveal_standalone()
+        prose = self.prose()
+        self.assertIn("Couldn't decrypt", prose)
+        self.assertIn("This .key file is damaged", prose)
+        for line in self.screen().splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
     def test_a_bad_decrypt_names_the_keyboard_layout(self):
         Path("w.key").write_text("x")
         self.patch("clean_path", lambda s: "w.key")
@@ -1781,6 +1795,34 @@ class WinRevealTests(FlowHarness):
         self.assertIn("damaged or cut off", self.prose())
         self.assertNotIn("Couldn't unlock", screen)
 
+    def test_a_damaged_file_with_no_whole_key_left_is_not_blamed_on_the_password(self):
+        Path("w.key").write_text("x")
+        self.patch("_saved_key_path", lambda: "w.key")
+        self.patch("decrypt_best", lambda k, pw: (None, None))
+        self.patch("decrypt_what_survives", lambda k, pw: (None, None))
+        self.patch("export_faults", lambda k: (0, 5))
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
+        recover_ui.reveal_here("SECRETPW123")
+        prose = self.prose()
+        self.assertIn("The password is right", prose)
+        self.assertIn("no key in it decrypts whole", prose)
+        self.assertIn("another copy", prose)
+        self.assertNotIn("wrong password", prose)
+        for line in self.screen().splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
+    def test_a_whole_file_that_will_not_open_is_still_put_to_the_password_or_file(self):
+        Path("w.key").write_text("x")
+        self.patch("_saved_key_path", lambda: "w.key")
+        self.patch("decrypt_best", lambda k, pw: (None, None))
+        self.patch("decrypt_what_survives", lambda k, pw: (None, None))
+        self.patch("export_faults", lambda k: (0, 0))
+        self.patch("camera_warning", lambda what: True)
+        self.drive([])
+        recover_ui.reveal_here("SECRETPW123")
+        self.assertIn("wrong password, or wrong .key file", self.prose())
+
     def test_no_separator_is_drawn_with_nothing_under_it(self):
         Path("w.key").write_text("x")
         self.patch("_saved_key_path", lambda: "w.key")
@@ -1948,6 +1990,42 @@ class HashStepTests(FlowHarness):
         self.drive(["w.key"])
         recover_ui.do_hash_step()
         return self.screen()
+
+    def _prose_after_reading(self, export_text):
+        Path("w.key").write_bytes(export_text)
+        self.patch("text", lambda name: "")
+        self.patch("path_hint", lambda: None)
+        self.drive(["w.key"])
+        recover_ui.do_hash_step()
+        for line in self.screen().splitlines():
+            if "$multibit$" not in line:
+                self.assertLessEqual(len(line), 80, line)
+        return self.prose()
+
+    def _an_export(self):
+        from test_aes_cbc import encrypt_salted
+        return base64.b64encode(encrypt_salted(
+            (FORGED_KEY + " 2014-01-01T00:00:00Z\n").encode(), b"hunter2"))
+
+    def test_a_whole_file_is_said_to_look_whole_and_how_far_that_goes(self):
+        prose = self._prose_after_reading(self._an_export())
+        self.assertIn("a whole number of blocks", prose)
+        self.assertIn("all I can check without the password", prose)
+        self.assertNotIn("looks damaged", prose)
+
+    def test_a_file_cut_short_is_read_all_the_same_and_called_damaged(self):
+        prose = self._prose_after_reading(self._an_export()[:-9])
+        self.assertIn("looks damaged", prose)
+        self.assertIn("ends partway through a block", prose)
+        self.assertIn("The search still works", prose)
+        self.assertIn("another copy", prose)
+        self.assertTrue(Path("hash.txt").exists())
+
+    def test_stray_characters_are_counted_out_loud(self):
+        export = self._an_export()
+        prose = self._prose_after_reading(export[:70] + b"*" + export[71:])
+        self.assertIn("looks damaged", prose)
+        self.assertIn("1 character that a .key export never has", prose)
 
     def _turned_away(self, content):
         Path("w.key").write_bytes(content)

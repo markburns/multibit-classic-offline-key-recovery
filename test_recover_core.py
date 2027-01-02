@@ -3691,6 +3691,51 @@ class WsTrailingsTests(unittest.TestCase):
                          sorted([b" ", b"\t", b"\r", b"\n"]))
 
 
+class ExportFaultsTests(unittest.TestCase):
+    def setUp(self):
+        from test_aes_cbc import encrypt_salted
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        self.path = os.path.join(folder, "wallet.key")
+        blob = encrypt_salted((TEST_WIF + " 2014-01-01T00:00:00Z\n").encode(), b"hunter2")
+        self.text = base64.encodebytes(blob)
+
+    def _faults(self, saved):
+        Path(self.path).write_bytes(saved)
+        return recover.export_faults(self.path)
+
+    def test_an_export_as_multibit_wrote_it_has_none(self):
+        self.assertEqual(self._faults(self.text), (0, 0))
+
+    def test_one_saved_again_by_an_editor_has_none(self):
+        flat = self.text.decode("ascii")
+        for saved in (b"\xef\xbb\xbf" + self.text, flat.encode("utf-16"),
+                      flat.replace("\n", "\r\n").encode()):
+            self.assertEqual(self._faults(saved), (0, 0), saved[:6])
+
+    def test_every_length_multibit_could_write_has_none(self):
+        from test_aes_cbc import encrypt_salted
+        for length in range(1, 50):
+            blob = encrypt_salted(b"x" * length, b"hunter2")
+            self.assertEqual(self._faults(base64.b64encode(blob)), (0, 0), length)
+
+    def test_one_cut_short_ends_partway_through_a_block(self):
+        flat = b"".join(self.text.split())
+        stray, left_over = self._faults(flat[:-9])
+        self.assertEqual(stray, 0)
+        self.assertGreater(left_over, 0)
+
+    def test_characters_base64_never_holds_are_counted(self):
+        flat = b"".join(self.text.split())
+        stray, _left_over = self._faults(flat[:70] + b"*?" + flat[72:])
+        self.assertEqual(stray, 2)
+
+    def test_padding_anywhere_but_the_end_is_stray(self):
+        flat = b"".join(self.text.split())
+        stray, _left_over = self._faults(flat[:70] + b"=" + flat[71:])
+        self.assertEqual(stray, 1)
+
+
 class WhatSurvivesOfADamagedExportTests(unittest.TestCase):
     FIRST = TEST_WIF
     SECOND = "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn"

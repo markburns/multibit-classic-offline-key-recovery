@@ -531,6 +531,26 @@ def _say_the_export_has_no_password():
     say("  move them, starting from the step that puts the key into a wallet.")
 
 
+def _say_what_the_file_looks_like(key_path):
+    stray, left_over = export_faults(key_path)
+    say()
+    if not stray and not left_over:
+        say("  The file is a whole number of blocks and holds no stray characters,")
+        say("  which is all I can check without the password. A changed character")
+        say("  inside the encrypted part would look the same as a right one.")
+        return
+    say(paint("  This file looks damaged.", YELLOW))
+    if stray:
+        say(f"  It holds {stray} character{'' if stray == 1 else 's'} "
+            "that a .key export never has.")
+    if left_over:
+        say("  It ends partway through a block, as a file that was cut short does.")
+    say("  The search still works: it reads only the start of the file, and that")
+    say("  part is here. Once the password is found I'll show every key that")
+    say("  still decrypts. A key from the damaged part may be missing, so use")
+    say("  another copy of this file if you have one.")
+
+
 def do_hash_step():
     banner("Step 1 of 4:  read your wallet .key file")
     say(text("step1-key"))
@@ -562,6 +582,7 @@ def do_hash_step():
         say("  hashcat needs to test guesses against. There's no password in it.")
         say("  Keep it as private as the .key file all the same. Once the password")
         say("  is known, those 32 bytes give away most of your first private key.")
+        _say_what_the_file_looks_like(key_path)
         _remember_key_path(key_path)
         return key_path
 
@@ -1717,6 +1738,9 @@ def reveal_standalone():
         say("  Check the keyboard layout too: the password is hidden as you type,")
         say("  and this machine may not type what your keys show. Tails starts with a")
         say("  US layout unless you pick another on its welcome screen.")
+        if any(export_faults(key_path)):
+            say("  This .key file is damaged too, so even the right password may find")
+            say("  no whole key in it. Try another copy of the file if you have one.")
         return
     _show_key_and_guide(wif, ending_lost=ending_lost)
 
@@ -1840,6 +1864,11 @@ def reveal_here(pw):
         say("  Okay - not showing it. Come back from the menu when the screen's private.")
         return
     wif, used, ending_lost = _unlocked(key_path, pw)
+    if not wif and any(export_faults(key_path)):
+        say("  The password is right, but this .key file is damaged and no key in it")
+        say("  decrypts whole. Look for another copy of the file: the same password")
+        say("  opens it.")
+        return
     if not wif:
         say("  Couldn't unlock the key (wrong password, or wrong .key file).")
         return

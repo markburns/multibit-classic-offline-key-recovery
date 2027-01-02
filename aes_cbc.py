@@ -220,3 +220,22 @@ def decrypt_salted(blob, password):
         return _pkcs7_unpad(aes_cbc_decrypt(ciphertext, key, iv))
     except (InvalidPadding, ValueError):
         return None
+
+
+def decrypt_salted_blocks(blob, password):
+    """Decrypt what can be decrypted of a `Salted__` blob whose end is damaged
+    or cut off: every whole 16-byte block, with the padding stripped only
+    where it is valid. CBC needs nothing but the key and the block before, so
+    a ruined block costs itself and the one after it and no more. Returns the
+    plaintext bytes, or None if it isn't a Salted__ blob or holds no whole
+    block. It cannot tell a wrong password from damage: the caller has to
+    check what comes back."""
+    if len(blob) < 32 or blob[:8] != b"Salted__":
+        return None
+    whole = blob[16:len(blob) - (len(blob) - 16) % 16]
+    key, iv = evp_bytes_to_key(password, blob[8:16], 32, 16)
+    padded = aes_cbc_decrypt(whole, key, iv)
+    try:
+        return _pkcs7_unpad(padded)
+    except InvalidPadding:
+        return padded

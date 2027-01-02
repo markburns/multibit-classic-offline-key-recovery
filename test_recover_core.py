@@ -3691,6 +3691,62 @@ class WsTrailingsTests(unittest.TestCase):
                          sorted([b" ", b"\t", b"\r", b"\n"]))
 
 
+class WhatSurvivesOfADamagedExportTests(unittest.TestCase):
+    FIRST = TEST_WIF
+    SECOND = "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn"
+    PASSWORD = "hunter2"
+
+    def setUp(self):
+        from test_aes_cbc import encrypt_salted
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        self.path = os.path.join(folder, "wallet.key")
+        export = (f"# KEEP YOUR PRIVATE KEYS SAFE !\n{self.FIRST} 2014-01-01T00:00:00Z\n"
+                  f"{self.SECOND} 2014-01-02T00:00:00Z\n")
+        self.blob = encrypt_salted(export.encode(), self.PASSWORD.encode())
+
+    def _saved(self, blob_or_text):
+        text = (base64.b64encode(blob_or_text).decode()
+                if isinstance(blob_or_text, bytes) else blob_or_text)
+        Path(self.path).write_text(text)
+        return self.path
+
+    def test_a_ruined_ending_keeps_the_key_before_it(self):
+        path = self._saved(self.blob[:-48] + bytes(48))
+        self.assertEqual(recover.decrypt_best(path, self.PASSWORD), (None, None))
+        text, used = recover.decrypt_what_survives(path, self.PASSWORD)
+        self.assertEqual(recover.wif_keys(text)[0], [self.FIRST])
+        self.assertEqual(used, self.PASSWORD.encode())
+
+    def test_a_file_cut_short_keeps_the_key_before_the_cut(self):
+        whole = base64.b64encode(self.blob).decode()
+        path = self._saved(whole[:-80])
+        self.assertEqual(recover.decrypt_best(path, self.PASSWORD), (None, None))
+        text, _used = recover.decrypt_what_survives(path, self.PASSWORD)
+        self.assertEqual(recover.wif_keys(text)[0], [self.FIRST])
+
+    def test_a_ruined_last_block_that_held_no_key_loses_none(self):
+        text, _used = recover.decrypt_what_survives(
+            self._saved(self.blob[:-16] + bytes(16)), self.PASSWORD)
+        self.assertEqual(recover.wif_keys(text)[0], [self.FIRST, self.SECOND])
+
+    def test_a_wrong_password_saves_nothing(self):
+        path = self._saved(self.blob[:-48] + bytes(48))
+        self.assertEqual(recover.decrypt_what_survives(path, "hunter3"), (None, None))
+
+    def test_a_trailing_space_in_the_password_is_still_tried(self):
+        from test_aes_cbc import encrypt_salted
+        blob = encrypt_salted((self.FIRST + "\n" + self.SECOND + "\n").encode(), b"hunter2 ")
+        path = self._saved(blob[:-16] + bytes(16))
+        text, used = recover.decrypt_what_survives(path, self.PASSWORD)
+        self.assertEqual(recover.wif_keys(text)[0], [self.FIRST])
+        self.assertEqual(used, b"hunter2 ")
+
+    def test_an_intact_export_gives_every_key(self):
+        text, _used = recover.decrypt_what_survives(self._saved(self.blob), self.PASSWORD)
+        self.assertEqual(recover.wif_keys(text)[0], [self.FIRST, self.SECOND])
+
+
 class DecryptStrippedRoundTripTests(unittest.TestCase):
     """A password MultiBit stored with its high bytes stripped round-trips only
     when the exact stripped bytes reach the decryptor. The test .key is built in

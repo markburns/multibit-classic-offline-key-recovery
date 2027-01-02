@@ -719,7 +719,7 @@ __all__ = [
     "zero_swaps", "expand_fragments", "MULTIBIT_WORDLIST", "multibit_truncate", "as_it_was_typed",
     "LAYOUT_CHUNKS", "LAYOUT_CHUNKS_TYPED", "LAYOUT_WORDS", "write_retyped_list",
     "number_row_keys", "symbol_keys", "keys_as_stored_hex", "keyboards_of_this_computer",
-    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best", "bytes_from_shown", "password_bytes_to_try",
+    "has_non_ascii", "write_truncated_wordlist", "looks_like_wif", "wif_checksum_ok", "wif_keys", "confirmed_wif", "decode_plain", "decrypt_best", "decrypt_what_survives", "bytes_from_shown", "password_bytes_to_try",
     "bytes_a_found_password_may_open_with",
     "WS_CHARSET_HEX", "ws_trailings",
     "log", "AS_TYPED", "read_run_log", "run_log_lines", "batch_started_on", "load_prefs", "save_prefs",
@@ -3294,7 +3294,17 @@ def compile_shape(segments, wordfile, n_words):
     return plans, None
 
 
-def decrypt_to_wif(key_path, pw, pw_bytes=None):
+def _as_much_as_decodes(b64):
+    """The bytes of base64 text whose end is cut off or spoiled: a cut leaves a
+    last group short of its four characters, and that group is dropped."""
+    try:
+        return base64.b64decode(b64)
+    except ValueError:
+        kept = b64.rstrip(b"=")
+        return base64.b64decode(kept[:len(kept) - len(kept) % 4])
+
+
+def decrypt_to_wif(key_path, pw, pw_bytes=None, damaged=False):
     """Decrypt the .key to its private-key text, on screen only. Return text or None.
 
     The AES step is done in pure Python (aes_cbc.decrypt_salted), so there is no
@@ -3306,13 +3316,19 @@ def decrypt_to_wif(key_path, pw, pw_bytes=None):
     pw's UTF-8 form - needed for a password MultiBit stored with its high bytes
     stripped (see multibit_truncate), and for the exact bytes a found password
     carried through surrogateescape.
+
+    damaged asks for what can be read of an export whose end is cut off or
+    spoiled (aes_cbc.decrypt_salted_blocks). That gives back text for a wrong
+    password too, so the caller has to check it for real keys.
     """
+    decode, decrypt = ((_as_much_as_decodes, aes_cbc.decrypt_salted_blocks) if damaged
+                       else (base64.b64decode, aes_cbc.decrypt_salted))
     try:
-        blob = base64.b64decode(b"".join(read_key_export(key_path).split()))
+        blob = decode(b"".join(read_key_export(key_path).split()))
     except Exception:
         return None
     secret = pw_bytes if pw_bytes is not None else pw.encode("utf-8", "surrogateescape")
-    plaintext = aes_cbc.decrypt_salted(blob, secret)
+    plaintext = decrypt(blob, secret)
     if plaintext is None:
         return None
     text = plaintext.decode("utf-8", "replace")
@@ -3389,8 +3405,22 @@ def decrypt_best(key_path, pw):
     An ordinary password decrypts on the first try, so the extra attempts only run
     when the plain one fails - they never change a clean result. Success is the
     Base58Check test (confirmed_wif), not just the WIF shape."""
+    return _first_to_hold_a_key(key_path, pw, damaged=False)
+
+
+def decrypt_what_survives(key_path, pw):
+    """decrypt_best for an export whose end is cut off or spoiled: the text of
+    every block that still decrypts, for the first of the password's byte
+    strings to give a checksum-valid key. hashcat tests a guess against the
+    start of the file only, so it finds the password of such an export, and
+    decrypt_best then refuses the whole file for its bad ending. Returns
+    (text, pw_bytes_used), or (None, None) when no key comes through."""
+    return _first_to_hold_a_key(key_path, pw, damaged=True)
+
+
+def _first_to_hold_a_key(key_path, pw, damaged):
     for candidate in password_bytes_to_try(pw):
-        wif = decrypt_to_wif(key_path, pw, pw_bytes=candidate)
+        wif = decrypt_to_wif(key_path, pw, pw_bytes=candidate, damaged=damaged)
         if confirmed_wif(wif):
             return wif, candidate
     return None, None

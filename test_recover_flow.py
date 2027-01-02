@@ -387,6 +387,33 @@ class RevealTests(FlowHarness):
         recover_ui.reveal_standalone()
         self.assertIn("Couldn't decrypt", self.screen())
 
+    def test_a_file_with_a_damaged_ending_shows_the_keys_that_came_through(self):
+        Path("w.key").write_text("x")
+        self.patch("clean_path", lambda s: "w.key")
+        self.patch("camera_warning", lambda what: True)
+        self.patch("sign_walkthrough", lambda: None)
+        self.patch("decrypt_best", lambda p, pw: (None, None))
+        self.patch("decrypt_what_survives", lambda p, pw: (FORGED_KEY + "\n\x00garbage", b""))
+        self.drive(["w.key", "hunter2"])
+        recover_ui.reveal_standalone()
+        screen = self.screen()
+        self.assertIn(FORGED_KEY, screen)
+        self.assertIn("damaged or cut off", self.prose())
+        self.assertNotIn("Couldn't decrypt", screen)
+        for line in screen.splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
+    def test_an_intact_file_is_not_called_damaged(self):
+        Path("w.key").write_text("x")
+        self.patch("clean_path", lambda s: "w.key")
+        self.patch("camera_warning", lambda what: True)
+        self.patch("sign_walkthrough", lambda: None)
+        self.patch("decrypt_best", lambda p, pw: (FORGED_KEY, b""))
+        self.patch("decrypt_what_survives", lambda p, pw: self.fail("not needed"))
+        self.drive(["w.key", "hunter2"])
+        recover_ui.reveal_standalone()
+        self.assertNotIn("damaged or cut off", self.prose())
+
     def test_a_bad_decrypt_names_the_keyboard_layout(self):
         Path("w.key").write_text("x")
         self.patch("clean_path", lambda s: "w.key")
@@ -1738,6 +1765,21 @@ class WinRevealTests(FlowHarness):
         screen = self.screen()
         self.assertIn("SECRETPW123", screen)            # the password they hunted for
         self.assertIn(FORGED_KEY, screen)         # and the WIF to sweep with
+
+    def test_a_found_password_opens_a_file_with_a_damaged_ending(self):
+        Path("w.key").write_text("x")
+        self.patch("_saved_key_path", lambda: "w.key")
+        self.patch("decrypt_best", lambda k, pw: (None, None))
+        self.patch("decrypt_what_survives",
+                   lambda k, pw: (FORGED_KEY + "\n\x00garbage", b"SECRETPW123"))
+        self.patch("camera_warning", lambda what: True)
+        self.patch("sign_walkthrough", lambda: None)
+        self.drive([])
+        recover_ui.win("SECRETPW123")
+        screen = self.screen()
+        self.assertIn(FORGED_KEY, screen)
+        self.assertIn("damaged or cut off", self.prose())
+        self.assertNotIn("Couldn't unlock", screen)
 
     def test_no_separator_is_drawn_with_nothing_under_it(self):
         Path("w.key").write_text("x")

@@ -100,6 +100,46 @@ class SaltedPaddingTests(unittest.TestCase):
             self.assertIsNone(aes_cbc.decrypt_salted(blob, b"wrong-" + pw))
 
 
+class WholeBlocksOfADamagedBlobTests(unittest.TestCase):
+    PASSWORD = b"hunter2"
+    PLAINTEXT = b"first sixteen...second sixteen..third and a bit"
+
+    def setUp(self):
+        self.blob = encrypt_salted(self.PLAINTEXT, self.PASSWORD, salt=bytes(range(8)))
+
+    def test_an_intact_blob_decrypts_as_it_always_did(self):
+        self.assertEqual(aes_cbc.decrypt_salted_blocks(self.blob, self.PASSWORD),
+                         aes_cbc.decrypt_salted(self.blob, self.PASSWORD))
+
+    def test_a_ruined_last_block_leaves_the_blocks_before_it(self):
+        ruined = self.blob[:-16] + bytes(16)
+        self.assertIsNone(aes_cbc.decrypt_salted(ruined, self.PASSWORD))
+        whole = aes_cbc.decrypt_salted_blocks(ruined, self.PASSWORD)
+        self.assertEqual(len(whole), 48)
+        self.assertEqual(whole[:32], self.PLAINTEXT[:32])
+
+    def test_a_blob_cut_short_gives_the_blocks_that_are_whole(self):
+        cut = self.blob[:-5]
+        self.assertIsNone(aes_cbc.decrypt_salted(cut, self.PASSWORD))
+        self.assertEqual(aes_cbc.decrypt_salted_blocks(cut, self.PASSWORD),
+                         self.PLAINTEXT[:32])
+
+    def test_a_ruined_block_in_the_middle_costs_that_block_and_the_next(self):
+        four_blocks = b"A" * 16 + b"B" * 16 + b"C" * 16 + b"D" * 16
+        blob = encrypt_salted(four_blocks, self.PASSWORD, salt=bytes(range(8)))
+        ruined = blob[:32] + bytes(16) + blob[48:]
+        whole = aes_cbc.decrypt_salted_blocks(ruined, self.PASSWORD)
+        self.assertEqual(whole[:16], b"A" * 16)
+        self.assertNotEqual(whole[16:48], b"B" * 16 + b"C" * 16)
+        self.assertEqual(whole[48:], b"D" * 16)
+
+    def test_less_than_one_block_is_none(self):
+        self.assertIsNone(aes_cbc.decrypt_salted_blocks(self.blob[:20], self.PASSWORD))
+
+    def test_not_a_salted_blob_is_none(self):
+        self.assertIsNone(aes_cbc.decrypt_salted_blocks(b"NOTSALT_" + bytes(40), self.PASSWORD))
+
+
 @unittest.skipIf(os.name == "nt", "feeding openssl exact bytes needs a POSIX bytes env")
 @unittest.skipUnless(shutil.which("openssl"), "needs openssl for the cross-check")
 class OpensslEquivalenceTests(unittest.TestCase):

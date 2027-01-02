@@ -1,6 +1,7 @@
 """Tests for the trust-critical core in recover.py. Run: python3 -m unittest -v"""
 
 import base64
+import itertools
 import os
 import shutil
 import socket
@@ -2208,6 +2209,26 @@ class ShapeNeighboursTests(unittest.TestCase):
     def test_reverses_the_part_order(self):
         node = ((self.CHUNK, self.COMMON), 0)
         self.assertIn(((self.COMMON, self.CHUNK), 0), self._nodes(node))
+
+    SYMBOLS = ("set", "s", 1, 2)
+
+    def test_swaps_each_pair_of_parts_that_sit_side_by_side(self):
+        nodes = self._nodes(((self.CHUNK, self.SYMBOLS, self.LIST), 0))
+        self.assertIn(((self.SYMBOLS, self.CHUNK, self.LIST), 0), nodes)
+        self.assertIn(((self.CHUNK, self.LIST, self.SYMBOLS), 0), nodes)
+
+    def test_every_order_of_three_parts_is_within_three_steps(self):
+        parts = (self.CHUNK, self.SYMBOLS, self.LIST)
+        reached = {(parts, 0)}
+        for _step in range(3):
+            reached |= {nb for node in reached for nb in self._nodes(node)}
+        orders = {segs for segs, radius in reached
+                  if radius == 0 and sorted(segs) == sorted(parts)}
+        self.assertEqual(orders, set(itertools.permutations(parts)))
+
+    def test_two_equal_parts_side_by_side_are_not_swapped(self):
+        node = ((self.CHUNK, self.CHUNK), 0)
+        self.assertNotIn(node, self._nodes(node))
 
     def test_allows_one_more_typo_when_there_is_a_chunk(self):
         node = ((self.CHUNK, self.COMMON), 0)

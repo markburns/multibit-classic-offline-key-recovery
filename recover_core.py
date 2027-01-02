@@ -2805,7 +2805,8 @@ class Frontier:
 # A frontier node is (segments, edit_radius): the shape read left to right, plus
 # how many typos we allow in the chunk. Each operator below makes the small,
 # finite set of shapes one step away - a different glue, a trailing number, the
-# word widened to a bigger list, the parts reversed, or one more allowed typo.
+# word widened to a bigger list, the parts reversed, two neighbouring parts
+# swapped, or one more allowed typo.
 # Case and leet forms aren't here: the compile layer already tries every case
 # and o-to-0 form of a chunk on every run, so they come free. These are pure:
 # they shuffle segment tuples and the radius, and the driver turns a node into
@@ -2905,6 +2906,12 @@ def shape_neighbours(node):
     # the parts in the other order
     if len(segs) >= 2 and tuple(reversed(segs)) != tuple(segs):
         shape(list(reversed(segs)))
+
+    # two parts that sit side by side, swapped: step by step this reaches
+    # every order of the parts, where the reversal alone reaches only one
+    for i in range(len(segs) - 1):
+        if segs[i] != segs[i + 1]:
+            shape(segs[:i] + [segs[i + 1], segs[i]] + segs[i + 2:])
 
     # one more allowed typo in the chunk
     if any(s[0] == "chunks" for s in segs):

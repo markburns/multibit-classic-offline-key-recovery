@@ -163,6 +163,10 @@ Path to your .key file: demo-wallet.key
   hashcat needs to test guesses against. There's no password in it.
   Keep it as private as the .key file all the same. Once the password
   is known, those 32 bytes give away most of your first private key.
+
+  The file is a whole number of blocks and holds no stray characters,
+  which is all I can check without the password. A changed character
+  inside the encrypted part would look the same as a right one.
   Press Enter for the next step.
 
 ================================================================

@@ -1705,8 +1705,16 @@ GitHub shows `v1.0.1` as unverified. Its tagger address is the account's
 numbered no-reply address, and for an account as old as this one GitHub
 confirms only the older form without the number. That is GitHub's view of the
 address and not of the signature. The key has since been given the older
-address as well, which GitHub lists as verified, so a later tag made with that
-address should carry the badge. None has been made yet.
+address as well, which GitHub lists as verified.
+
+`v1.0.2` followed, a signed tag at `abe01e0` made with that address, and
+GitHub reports its signature as valid. It is the first release that holds the
+key and the steps to check it. `v1.0.3` came next, a signed tag at `610b674`,
+and GitHub reports that one as valid too. All three signed tags were then
+checked from a fresh clone with an empty keyring that held only the public key
+from `docs/`: a good signature on each, from the fingerprint above, which is
+also the one <https://github.com/markburns.gpg> served. That check ran on the
+author's machine, so a check by someone else is still to come.
 
 ## What the review confirmed is already correct
 

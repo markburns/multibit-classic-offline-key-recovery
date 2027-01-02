@@ -11,7 +11,11 @@ It walks through four steps and explains each one as it goes:
    the file looks whole: the right length, and no characters a `.key` export
    never holds. That is as far as a check can go without the password. A file
    that fails it is still searched, and once the password is found the tool
-   shows every key that still decrypts.
+   shows every key that still decrypts and passes its checksum. Gary Rowe of
+   the MultiBit project described reading a damaged file that way
+   [in 2017](https://github.com/Multibit-Legacy/multibit/issues/620#issuecomment-310387482).
+   Nobody has reported such a file, and this mends no fault in MultiBit: it
+   keeps the tool from throwing away good keys over a bad ending.
 2. **Gets the `rockyou` list**: 14 million real passwords that leaked in 2009,
    the standard starting point. It can download and verify it, or use a copy you
    already have.
